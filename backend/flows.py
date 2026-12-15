@@ -36,10 +36,10 @@ import core as C
 router = APIRouter(prefix="/api", tags=["flows"])
 logger = logging.getLogger("noxdock.flows")
 TRIGGERS = ("manual", "schedule", "ticket_created", "customer_created", "invoice_late",
-            "quote_signed", "quote_replied", "quote_cancelled", "invoice_paid")
+            "quote_signed", "quote_replied", "quote_cancelled", "invoice_paid", "customer_replied")
 BLOCKS = ("trigger", "mcp_tool", "ai", "condition", "wait", "task", "note", "notify", "odoo")
-ODOO_ACTIONS = ("create_quote", "send_quote", "create_invoice", "send_invoice")
-SENDS = ("send_quote", "send_invoice")   # these reach the customer: an admin approves them unless the block says "automatic"
+ODOO_ACTIONS = ("create_quote", "send_quote", "create_invoice", "send_invoice", "message")
+SENDS = ("send_quote", "send_invoice", "message")   # these reach the customer: an admin approves them unless the block says "automatic"
 OPS = ("equals", "not_equals", "contains", "greater", "less", "empty", "not_empty")
 MAX_STEPS = 60
 ACTIVE = ("running", "waiting_approval", "waiting")
@@ -368,7 +368,8 @@ async def advance(run_id: str, decision: Optional[dict] = None):
             if d.get("action") in SENDS and not d.get("auto_send"):
                 await C.db().flow_runs.update_one({"id": run_id}, {"$set": {"status": "waiting_approval", "pending": {"node": nid, "args": args, "asked_at": C.iso()},
                                                                         "ctx": ctx, "queue": queue, "done": done, "steps": steps}})
-                what = "Send quote " + str(args.get("quote_id")) if d["action"] == "send_quote" else "Send invoice " + str(args.get("invoice_id"))
+                what = ("Send quote " + str(args.get("quote_id")) if d["action"] == "send_quote" else "Send invoice " + str(args.get("invoice_id"))
+                        if d["action"] == "send_invoice" else "Message: " + args.get("text", "")[:120])
                 await _log(run_id, {"node": nid, "kind": "ask", "text": f"Waiting for approval: Odoo · {what} to the customer", "input": json.dumps(args)[:3000]})
                 from realtime import hub
                 await hub.to_all_staff({"t": "flow.approval", "run_id": run_id, "flow": f["name"], "tool": "Odoo · " + what})
@@ -457,6 +458,8 @@ def _odoo_args(d: dict, ctx: dict) -> dict:
         if a == "create_invoice":
             out["post"] = d.get("post", True) is not False
         return out
+    if a == "message":
+        return {"customer_id": cust, "thread": _text(render(d.get("thread") or "customer", ctx)) or "customer", "text": _text(render(d.get("text", ""), ctx))[:8000]}
     if a == "send_invoice":
         return {"invoice_id": _text(render(d.get("invoice") or "{{odoo.invoice_id}}", ctx)) or _text(_get(ctx, "trigger.invoice.odoo_id"))}
     return {}
@@ -484,11 +487,22 @@ async def _odoo(run_id: str, node: dict, args: dict, ctx: dict) -> dict:
                 inv = await Q.create_invoice(by=by, customer_id=args["customer_id"], products=args["products"], post=args.get("post", True))
             ctx.setdefault("odoo", {})["invoice_id"] = inv["invoice_id"]
             out = {"ok": True, "text": f"Invoice {inv['number'] or '(draft)'} for {inv['customer_name']}: {inv['amount']}", "data": inv}
+        elif a == "message":
+            import conversations
+            c = await C.db().customers.find_one({"id": args["customer_id"]}, {"_id": 0})
+            if not c:
+                raise Q.QuoteError("Unknown customer")
+            if not args.get("text"):
+                raise Q.QuoteError("The message is empty")
+            m = await conversations.post(c, thread=args["thread"], text=args["text"], by={"name": by, "email": ""})
+            out = {"ok": True, "text": f"Message to {c['name']} ({m['thread']})", "data": m}
         elif a == "send_invoice":
             inv = await Q.send_invoice(args["invoice_id"], by)
             out = {"ok": True, "text": f"Invoice {inv['number']} sent", "data": inv}
         else:
             out = {"ok": False, "text": "Unknown Odoo action"}
+    except HTTPException as e:
+        out = {"ok": False, "text": f"Odoo: {e.detail}"}
     except (Q.QuoteError, KeyError, ValueError, TypeError) as e:
         out = {"ok": False, "text": f"Odoo: {str(e)[:300]}"}
     await _log(run_id, {"node": node["id"], "kind": "odoo", "text": out["text"], "input": json.dumps(args, default=str)[:3000], "is_error": not out["ok"]})

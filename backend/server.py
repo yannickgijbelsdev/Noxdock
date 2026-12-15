@@ -30,6 +30,7 @@ from vault import router as vault_router
 import odoo as odoo_mod
 import flows as flows_mod
 import quotes as quotes_mod
+import conversations as conv_mod
 from tickets import router as tickets_router
 from widget import router as widget_router
 
@@ -61,7 +62,7 @@ async def gate(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_credentials=False,
                    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
-for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, vault_router, odoo_mod.router, quotes_mod.router, flows_mod.router, tickets_router, integrations_router, widget_router, extras_router):
+for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, flows_mod.router, tickets_router, integrations_router, widget_router, extras_router):
     app.include_router(r)
 
 

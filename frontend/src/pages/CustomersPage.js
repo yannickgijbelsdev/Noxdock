@@ -10,7 +10,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLive } from '../lib/live';
-import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Paperclip } from '../lib/icons';
+import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Paperclip, Send, NotePencil, Lock } from '../lib/icons';
 import BrandMark from '../components/BrandMark';
 import ProductPicker from '../components/ProductPicker';
 
@@ -201,6 +201,7 @@ function Detail({ id }) {
         )}
       </div>
       <Quotes customerId={c.id} />
+      <Conversation customer={c} />
       <div className="grid lg:grid-cols-2 gap-5">
         <div className={card}>
           <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 mb-2">Invoices<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
@@ -234,6 +235,89 @@ function FileChip({ f, signed }) {
   );
 }
 
+/* The conversation with the customer: posted in Odoo's chatter (Odoo e-mails it), replies come back from Odoo. */
+function Conversation({ customer }) {
+  const [data, setData] = useState(null);
+  const [f, setF] = useState({ thread: 'customer', text: '', note: false, files: [] });
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api.get(`/customers/${customer.id}/conversation`).then(({ data: d }) => setData(d)).catch(() => setData({ messages: [], threads: [] })), [customer.id]);
+  useEffect(() => { load(); }, [load]);
+  useLive(useCallback((m) => { if ((m.t === 'customer.message' || m.t?.startsWith('quote.')) && m.customer_id === customer.id) load(); }, [load, customer.id]));
+  if (!data) return <div className={`${card} h-40 clara-skel`} />;
+  const label = (id) => data.threads.find((x) => x.id === id)?.label || 'Customer';
+  const upload = async (e) => {
+    const list = [...(e.target.files || [])]; e.target.value = '';
+    for (const file of list) {
+      const fd = new FormData(); fd.append('file', file);
+      try { const { data: up } = await api.post('/files', fd); setF((x) => ({ ...x, files: [...x.files, up] })); } catch (err) { toast.error(errText(err)); }
+    }
+  };
+  const send = async (e) => {
+    e.preventDefault();
+    if (!f.text.trim()) return;
+    setBusy(true);
+    try {
+      await api.post(`/customers/${customer.id}/messages`, { thread: f.thread, text: f.text, note: f.note, files: f.files.map((x) => x.id) });
+      toast.success(f.note ? 'Note saved in Odoo' : `Sent to ${customer.email || customer.name} — also in Odoo`);
+      setF({ ...f, text: '', files: [] }); load();
+    } catch (err) { toast.error(errText(err)); } finally { setBusy(false); }
+  };
+  const threadOf = (m) => (m.model === 'res.partner' ? 'customer' : data.threads.find((x) => x.label === m.thread)?.id || 'customer');
+  return (
+    <div className={card} data-testid="conversation">
+      <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 mb-1">Conversation<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
+      <p className="text-[12px] text-zinc-500 mb-3">Everything here is in Odoo's chatter too. Odoo e-mails your message; the customer's answer comes back here.</p>
+      {data.messages.length === 0 ? <p className="text-[13px] text-zinc-400 py-2">No messages yet.</p> : (
+        <ul className="space-y-2 mb-4 max-h-[520px] overflow-y-auto pr-1">
+          {data.messages.map((m) => {
+            const out = m.direction === 'out';
+            return (
+              <li key={m.id} className={`flex ${out ? 'justify-end' : 'justify-start'}`}>
+                <div className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 ${m.note ? 'bg-amber-50 ring-1 ring-amber-200' : out ? 'bg-[#eceff8]' : 'bg-zinc-50 vdc-soft-panel'}`}>
+                  <p className="text-[11.5px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
+                    {m.note && <Lock className="w-3 h-3 text-amber-600" />}{m.author} · {dt(m.at)}
+                    <span className="rounded-full bg-white/70 px-1.5 text-[10.5px] text-zinc-500">{m.thread}</span>
+                    {m.note && <span className="text-amber-700">internal note</span>}
+                  </p>
+                  <p className="text-[13px] text-zinc-800 whitespace-pre-wrap mt-0.5">{m.text}</p>
+                  {(m.files || []).length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{m.files.map((x) => <FileChip key={x.id} f={x} />)}</div>}
+                  {!out && <button type="button" className="mt-1 text-[12px] text-[#5f6ca3] hover:underline" data-testid={`reply-${m.id}`}
+                    onClick={() => { setF((x) => ({ ...x, thread: threadOf(m), note: false })); document.getElementById(`compose-${customer.id}`)?.focus(); }}>Reply</button>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {customer.odoo_partner_id ? (
+        <form onSubmit={send} className="rounded-2xl bg-zinc-50 vdc-soft-panel p-3 space-y-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Select value={f.thread} onValueChange={(v) => setF({ ...f, thread: v })}>
+              <SelectTrigger className="h-9 w-[190px] rounded-full bg-white border-0 text-[12.5px]" data-testid="compose-thread"><SelectValue>{`On: ${label(f.thread)}`}</SelectValue></SelectTrigger>
+              <SelectContent>{data.threads.map((x) => <SelectItem key={x.id} value={x.id}>{x.id === 'customer' ? 'The customer (contact)' : x.label}</SelectItem>)}</SelectContent>
+            </Select>
+            <div className="flex rounded-full bg-white p-0.5 text-[12px]">
+              <button type="button" onClick={() => setF({ ...f, note: false })} className={`h-8 px-3 rounded-full ${!f.note ? 'bg-[#7380b6] text-white' : 'text-zinc-500'}`}>E-mail to customer</button>
+              <button type="button" onClick={() => setF({ ...f, note: true })} className={`h-8 px-3 rounded-full flex items-center gap-1 ${f.note ? 'bg-amber-500 text-white' : 'text-zinc-500'}`} data-testid="compose-note"><NotePencil className="w-3.5 h-3.5" />Internal note</button>
+            </div>
+            {!f.note && <span className="text-[11.5px] text-zinc-400">to {customer.email || 'the e-mail in Odoo'}</span>}
+          </div>
+          <textarea id={`compose-${customer.id}`} className="w-full rounded-2xl bg-white px-3 py-2 text-[13px] min-h-[90px]" value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })}
+            placeholder={f.note ? 'Only for Koodh — stays in Odoo as a note' : `Dear ${customer.name}, …`} data-testid="compose-text" />
+          {f.files.length > 0 && <div className="flex flex-wrap gap-1.5">{f.files.map((x) => (
+            <span key={x.id} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white text-[12px] text-zinc-700"><Paperclip className="w-3.5 h-3.5" />{x.name}
+              <button type="button" onClick={() => setF({ ...f, files: f.files.filter((y) => y.id !== x.id) })} className="text-zinc-400"><X className="w-3 h-3" /></button></span>))}</div>}
+          <div className="flex items-center justify-between">
+            <label className={`${softBtn} cursor-pointer bg-white`}><Paperclip className="w-4 h-4" />Attach<input type="file" multiple className="hidden" onChange={upload} /></label>
+            <button type="submit" className={primary} disabled={busy || !f.text.trim()} data-testid="compose-send">
+              {f.note ? <><NotePencil className="w-4 h-4" />Save note</> : <><Send className="w-4 h-4" />Send</>}</button>
+          </div>
+        </form>
+      ) : <p className="text-[12.5px] text-amber-700">This customer is not in Odoo yet — save them in Odoo first.</p>}
+    </div>
+  );
+}
+
 /* Quotes made in Odoo by Noxdock (flows): state, the customer's replies, the signed PDF. */
 function Quotes({ customerId }) {
   const [rows, setRows] = useState(null);
@@ -261,17 +345,7 @@ function Quotes({ customerId }) {
                 {q.signed_by ? ` · signed by ${q.signed_by} on ${dt(q.signed_on)}` : ''}
               </p>
               {(q.files || []).length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{q.files.map((f) => <FileChip key={f.id} f={f} signed={f.kind === 'signed_pdf'} />)}</div>}
-              {(q.messages || []).length > 0 && (
-                <ul className="mt-2 space-y-1.5">
-                  {q.messages.map((m) => (
-                    <li key={m.odoo_id} className="rounded-2xl bg-zinc-50 vdc-soft-panel px-3.5 py-2.5">
-                      <p className="text-[11.5px] text-zinc-400">{m.author} · {dt(m.at)}</p>
-                      <p className="text-[13px] text-zinc-800 whitespace-pre-wrap">{m.text}</p>
-                      {(m.files || []).length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{m.files.map((f) => <FileChip key={f.id} f={f} />)}</div>}
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {(q.messages || []).length > 0 && <p className="mt-1.5 text-[12px] text-zinc-500">{q.messages.length} {q.messages.length === 1 ? 'reply' : 'replies'} from the customer — in the conversation below.</p>}
             </li>
           );
         })}

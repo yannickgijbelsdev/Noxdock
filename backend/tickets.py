@@ -197,7 +197,8 @@ async def nav_counts(request: Request):
                       "tone": "warn"},
             "/tasks": {"count": await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": "todo"}),
                        "tone": "danger" if await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": {"$in": ["todo", "doing"]},
-                                                                               "due_at": {"$ne": None, "$lt": C.iso()}}) else None}}
+                                                                               "due_at": {"$ne": None, "$lt": C.iso()}}) else None},
+            "/customers": {"count": await C.db().customer_messages.count_documents({"unread": True}), "tone": "warn"}}
     return {k: v for k, v in out.items() if C.can(staff, k.strip("/"))}
 
 
@@ -357,7 +358,7 @@ async def revoke_right(tid: str, grant_id: str, request: Request):
 
 @router.post("/files")
 async def staff_upload(request: Request, file: UploadFile = File(...)):
-    staff = await C.require_page(request, "tickets", "tasks", "announcements")
+    staff = await C.require_page(request, "tickets", "tasks", "announcements", "customers")
     return await save_upload(file, {**staff, "kind": "staff"})
 
 

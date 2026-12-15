@@ -18,7 +18,7 @@ import KoodhQueueBar from './shell/KoodhQueueBar';
 import TeamCallLayer from './TeamCallLayer';
 import LiveLayer from './LiveLayer';
 import PasswordDialog from './PasswordDialog';
-import { ClaudeIcon } from './BrandMark';
+import { ClaudeIcon, withBrandBadge } from './BrandMark';
 import { connect, disconnect, useQueue, useLive } from '../lib/live';
 import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
 
@@ -34,8 +34,8 @@ const mainNav = [
   { to: '/agent', page: 'agent', label: 'Agent', icon: ClaudeIcon },
   { to: '/flows', page: 'flows', label: 'Flows', icon: FlowIcon },
   { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },
-  { to: '/customers', page: 'customers', label: 'Customers', icon: AddressBook },
-  { to: '/billing', page: 'billing', label: 'Billing', icon: Receipt },
+  { to: '/customers', page: 'customers', label: 'Customers', icon: withBrandBadge(AddressBook, 'odoo') },
+  { to: '/billing', page: 'billing', label: 'Billing', icon: withBrandBadge(Receipt, 'odoo') },
   { to: '/announcements', page: 'announcements', label: 'Announcements', icon: Megaphone },
 ];
 const adminNav = [

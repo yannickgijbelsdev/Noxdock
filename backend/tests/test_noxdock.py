@@ -954,3 +954,80 @@ def test_flow_quote_send_signature_reply_and_invoice(monkeypatch):
     assert len([r for r in c.get("/api/flow-runs").json()["runs"] if r["flow_name"] == "Getekend → factuur"]) == 1   # fires once
     # someone without Customers can't read the files
     assert "quote_signed" in flows.TRIGGERS
+
+
+# ── talking with the customer: in Noxdock and in Odoo ─────────────────────
+def test_customer_conversation_through_odoo(monkeypatch):
+    import base64 as b64
+    import conversations
+    import flows
+    import odoo
+    posted, chatter, atts = [], [], {}
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "res.country":
+            return [21]
+        if model == "res.partner" and meth == "create":
+            return 900
+        if model == "res.partner" and meth == "search":
+            return [900, 901]
+        if model in ("product.product", "account.move") and meth == "search_read":
+            return []
+        if model == "res.users":
+            return [{"partner_id": [3, "Yannick Gijbels"]}] if a[0][0][2] == "yannick@koodh.com" else []
+        if model == "ir.attachment" and meth == "create":
+            atts[len(atts) + 50] = a[0]; return len(atts) + 49
+        if model == "ir.attachment" and meth == "read":
+            return [{"name": "foto.png", "mimetype": "image/png", "datas": b64.b64encode(b"\x89PNG klant").decode()}]
+        if meth == "message_post":
+            mid = 1000 + len(chatter)
+            posted.append((model, a[0][0], kw))
+            chatter.append({"id": mid, "model": model, "res_id": a[0][0], "date": "2026-12-15 16:00:00", "author_id": [kw.get("author_id", 2), "Yannick Gijbels"],
+                            "body": kw["body"], "attachment_ids": kw.get("attachment_ids", []), "subtype_id": [2, "Note" if "note" in kw["subtype_xmlid"] else "Discussions"]})
+            return mid
+        if model == "mail.message":
+            dom = {d[0]: d[2] for d in a[0]}
+            return [m for m in chatter if m["model"] == dom["model"] and m["res_id"] == dom["res_id"]]
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c = setup_owner()
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "noxdock@koodh.com", "api_key": "k", "enabled": True})
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "email": "b@bakkerij.be"}).json()
+    # a message with an attachment: posted in Odoo on the contact, e-mailed to the customer, as Yannick
+    up = c.post("/api/files", files={"file": ("prijslijst.pdf", b"%PDF prijs", "application/pdf")}).json()
+    r = c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Dag Els,\nhierbij de prijslijst.", "files": [up["id"]]})
+    assert r.status_code == 200, r.text
+    model, rid, kw = posted[0]
+    assert model == "res.partner" and rid == 900 and kw["partner_ids"] == [900] and kw["author_id"] == 3 and kw["subtype_xmlid"] == "mail.mt_comment"
+    assert "Dag Els,<br/>hierbij de prijslijst." in kw["body"] and "Koodh Support" in kw["body"] and atts[50]["res_model"] == "res.partner"
+    # an internal note never goes to the customer
+    c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Belt liever na 14u", "note": True})
+    assert "partner_ids" not in posted[1][2] and posted[1][2]["subtype_xmlid"] == "mail.mt_note"
+    # a flow that answers every reply with a task
+    c.post("/api/flows", json={"name": "Antwoord → taak", "enabled": True, "nodes": [
+        {"id": "t", "type": "trigger", "data": {"event": "customer_replied"}},
+        {"id": "k", "type": "task", "data": {"title": "Antwoord van {{trigger.customer.name}}: {{trigger.message.text}}"}}],
+        "edges": [{"source": "t", "target": "k"}]})
+    # the customer replies by e-mail (Odoo puts it on the contact) with a photo
+    chatter.append({"id": 2000, "model": "res.partner", "res_id": 900, "date": "2026-12-15 17:00:00", "author_id": [901, "Els Smets"],
+                    "body": "<p>Bedankt! Kan het ook <b>jaarlijks</b>?</p>", "attachment_ids": [77], "subtype_id": [1, "Discussions"]})
+    assert c.get("/api/nav").json()["/customers"]["count"] == 0
+    asyncio_run(conversations.follow_all())
+    assert c.get("/api/nav").json()["/customers"]["count"] == 1
+    conv = c.get(f"/api/customers/{cust['id']}/conversation").json()
+    assert [(m["direction"], m["note"]) for m in conv["messages"]] == [("out", False), ("out", True), ("in", False)]
+    reply = conv["messages"][-1]
+    assert reply["text"] == "Bedankt! Kan het ook jaarlijks?" and reply["author"] == "Els Smets" and reply["unread"] is True
+    assert c.get(f"/api/customer-files/{reply['files'][0]['id']}").content == b"\x89PNG klant"
+    assert c.get("/api/nav").json()["/customers"]["count"] == 0          # opened = read
+    asyncio_run(conversations.follow_all())                                # nothing twice
+    assert len(c.get(f"/api/customers/{cust['id']}/conversation").json()["messages"]) == 3
+    tasks = c.get("/api/tasks", params={"view": "open"}).json()["tasks"]
+    assert any(t["title"] == "Antwoord van Bakkerij Smets: Bedankt! Kan het ook jaarlijks?" for t in tasks)
+    # answering in the same thread
+    assert c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Ja hoor!", "thread": "customer"}).status_code == 200
+    assert c.post(f"/api/customers/{cust['id']}/messages", json={"text": "x", "thread": "S99999"}).status_code == 400

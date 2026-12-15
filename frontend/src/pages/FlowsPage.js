@@ -30,9 +30,9 @@ export const BLOCKS = {
   notify: { label: 'Message', icon: Megaphone, color: '#ec4899', hint: 'To a colleague in Noxdock' },
   odoo: { label: 'Odoo', icon: OdooIcon, color: '#f3edf1', hint: 'Quote or invoice' },
 };
-const ODOO_ACTIONS = { create_quote: 'Make a quote', send_quote: 'Send the quote to the customer', create_invoice: 'Make an invoice', send_invoice: 'Send the invoice to the customer' };
+const ODOO_ACTIONS = { create_quote: 'Make a quote', send_quote: 'Send the quote to the customer', create_invoice: 'Make an invoice', send_invoice: 'Send the invoice to the customer', message: 'Send a message to the customer' };
 const EVENTS = { manual: 'By hand (Run)', schedule: 'On a schedule', ticket_created: 'A new ticket', customer_created: 'A new customer', invoice_late: 'An invoice is late',
-  quote_signed: 'A quote is signed', quote_replied: 'The customer replies to a quote', quote_cancelled: 'A quote is cancelled', invoice_paid: 'An invoice is paid' };
+  quote_signed: 'A quote is signed', quote_replied: 'The customer replies to a quote', quote_cancelled: 'A quote is cancelled', invoice_paid: 'An invoice is paid', customer_replied: 'The customer replies to a message' };
 const QUOTE_VARS = ['trigger.quote.name', 'trigger.quote.amount', 'trigger.customer.name', 'trigger.customer.email'];
 const OPS = { equals: 'equals', not_equals: 'is not', contains: 'contains', greater: 'is more than', less: 'is less than', empty: 'is empty', not_empty: 'is not empty' };
 const EVENT_VARS = {
@@ -43,6 +43,7 @@ const EVENT_VARS = {
   quote_signed: [...QUOTE_VARS, 'trigger.quote.signed_by', 'trigger.signed_pdf.name'],
   quote_replied: [...QUOTE_VARS, 'trigger.message.author', 'trigger.message.text'],
   quote_cancelled: QUOTE_VARS,
+  customer_replied: ['trigger.customer.name', 'trigger.customer.email', 'trigger.message.thread', 'trigger.message.author', 'trigger.message.text'],
   invoice_paid: ['trigger.invoice.number', 'trigger.invoice.total', 'trigger.customer.name', 'trigger.customer.email'],
   invoice_late: ['trigger.customer.name', 'trigger.customer.email', 'trigger.invoice.number', 'trigger.invoice.due', 'trigger.invoice.open', 'trigger.days_late', 'trigger.late_total'],
 };
@@ -59,7 +60,7 @@ function summary(n) {
     case 'task': return d.title || 'Title of the task';
     case 'note': return d.text ? d.text.slice(0, 60) : 'Text of the note';
     case 'notify': return d.text ? d.text.slice(0, 60) : 'The message';
-    case 'odoo': return d.action ? ODOO_ACTIONS[d.action] + (['send_quote', 'send_invoice'].includes(d.action) ? (d.auto_send ? ' · automatic' : ' · after an OK') : '') : 'Pick what Odoo does';
+    case 'odoo': return d.action ? ODOO_ACTIONS[d.action] + (['send_quote', 'send_invoice', 'message'].includes(d.action) ? (d.auto_send ? ' · automatic' : ' · after an OK') : '') : 'Pick what Odoo does';
     default: return '';
   }
 }
@@ -158,13 +159,20 @@ function OdooFields({ d, set, lbl, event }) {
     </>}
     {a === 'send_quote' && <>{lbl('Quote')}<input className={field} value={d.quote || ''} onChange={(e) => set({ quote: e.target.value })} placeholder="The quote made earlier in this flow" /></>}
     {a === 'send_invoice' && <>{lbl('Invoice')}<input className={field} value={d.invoice || ''} onChange={(e) => set({ invoice: e.target.value })} placeholder="The invoice made earlier in this flow" /></>}
-    {['send_quote', 'send_invoice'].includes(a) && <>
+    {a === 'message' && <>
+      {lbl('Customer')}<input className={field} value={d.customer || ''} onChange={(e) => set({ customer: e.target.value })} placeholder="{{trigger.customer.id}}" />
+      {lbl('On')}<input className={field} value={d.thread || ''} onChange={(e) => set({ thread: e.target.value })} placeholder="customer — or a quote: {{odoo.quote_id}}" />
+      {lbl('Message')}<textarea className="w-full rounded-2xl bg-zinc-100 px-3 py-2 text-[13px]" rows={5} value={d.text || ''} onChange={(e) => set({ text: e.target.value })}
+        placeholder="Dear {{trigger.customer.name}}, …" />
+      <p className="mt-1.5 text-[11.5px] text-zinc-500">Posted in Odoo's chatter and e-mailed by Odoo; the answer comes back to the customer in Noxdock.</p>
+    </>}
+    {['send_quote', 'send_invoice', 'message'].includes(a) && <>
       <label className="mt-3 flex items-start gap-3 rounded-2xl bg-zinc-50 vdc-soft-panel px-3 py-2.5 cursor-pointer">
         <span className="flex-1"><span className="block text-[12.5px] font-medium text-zinc-800">Send automatically</span>
           <span className="block text-[11.5px] text-zinc-500">Off: an admin approves every e-mail to a customer first.</span></span>
         <Switch checked={!!d.auto_send} onCheckedChange={(v) => set({ auto_send: v })} data-testid="odoo-auto-send" />
       </label>
-      <p className="mt-1.5 text-[11.5px] text-zinc-500">Odoo sends it with its own e-mail template and PDF{a === 'send_quote' ? ', with a link to sign online' : ''}.</p>
+      {a !== 'message' && <p className="mt-1.5 text-[11.5px] text-zinc-500">Odoo sends it with its own e-mail template and PDF{a === 'send_quote' ? ', with a link to sign online' : ''}.</p>}
     </>}
   </>;
 }

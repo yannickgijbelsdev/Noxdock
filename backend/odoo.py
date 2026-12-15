@@ -237,6 +237,8 @@ async def quotes_loop():
         try:
             if ready(await odoo_settings()):
                 await quotes.follow_all()
+                import conversations
+                await conversations.follow_all()
         except Exception:  # noqa: BLE001
             logger.exception("quotes")
         await asyncio.sleep(QUOTES_EVERY)

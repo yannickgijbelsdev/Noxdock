@@ -103,6 +103,8 @@ async def create_quote(cid: str, products: list, by: str, validity_days: int = 3
          "validity": o.get("validity_date") or None, "signed_by": None, "signed_on": None, "sent_at": None, "messages": [], "files": [],
          "seen_message_ids": [], "invoice_ids": [], "created_by": by, "created_at": C.iso(), "updated_at": C.iso()}
     await C.db().quotes.insert_one(dict(q))
+    import conversations
+    await conversations.track(cid, "sale.order", oid, q["name"])
     return public(q)
 
 
@@ -188,6 +190,10 @@ async def send_invoice(invoice_id, by: str) -> dict:
         await _call("account.move", "write", [[mid], {"is_move_sent": True}])
     except QuoteError:
         pass  # older Odoo without the field: the e-mail is sent anyway
+    made = await C.db().made_invoices.find_one({"odoo_id": mid}, {"_id": 0}) or await C.db().invoices.find_one({"odoo_id": mid}, {"_id": 0})
+    if made and made.get("customer_id"):
+        import conversations
+        await conversations.track(made["customer_id"], "account.move", mid, m[0].get("name") or "Invoice")  # replies to the invoice mail
     return {"invoice_id": mid, "number": m[0].get("name"), "sent": True}
 
 
@@ -215,26 +221,12 @@ async def follow(q: dict) -> list:
     upd = {"amount": o.get("amount_total") or q.get("amount"), "signed_by": o.get("signed_by") or None, "signed_on": o.get("signed_on") or None,
            "invoice_ids": o.get("invoice_ids") or [], "checked_at": C.iso()}
     owner = {"kind": "customer", "id": q["customer_id"]}
-    # the customer's messages on the quote (e-mail replies and portal messages)
-    partners = {q["partner_id"]}
-    try:
-        kids = await _call("res.partner", "search", [[["commercial_partner_id", "=", q["partner_id"]]]])
-        partners |= set(kids or [])
-    except QuoteError:
-        pass
-    seen = set(q.get("seen_message_ids") or [])
-    msgs = await _call("mail.message", "search_read", [[["model", "=", "sale.order"], ["res_id", "=", q["odoo_id"]],
-                                                        ["message_type", "in", ["email", "comment"]], ["author_id", "in", list(partners)]]],
-                       {"fields": ["id", "date", "author_id", "body", "attachment_ids", "subject"], "order": "id asc", "limit": 100})
-    new_msgs = []
-    for m in msgs or []:
-        if m["id"] in seen:
-            continue
-        files = [f for f in [await _attachment(a, owner) for a in (m.get("attachment_ids") or [])[:10]] if f]
-        entry = {"odoo_id": m["id"], "at": (m.get("date") or "").replace(" ", "T") + "Z" if m.get("date") else C.iso(),
-                 "author": (m.get("author_id") or [None, q["customer_name"]])[1], "text": _plain(m.get("body") or ""), "files": files}
-        new_msgs.append(entry)
-        seen.add(m["id"])
+    # the customer's messages on the quote (e-mail replies and portal messages) — kept in the customer's conversation too
+    import conversations
+    cust_doc = await C.db().customers.find_one({"id": q["customer_id"]}, {"_id": 0}) or {"id": q["customer_id"], "name": q["customer_name"], "odoo_partner_id": q["partner_id"]}
+    new_msgs = [{k: m[k] for k in ("odoo_id", "at", "author", "text", "files")}
+                for m in await conversations.pull({**cust_doc, "odoo_partner_id": cust_doc.get("odoo_partner_id") or q["partner_id"]}, "sale.order", q["odoo_id"], q["name"])]
+    seen = set(q.get("seen_message_ids") or []) | {m["odoo_id"] for m in new_msgs}
     # signed: keep the signed PDF (Odoo attaches it to the order when it confirms) and the signature
     new_files = []
     if state == "signed" and not any(f.get("kind") == "signed_pdf" for f in q.get("files") or []):
@@ -287,6 +279,10 @@ async def follow_all() -> int:
         for kind, data in events:
             n += 1
             await flows.fire(kind, data)
+            if kind == "quote_replied":   # shown like every other reply of the customer
+                import conversations
+                await conversations.announce(data["customer"], {**data["message"], "thread": data["quote"]["name"]})
+                continue
             await hub.to_all_staff({"t": "quote." + kind.split("_", 1)[1], "quote": data["quote"]["name"], "customer": data["customer"].get("name"),
                                     "customer_id": data["customer"].get("id"), "text": (data.get("message") or {}).get("text", "")[:300]})
     return n
@@ -304,7 +300,8 @@ async def customer_quotes(cid: str, request: Request):
 async def customer_file(fid: str, request: Request):
     """Signed quotes and the customer's attachments (Customers page)."""
     await C.require_page(request, "customers")
-    if not await C.db().quotes.find_one({"$or": [{"files.id": fid}, {"messages.files.id": fid}]}, {"_id": 1}):
+    if not (await C.db().quotes.find_one({"$or": [{"files.id": fid}, {"messages.files.id": fid}]}, {"_id": 1})
+            or await C.db().customer_messages.find_one({"files.id": fid}, {"_id": 1})):
         raise HTTPException(404, "Not found")
     from files import file_response
     return await file_response(fid)
