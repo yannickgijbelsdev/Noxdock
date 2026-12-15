@@ -51,7 +51,9 @@ WIDGET_ORIGINS = os.environ.get("WIDGET_ORIGIN_REGEX", r"^https://([a-z0-9-]+\.)
 async def gate(request: Request, call_next):
     path = request.url.path
     if path.startswith("/api/") and not PUBLIC.match(path):
-        if C.GATEWAY_SECRET and not C.same(request.headers.get("x-noxdock-gateway", ""), C.GATEWAY_SECRET):
+        if not C.GATEWAY_SECRET and not C.NO_VPN:
+            return JSONResponse({"detail": "Noxdock is not set up yet: GATEWAY_SECRET is missing, so everything stays closed"}, status_code=503)
+        if not C.through_vpn(request.headers):
             return JSONResponse({"detail": "Noxdock is only reachable over KOODH AUTH VPN"}, status_code=403)
         if request.method in UNSAFE and request.headers.get("x-requested-with") != "XMLHttpRequest":
             return JSONResponse({"detail": "Missing request header"}, status_code=403)

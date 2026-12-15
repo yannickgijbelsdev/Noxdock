@@ -345,7 +345,7 @@ hub = Hub()
 
 # ── websocket endpoints ───────────────────────────────────────────────────
 async def staff_socket(ws: WebSocket):
-    if C.GATEWAY_SECRET and not C.same(ws.headers.get("x-noxdock-gateway", ""), C.GATEWAY_SECRET):
+    if not C.through_vpn(ws.headers):
         await ws.close(code=4403)
         return
     try:

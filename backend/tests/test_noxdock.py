@@ -1038,7 +1038,9 @@ def test_customer_conversation_through_odoo(monkeypatch):
         {"id": "k", "type": "task", "data": {"title": "Antwoord van {{trigger.customer.name}}: {{trigger.message.text}}"}}],
         "edges": [{"source": "t", "target": "k"}]})
     # the customer replies by e-mail (Odoo puts it on the contact) with a photo
-    chatter.append({"id": 2000, "model": "res.partner", "res_id": 900, "date": "2026-12-15 17:00:00", "author_id": [901, "Els Smets"],
+    import datetime as _dt
+    later = (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+    chatter.append({"id": 2000, "model": "res.partner", "res_id": 900, "date": later, "author_id": [901, "Els Smets"],
                     "body": "<p>Bedankt! Kan het ook <b>jaarlijks</b>?</p>", "attachment_ids": [77], "subtype_id": [1, "Discussions"]})
     assert c.get("/api/nav").json()["/customers"]["count"] == 0
     asyncio_run(conversations.follow_all())
@@ -1291,3 +1293,15 @@ def test_manager_settings_are_only_for_the_manager():
     # admins keep the payment rules and the rest of Settings
     assert chiel.get("/api/odoo/rules").status_code == 200 and chiel.get("/api/templates").status_code == 200
     assert chiel.get("/api/connectors").status_code == 200        # flows and tasks still pick a connector
+
+
+def test_vpn_gate_fails_closed(monkeypatch):
+    c = setup_owner()
+    assert c.get("/api/auth/me").status_code == 200
+    raw = staff_client()
+    raw.headers.pop("X-Noxdock-Gateway", None)
+    raw.cookies.update(c.cookies)
+    assert raw.get("/api/auth/me").status_code == 403                    # not over the VPN
+    monkeypatch.setattr(core, "GATEWAY_SECRET", "")
+    assert "GATEWAY_SECRET is missing" in c.get("/api/auth/me").json()["detail"]   # forgotten secret: closed, not open
+    assert c.get("/api/health").status_code == 200                       # the public part still answers

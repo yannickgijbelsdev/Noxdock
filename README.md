@@ -14,7 +14,7 @@ Clara Campaigns and VDC, plus per-ticket support rights on those platforms.
 | `JWT_SECRET` | ≥ 32 random characters |
 | `ENCRYPTION_KEY` | Fernet key (platform secrets, 2FA secrets) |
 | `SETUP_TOKEN` | needed once, to make the first owner account |
-| `GATEWAY_SECRET` | Traefik adds `X-Noxdock-Gateway` with this on the KOODH AUTH VPN route; without it staff routes answer 403 |
+| `GATEWAY_SECRET` | Traefik adds `X-Noxdock-Gateway` with this on the KOODH AUTH VPN route; requests without it answer 403. Not set: everything for staff stays closed (503). `NOXDOCK_NO_VPN=1` switches the check off for a local preview only — never on a server |
 | `PUBLIC_URL` | `https://noxdock.com` |
 | `TURN_URL`, `TURN_USER`, `TURN_PASSWORD` | optional TURN relay for calls behind strict firewalls |
 

@@ -37,6 +37,15 @@ if len(JWT_SECRET) < 32:
     raise RuntimeError("JWT_SECRET must be set (at least 32 characters)")
 _fernet = Fernet(os.environ["ENCRYPTION_KEY"].encode())
 GATEWAY_SECRET = os.environ.get("GATEWAY_SECRET", "")      # set by Traefik on VPN requests
+# Without GATEWAY_SECRET nothing for staff is reachable (fail closed). Only a local preview may switch the VPN check
+# off, explicitly, with NOXDOCK_NO_VPN=1 — never set that on a server.
+NO_VPN = os.environ.get("NOXDOCK_NO_VPN") == "1"
+
+
+def through_vpn(headers) -> bool:
+    if NO_VPN:
+        return True
+    return bool(GATEWAY_SECRET) and same(headers.get("x-noxdock-gateway", ""), GATEWAY_SECRET)
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://noxdock.com").rstrip("/")
 SESSION_HOURS = 12
 COOKIE = "nx_session"
