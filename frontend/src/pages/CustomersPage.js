@@ -10,7 +10,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLive } from '../lib/live';
-import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Paperclip, Send, NotePencil, Lock } from '../lib/icons';
+import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Paperclip, Send, NotePencil, Lock, Loader2 } from '../lib/icons';
 import BrandMark from '../components/BrandMark';
 import ProductPicker from '../components/ProductPicker';
 
@@ -24,7 +24,8 @@ const blank = { name: '', company: true, email: '', phone: '', vat: '', street: 
 function CustomerForm({ value, onClose, onSaved }) {
   const [f, setF] = useState(null);
   const [link, setLink] = useState({ q: '', rows: null, picked: null });
-  useEffect(() => { setF(value ? { ...blank, ...value } : null); setLink({ q: '', rows: null, picked: null }); }, [value]);
+  const [look, setLook] = useState(null);   // result of the VAT lookup
+  useEffect(() => { setF(value ? { ...blank, ...value } : null); setLink({ q: '', rows: null, picked: null }); setLook(null); }, [value]);
   if (!f) return null;
   const save = async (e) => {
     e.preventDefault();
@@ -35,6 +36,20 @@ function CustomerForm({ value, onClose, onSaved }) {
       onSaved(data); onClose();
     } catch (err) { toast.error(errText(err)); }
   };
+  const lookup = async () => {
+    if (!f.vat || f.vat.replace(/[^0-9]/g, '').length < 8) return;
+    setLook({ busy: true });
+    try {
+      const { data } = await api.get('/company-lookup', { params: { vat: f.vat, country: f.country || 'BE' } });
+      setLook(data);
+      const v = data.found?.valid ? data.found : null;
+      // fill in only what is still empty
+      setF((x) => ({ ...x, vat: data.vat, country: data.country || x.country, company: true,
+        name: x.name || v?.name || data.odoo[0]?.name || '', street: x.street || v?.street || '', zip: x.zip || v?.zip || '', city: x.city || v?.city || data.odoo[0]?.city || '',
+        email: x.email || data.odoo[0]?.email || '' }));
+      if (data.odoo.length === 1 && !link.picked) setLink((l) => ({ ...l, picked: data.odoo[0] }));
+    } catch (e) { setLook({ error: errText(e) }); }
+  };
   const findOdoo = async () => { try { const { data } = await api.get('/odoo/partners', { params: { q: link.q } }); setLink({ ...link, rows: data.partners }); } catch (e) { toast.error(errText(e)); } };
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
@@ -43,6 +58,27 @@ function CustomerForm({ value, onClose, onSaved }) {
         <DialogHeader><DialogTitle className="font-display text-xl">{f.id ? f.name : 'New customer'}</DialogTitle>
           <DialogDescription className="text-zinc-500">{f.id ? 'Changes go to the Odoo contact too.' : 'Made in Noxdock and in Odoo as a contact — or link a contact that is already in Odoo.'}</DialogDescription></DialogHeader>
         <form onSubmit={save} className="space-y-3 mt-2">
+          {!f.id && (
+            <div className="rounded-2xl bg-zinc-50 vdc-soft-panel p-3" data-testid="vat-lookup">
+              <p className="text-[12px] font-medium text-zinc-500 mb-1.5">VAT number — Noxdock fills in the rest</p>
+              <div className="flex gap-2">
+                <input className={`${field} bg-white`} value={f.vat} onChange={(e) => { setF({ ...f, vat: e.target.value }); setLook(null); }} onBlur={lookup}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); lookup(); } }} placeholder="BE0123456789" data-testid="customer-vat" />
+                <button type="button" className={`${softBtn} bg-white`} onClick={lookup} disabled={look?.busy}>{look?.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}Look up</button>
+              </div>
+              {look?.error && <p className="mt-1.5 text-[12px] text-red-600">{look.error}</p>}
+              {look && !look.busy && !look.error && (
+                <div className="mt-2 space-y-1.5 text-[12.5px]">
+                  {look.noxdock && <p className="text-red-700">Already a customer in Noxdock: <Link className="underline" to={`/customers/${look.noxdock.id}`} onClick={onClose}>{look.noxdock.name}</Link></p>}
+                  {look.found?.valid ? <p className="text-zinc-700"><Pill tone="green">VIES</Pill> {look.found.name}{look.found.city ? ` · ${look.found.street}, ${look.found.zip} ${look.found.city}` : ''}</p>
+                    : look.found ? <p className="text-amber-700">The EU VAT register says this number is not valid.</p> : look.error ? null : <p className="text-zinc-500">{look.error || 'VIES did not answer — fill it in yourself.'}</p>}
+                  {look.odoo.length === 1 && <p className="text-zinc-700"><Pill tone="violet"><BrandMark brand="odoo" className="w-3 h-3" />Odoo</Pill> Already in Odoo as {look.odoo[0].name} — this customer is linked to it.</p>}
+                  {look.odoo.length > 1 && <p className="text-amber-700">More than one Odoo contact has this number — pick one below.</p>}
+                  {look.odoo.length === 0 && look.found?.valid && <p className="text-zinc-500">Not in Odoo yet — it will be made there.</p>}
+                </div>
+              )}
+            </div>
+          )}
           {!f.id && (
             <div className="rounded-2xl bg-zinc-50 p-3">
               <p className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-500 mb-1.5"><BrandMark brand="odoo" className="w-3.5 h-3.5" />Already in Odoo?</p>
@@ -54,6 +90,8 @@ function CustomerForm({ value, onClose, onSaved }) {
                   <button type="button" className={softBtn} onClick={findOdoo}><Search className="w-4 h-4" /></button>
                 </div>
               )}
+              {!link.picked && !link.rows && look?.odoo?.length > 1 && look.odoo.map((p) => (
+                <button key={p.id} type="button" className="w-full text-left px-2 py-1.5 rounded-xl hover:bg-white text-[13px]" onClick={() => setLink({ ...link, picked: p })}>{p.name} <span className="text-zinc-400">{p.email || ''} {p.city || ''}</span></button>))}
               {!link.picked && link.rows && (link.rows.length ? link.rows.map((p) => (
                 <button key={p.id} type="button" className="w-full text-left px-2 py-1.5 rounded-xl hover:bg-white text-[13px]" onClick={() => { setLink({ ...link, picked: p }); setF({ ...f, name: f.name || p.name, email: f.email || p.email || '', vat: f.vat || p.vat || '', city: f.city || p.city || '' }); }}>
                   {p.name} <span className="text-zinc-400">{p.email || ''} {p.city || ''}</span></button>)) : <p className="text-[12px] text-zinc-400 px-1 pt-1">Not found — it will be made.</p>)}
@@ -63,7 +101,7 @@ function CustomerForm({ value, onClose, onSaved }) {
           <div className="grid grid-cols-2 gap-3">
             <input className={field} type="email" value={f.email} onChange={set('email')} placeholder="E-mail (invoices)" />
             <input className={field} value={f.phone} onChange={set('phone')} placeholder="Phone" />
-            <input className={field} value={f.vat} onChange={set('vat')} placeholder="VAT, e.g. BE0123456789" />
+            {f.id && <input className={field} value={f.vat} onChange={set('vat')} placeholder="VAT, e.g. BE0123456789" />}
             <label className="flex items-center gap-2 text-[13px] text-zinc-700 px-1"><Switch checked={f.company} onCheckedChange={(v) => setF({ ...f, company: v })} />Company</label>
           </div>
           <input className={field} value={f.street} onChange={set('street')} placeholder="Street and number" />

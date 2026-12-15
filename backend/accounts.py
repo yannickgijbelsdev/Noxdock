@@ -8,6 +8,7 @@ With the account, Noxdock shows at once: open and late invoices, the customer's 
 and their earlier tickets (GET /api/accounts/{id}/summary). Colleagues without Customers or Billing see the name only.
 """
 import logging
+import re
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -50,7 +51,11 @@ async def index(c: dict):
     """Keep the lookup fields of a customer up to date (after saving it or syncing its Odoo contacts)."""
     emails = [e for e in [(c.get("email") or "").lower(), *(c.get("contact_emails") or []), *(c.get("manual_emails") or [])] if e]
     doms = sorted({_domain(e) for e in emails if _domain(e) and _domain(e) not in FREEMAIL})
-    await C.db().customers.update_one({"id": c["id"]}, {"$set": {"email_lc": (c.get("email") or "").strip().lower() or None, "domains": doms}})
+    vat = None
+    if c.get("vat"):
+        cc, num = split_vat(c["vat"], c.get("country") or "BE")
+        vat = ("GR" if cc == "EL" else cc) + num
+    await C.db().customers.update_one({"id": c["id"]}, {"$set": {"email_lc": (c.get("email") or "").strip().lower() or None, "domains": doms, "vat_norm": vat}})
 
 
 async def sync_contacts(s: dict) -> int:
@@ -152,3 +157,77 @@ async def set_account(tid: str, body: AccountIn, request: Request):
                                                                        "text": f"Customer: {acc['name']}" if acc else "Not linked to a customer"}}})
     await C.audit(staff, "ticket.account", f"#{t['number']}", customer=acc["name"] if acc else None)
     return {"account": acc}
+
+
+# ── company data from the VAT number ──────────────────────────────────────
+VIES = "https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number"
+EU = {"AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "EL", "ES", "FI", "FR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT",
+      "RO", "SE", "SI", "SK", "XI"}
+
+
+def split_vat(raw: str, default_country: str = "BE"):
+    v = re.sub(r"[^A-Za-z0-9]", "", raw or "").upper()
+    cc = v[:2] if v[:2].isalpha() else (default_country or "BE").upper()
+    num = v[2:] if v[:2].isalpha() else v
+    if cc == "GR":
+        cc = "EL"
+    if cc == "BE" and len(num) == 9:
+        num = "0" + num          # old Belgian numbers
+    return cc, num
+
+
+def _address(text: str, cc: str) -> dict:
+    lines = [x.strip() for x in (text or "").replace(",", "\n").split("\n") if x.strip() and x.strip() != "---"]
+    out = {"street": "", "zip": "", "city": ""}
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\d{4,5})\s+(.+)$", line)
+        if m:
+            out["zip"], out["city"] = m.group(1), m.group(2).title()
+            out["street"] = " ".join(lines[:i]).title()
+            break
+    else:
+        out["street"] = " ".join(lines).title()
+    return out
+
+
+async def vies(cc: str, num: str) -> dict:
+    import httpx
+    async with httpx.AsyncClient(timeout=15) as cl:
+        r = await cl.post(VIES, json={"countryCode": cc, "vatNumber": num})
+    if r.status_code != 200:
+        raise HTTPException(502, "The EU VAT register (VIES) did not answer — try again in a minute")
+    d = r.json()
+    name = (d.get("name") or "").strip()
+    return {"valid": bool(d.get("valid")), "name": "" if name == "---" else name.title() if name.isupper() else name,
+            **_address(d.get("address") or "", cc)}
+
+
+@router.get("/company-lookup")
+async def company_lookup(request: Request, vat: str, country: str = "BE"):
+    """A VAT number → the company's official name and address (VIES), and whether it is already in Odoo or Noxdock."""
+    await C.require_page(request, "customers")
+    cc, num = split_vat(vat, country)
+    if cc not in EU or not re.fullmatch(r"[0-9A-Z]{2,13}", num or ""):
+        raise HTTPException(400, "That doesn't look like an EU VAT number")
+    full = cc + num
+    out = {"vat": ("GR" if cc == "EL" else cc) + num, "country": "GR" if cc == "EL" else cc, "found": None, "odoo": [], "noxdock": None}
+    try:
+        out["found"] = await vies(cc, num)
+    except HTTPException as e:
+        out["error"] = e.detail
+    except Exception:  # noqa: BLE001
+        out["error"] = "The EU VAT register (VIES) is not reachable right now"
+    variants = list({full, f"{cc} {num}", out["vat"], num})
+    c = await C.db().customers.find_one({"vat_norm": out["vat"]}, {"_id": 0, "id": 1, "name": 1})
+    if c:
+        out["noxdock"] = c
+    import odoo
+    s = await odoo.odoo_settings()
+    if odoo.ready(s):
+        try:
+            rows = await odoo.call(s, "res.partner", "search_read", [[["vat", "in", variants], ["parent_id", "=", False]]],
+                                   {"fields": ["id", "name", "email", "city", "vat"], "limit": 5})
+            out["odoo"] = rows or []
+        except odoo.OdooError as e:
+            out["odoo_error"] = str(e)
+    return out

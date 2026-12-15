@@ -1100,3 +1100,45 @@ def test_tickets_chats_and_mail_are_linked_to_the_customer(monkeypatch):
     lotte.cookies.set(core.COOKIE, core.make_jwt({"typ": "session", "sub": sid, "sid": "s-" + sid}, 600))
     s = lotte.get(f"/api/accounts/{cust['id']}/summary").json()
     assert s["name"] == "Bakkerij Smets" and "invoices" not in s and "services" not in s and len(s["tickets"]) == 3
+
+
+def test_company_data_from_vat_and_no_duplicates(monkeypatch):
+    import accounts
+    import odoo
+    made = []
+
+    async def fake_vies(cc, num):
+        assert (cc, num) == ("BE", "0123456789")
+        return {"valid": True, "name": "Bakkerij Smets", **accounts._address("Kerkstraat 12\n3600 GENK", "BE")}
+    monkeypatch.setattr(accounts, "vies", fake_vies)
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "res.partner" and meth == "search_read":
+            vats = dict((d[0], d[2]) for d in a[0])["vat"]
+            return [{"id": 777, "name": "Bakkerij Smets BV", "email": "info@bakkerij.be", "city": "Genk", "vat": "BE0123456789"}] if "BE0123456789" in vats else []
+        if model == "res.partner" and meth == "read":
+            return [{"id": a[0][0], "name": "x"}]
+        if model == "res.partner" and meth == "create":
+            made.append(a[0]); return 901
+        if model == "res.country":
+            return [21]
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c = setup_owner()
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "n@koodh.com", "api_key": "k", "enabled": True})
+    r = c.get("/api/company-lookup", params={"vat": "be 0123.456.789"}).json()
+    assert r["vat"] == "BE0123456789" and r["found"] == {"valid": True, "name": "Bakkerij Smets", "street": "Kerkstraat 12", "zip": "3600", "city": "Genk"}
+    assert r["odoo"][0]["id"] == 777 and r["noxdock"] is None
+    assert c.get("/api/company-lookup", params={"vat": "hallo"}).status_code == 400
+    # making it: linked to the Odoo contact that has this VAT, not a second contact
+    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "vat": "BE 0123.456.789"}).json()
+    assert cust["odoo_partner_id"] == 777 and made == [] and cust["vat"] == "BE0123456789"
+    # a second customer with the same VAT is refused
+    r = c.post("/api/customers", json={"name": "Smets", "vat": "0123456789"})
+    assert r.status_code == 409 and "already has VAT" in r.json()["detail"]
+    assert c.get("/api/company-lookup", params={"vat": "BE0123456789"}).json()["noxdock"]["name"] == "Bakkerij Smets"
+    # an unknown VAT: a new Odoo contact as before
+    assert c.post("/api/customers", json={"name": "Frituur", "vat": "BE0999999999"}).json()["odoo_partner_id"] == 901

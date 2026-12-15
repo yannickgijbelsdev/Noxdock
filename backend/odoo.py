@@ -350,8 +350,22 @@ async def add_customer(body: CustomerIn, request: Request):
     c = {"id": C.new_id(), **body.model_dump(exclude={"odoo_partner_id", "products"}), "quote_products": chosen, "platforms": [p.model_dump() for p in body.platforms],
          "services": [], "odoo_partner_id": None, "odoo_error": None, "payment": None, "created_at": C.iso(), "updated_at": C.iso(),
          "created_by": staff["name"]}
+    if body.vat:
+        import accounts
+        cc, num = accounts.split_vat(body.vat, body.country)
+        vat_norm = ("GR" if cc == "EL" else cc) + num
+        dup = await C.db().customers.find_one({"vat_norm": vat_norm}, {"_id": 0, "id": 1, "name": 1})
+        if dup:
+            raise HTTPException(409, f"{dup['name']} already has VAT number {vat_norm} in Noxdock")
+        c["vat"] = vat_norm
     if ready(s):
         try:
+            if not body.odoo_partner_id and c.get("vat"):
+                same = await call(s, "res.partner", "search_read", [[["vat", "in", list({c["vat"], c["vat"][:2] + " " + c["vat"][2:]})], ["parent_id", "=", False]]],
+                                  {"fields": ["id"], "limit": 2})
+                if len(same or []) == 1:
+                    body.odoo_partner_id = same[0]["id"]     # already in Odoo: link it, don't make a second one
+                    c["odoo_linked_by_vat"] = True
             if body.odoo_partner_id:
                 found = await call(s, "res.partner", "read", [[body.odoo_partner_id]], {"fields": ["id", "name"]})
                 if not found:
