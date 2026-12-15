@@ -10,7 +10,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 export const greetingFor = (h) => (h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening');
 
-export default function KoodhGreeting({ name = '', kicker, focusing = false, focus, onChangeFocus, onFocusOff, actions = [], children, seconds = false }) {
+export default function KoodhGreeting({ name = '', kicker, focusing = false, focus, onChangeFocus, onFocusOff, actions = [], children, seconds = false, clock: showClock = true }) {
   const [now, setNow] = useState(new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -45,10 +45,12 @@ export default function KoodhGreeting({ name = '', kicker, focusing = false, foc
             {onFocusOff && <button type="button" onClick={onFocusOff} className="h-7 px-3 rounded-full text-[12px] font-medium bg-violet-500 hover:bg-violet-600 text-white" data-testid="focus-off">Turn off focus</button>}
           </div>
         )}
-        <p className="mt-1 text-[15px] text-zinc-500" data-testid="dashboard-clock">
-          {now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · {clock}
-          {children}
-        </p>
+        {showClock && (
+          <p className="mt-1 text-[15px] text-zinc-500" data-testid="dashboard-clock">
+            {now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · {clock}
+            {children}
+          </p>
+        )}
       </div>
       {actions.length > 0 && (
         <div className="relative ml-auto flex items-center gap-2">
