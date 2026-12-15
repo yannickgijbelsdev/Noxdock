@@ -103,13 +103,13 @@ class OdooSettingsIn(BaseModel):
 
 @router.get("/odoo/settings")
 async def get_settings(request: Request):
-    await C.require_admin(request)
+    await C.require_manager(request)
     return public_settings(await odoo_settings())
 
 
 @router.put("/odoo/settings")
 async def put_settings(body: OdooSettingsIn, request: Request):
-    admin = await C.require_admin(request)
+    admin = await C.require_manager(request)
     upd = {}
     if body.url is not None:
         url = body.url.strip().rstrip("/")
@@ -133,7 +133,7 @@ async def put_settings(body: OdooSettingsIn, request: Request):
 
 @router.post("/odoo/test")
 async def test(request: Request):
-    await C.require_admin(request)
+    await C.require_manager(request)
     s = await odoo_settings()
     if not (s.get("url") and s.get("db") and s.get("login") and s.get("api_key")):
         raise HTTPException(400, "Fill in the address, database, login and API key first")
@@ -590,6 +590,14 @@ async def billing(request: Request, view: str = "open", customer: str = "", q: s
 
 class RulesIn(BaseModel):
     rules: List[dict] = Field(max_length=10)
+
+
+@router.get("/odoo/rules")
+async def get_rules(request: Request):
+    """Payment rules stay with the admins (Settings); the Odoo connection itself is on the Manager's page."""
+    await C.require_admin(request)
+    s = await odoo_settings()
+    return {"rules": s.get("rules") or [], "enabled": ready(s)}
 
 
 @router.put("/odoo/rules")

@@ -158,6 +158,14 @@ async def require_page(request: Request, *pages: str) -> dict:
     return staff
 
 
+async def require_manager(request: Request) -> dict:
+    """Manager settings (Microsoft 365, Odoo connection, Claude, connectors): only the Manager account."""
+    staff = await current_staff(request)
+    if not is_manager(staff):
+        raise HTTPException(403, "Only the Manager can open these settings")
+    return staff
+
+
 def public_staff(s: dict) -> dict:
     return {"id": s["id"], "name": s.get("name", ""), "email": s.get("email", ""), "role": s.get("role", "agent"),
             "avatar_color": s.get("avatar_color", "#7380b6"), "presence": presence_of(s), "disabled": bool(s.get("disabled")),

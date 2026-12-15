@@ -19,6 +19,7 @@ import { StaffPage, PlatformsPage, AnnouncementsPage, AuditPage, SettingsPage } 
 import { Loader2 } from './lib/icons';
 import './App.css';
 import OrdersPage from './pages/OrdersPage';
+import ManagerSettingsPage from './pages/ManagerSettingsPage';
 
 function Protected({ admin = false }) {
   const { staff, loading } = useAuth();
@@ -34,6 +35,11 @@ function AdminOnly({ children }) {
 }
 
 /* A page this colleague may not open (Koodh Support staff → Pages) sends them back to the Queue. */
+function ManagerOnly({ children }) {
+  const { staff } = useAuth();
+  return staff?.manager ? children : <Navigate to="/" replace />;
+}
+
 function PageOnly({ page, children }) {
   const { staff } = useAuth();
   return !staff?.pages || staff.pages.includes(page) ? children : <Navigate to="/" replace />;
@@ -68,6 +74,7 @@ export default function App() {
               <Route path="/staff" element={<AdminOnly><StaffPage /></AdminOnly>} />
               <Route path="/platforms" element={<AdminOnly><PlatformsPage /></AdminOnly>} />
               <Route path="/audit" element={<AdminOnly><AuditPage /></AdminOnly>} />
+              <Route path="/manager" element={<ManagerOnly><ManagerSettingsPage /></ManagerOnly>} />
               <Route path="/settings" element={<AdminOnly><SettingsPage /></AdminOnly>} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />

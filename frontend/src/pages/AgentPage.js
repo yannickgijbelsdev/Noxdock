@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import PageHeader from '../components/PageHeader';
 import { card, softBtn, primary, field, Empty, Pill } from '../components/bits';
@@ -63,7 +63,7 @@ export function RunView({ runId, onClose }) {
   );
 }
 
-function SettingsCard() {
+export function SettingsCard() {
   const confirm = useConfirm();
   const [s, setS] = useState(null);
   const [key, setKey] = useState('');
@@ -98,7 +98,7 @@ function SettingsCard() {
   );
 }
 
-function ConnectorsCard() {
+export function ConnectorsCard() {
   const [rows, setRows] = useState(null);
   const [edit, setEdit] = useState(null);
   const [busy, setBusy] = useState('');
@@ -111,7 +111,7 @@ function ConnectorsCard() {
   };
   const policy = async (c, t, p) => { try { await api.put(`/connectors/${c.id}/tools/${encodeURIComponent(t.name)}`, { policy: p }); load(); } catch (e) { toast.error(errText(e)); } };
   return (
-    <div className={`${card} mt-5`} data-testid="connectors">
+    <div className={card} data-testid="connectors">
       <div className="flex items-center gap-2 mb-1"><Plug className="w-4 h-4 text-zinc-500" /><p className="text-[15px] font-semibold text-zinc-900 flex-1">Connectors (MCP)</p>
         <button type="button" className={softBtn} onClick={() => setEdit({ name: '', url: '', token: '', enabled: true })} data-testid="connector-add"><Plus className="w-4 h-4" />Connector</button></div>
       <p className="text-[12.5px] text-zinc-500 mb-3">Noxdock talks to them itself — every call goes through here. Off: the agent never sees the tool · Ask: a person approves each call · Auto: runs on its own.</p>
@@ -168,7 +168,6 @@ function ConnectorsCard() {
 
 export default function AgentPage() {
   const { staff } = useAuth();
-  const isAdmin = ['owner', 'admin'].includes(staff?.role) || staff?.manager;
   const [params, setParams] = useSearchParams();
   const [runs, setRuns] = useState(null);
   const load = useCallback(() => api.get('/agent/runs').then(({ data }) => setRuns(data.runs)).catch(() => {}), []);
@@ -193,7 +192,7 @@ export default function AgentPage() {
           </ul>
         )}
       </div>
-      {isAdmin && <div className="mt-5"><SettingsCard /><ConnectorsCard /></div>}
+      {staff?.manager && <p className="mt-4 text-[12.5px] text-zinc-500">The Claude key, the model, the on/off switch and the connectors are on <Link to="/manager" className="text-[#5f6ca3] hover:underline">Manager settings</Link>.</p>}
       <RunView runId={open} onClose={() => setParams({})} />
     </div>
   );

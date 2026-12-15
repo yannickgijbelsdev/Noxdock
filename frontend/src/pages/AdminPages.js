@@ -405,8 +405,7 @@ export function SettingsPage() {
       </div>
       <CategoriesCard />
       <TemplatesCard />
-      <MicrosoftCard />
-      <OdooCard />
+      <PaymentRulesCard />
     </div>
   );
 }
@@ -473,7 +472,7 @@ function CategoriesCard() {
 }
 
 /* ── Microsoft 365: payments@ and info@ as tickets, Outlook calendars ─── */
-function MicrosoftCard() {
+export function MicrosoftCard() {
   const [m, setM] = useState(null);
   const [secret, setSecret] = useState('');
   const [test, setTest] = useState(null);
@@ -483,7 +482,7 @@ function MicrosoftCard() {
   if (!m) return null;
   const boxes = m.mailboxes || [];
   return (
-    <div className={`${card} max-w-3xl mt-5 space-y-4`} data-testid="microsoft-card">
+    <div className={`${card} space-y-4`} data-testid="microsoft-card">
       <div>
         <p className="text-[15px] font-semibold text-zinc-900">Microsoft 365 — e-mail and calendars</p>
         <p className="text-[12.5px] text-zinc-500">Mail to these addresses becomes a ticket; an answer in Noxdock goes out as a reply from the same address. Calendars: today and tomorrow of every colleague — in a meeting (Busy) nothing rings.</p>
@@ -610,24 +609,16 @@ function TemplatesCard() {
 
 /* ── Odoo: connection and payment rules ─────────────────────────────── */
 const RULE_ACTION = { remind: 'Reminder task', pause: 'Pause services', stop: 'Stop services' };
-function OdooCard() {
-  const [payTemplates, setPayTemplates] = useState([]);
-  useEffect(() => { api.get('/templates', { params: { use: 'payment' } }).then(({ data }) => setPayTemplates(data.templates)).catch(() => {}); }, []);
-  const confirm = useConfirm();
+export function OdooCard() {
   const [o, setO] = useState(null);
   const [key, setKey] = useState('');
   const [test, setTest] = useState(null);
   const [busy, setBusy] = useState('');
   useEffect(() => { api.get('/odoo/settings').then(({ data }) => setO(data)).catch(() => {}); }, []);
   const save = async (patch, ok = 'Saved') => { try { const { data } = await api.put('/odoo/settings', patch); setO(data); toast.success(ok); } catch (e) { toast.error(errText(e)); } };
-  const saveRules = async (rules) => { try { const { data } = await api.put('/odoo/rules', { rules }); setO({ ...o, rules: data.rules }); toast.success('Payment rules saved'); } catch (e) { toast.error(errText(e)); } };
   if (!o) return null;
-  const setRule = async (i, patch) => {
-    if (patch.mode === 'auto' && o.rules[i].action !== 'remind' && !(await confirm({ title: 'Let this rule act by itself?', description: `${RULE_ACTION[o.rules[i].action]} ${o.rules[i].days} days after the due date — without asking an admin first. Customers marked “never automatically” stay excluded; paid again, paused services come back on.`, confirmLabel: 'Automatic', destructive: true }))) return;
-    saveRules(o.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  };
   return (
-    <div className={`${card} max-w-3xl mt-5 space-y-4`} data-testid="odoo-card">
+    <div className={`${card} space-y-4`} data-testid="odoo-card">
       <div><p className="text-[15px] font-semibold text-zinc-900"><BrandMark brand="odoo-word" className="h-6 w-auto" /></p>
         <p className="text-[12.5px] text-zinc-500">Customers made in Noxdock appear in Odoo; products and invoices come from Odoo every 15 minutes. Use a separate Odoo user for Noxdock with its own API key.</p></div>
       <div className="grid sm:grid-cols-3 gap-3">
@@ -652,8 +643,29 @@ function OdooCard() {
       </div>
       {test && <p className="text-[12.5px] text-emerald-700">Connected to Odoo {test.version} as {test.user}{test.company ? ` (${test.company})` : ''}.</p>}
       <p className={`text-[12px] ${o.last_error ? 'text-amber-700' : 'text-zinc-400'}`}>{o.last_sync_at ? `Last fetched ${ago(o.last_sync_at)} · ${o.products} products${o.last_error ? ` — ${o.last_error}` : ''}` : 'Not fetched yet'}</p>
-      <div className="pt-2 border-t border-zinc-100">
-        <p className="text-[14px] font-semibold text-zinc-900 mt-2">When a customer doesn't pay</p>
+    </div>
+  );
+}
+
+/* Payment rules (admins): what happens when a customer doesn't pay. The Odoo connection itself is on Manager settings. */
+function PaymentRulesCard() {
+  const confirm = useConfirm();
+  const [o, setO] = useState(null);
+  const [payTemplates, setPayTemplates] = useState([]);
+  useEffect(() => {
+    api.get('/odoo/rules').then(({ data }) => setO(data)).catch(() => {});
+    api.get('/templates', { params: { use: 'payment' } }).then(({ data }) => setPayTemplates(data.templates)).catch(() => {});
+  }, []);
+  const saveRules = async (rules) => { try { const { data } = await api.put('/odoo/rules', { rules }); setO({ ...o, rules: data.rules }); toast.success('Payment rules saved'); } catch (e) { toast.error(errText(e)); } };
+  if (!o) return null;
+  const setRule = async (i, patch) => {
+    if (patch.mode === 'auto' && o.rules[i].action !== 'remind' && !(await confirm({ title: 'Let this rule act by itself?', description: `${RULE_ACTION[o.rules[i].action]} ${o.rules[i].days} days after the due date — without asking an admin first. Customers marked “never automatically” stay excluded; paid again, paused services come back on.`, confirmLabel: 'Automatic', destructive: true }))) return;
+    saveRules(o.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  };
+  return (
+    <div className={`${card} max-w-3xl mt-5`} data-testid="payment-rules">
+      <div>
+        <p className="text-[15px] font-semibold text-zinc-900 flex items-center gap-2">When a customer doesn't pay</p>
         <p className="text-[12.5px] text-zinc-500 mb-2">Days after the due date of the oldest open invoice. “Propose” waits for an admin under Billing; “Automatic” acts by itself.</p>
         <ul className="divide-y divide-zinc-100">
           {(o.rules || []).map((r, i) => (

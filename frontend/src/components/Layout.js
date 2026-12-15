@@ -5,7 +5,7 @@ import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
-  Package,
+  Package, LockKey,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -46,6 +46,7 @@ const adminNav = [
   { to: '/platforms', label: 'Platforms', icon: Plug },
   { to: '/audit', label: 'Audit log', icon: History },
   { to: '/settings', label: 'Settings', icon: Settings },
+  { to: '/manager', label: 'Manager settings', icon: LockKey, manager: true },
 ];
 const THEME_LABEL = { auto: 'Auto', light: 'Light', dark: 'Dark' };
 const isActive = (pathname, item) => (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + '/'));
@@ -88,14 +89,15 @@ export default function Layout() {
   const isAdmin = ['owner', 'admin'].includes(staff?.role);
   // only the pages this colleague may open (set per person under Koodh Support staff)
   const mine = mainNav.filter((i) => !i.page || !staff?.pages || staff.pages.includes(i.page));
-  const nav = isAdmin ? [...mine, ...adminNav] : mine;
+  const admin = adminNav.filter((i) => !i.manager || staff?.manager);   // Manager settings: only for the Manager
+  const nav = isAdmin ? [...mine, ...admin] : mine;
   useLive(useCallback((m) => { if (m.t === 'me.pages') setStaff((s) => (s ? { ...s, pages: m.pages } : s)); }, [setStaff]));
   const current = nav.find((i) => isActive(location.pathname, i));
   const navStatus = useNavStatus();
   const ns = (to) => { const x = navStatus[to] || {}; return { badge: x.count || 0, badgeTone: x.tone }; };
   const item = (i) => ({ key: i.to, label: i.label, icon: i.icon, to: i.to, end: i.end, active: isActive(location.pathname, i), ...ns(i.to),
     testId: `nav-${i.label.toLowerCase().replace(/[^a-z]+/g, '-')}` });
-  const groups = [mine.map(item), isAdmin ? adminNav.map(item) : []];
+  const groups = [mine.map(item), isAdmin ? admin.map(item) : []];
 
   const cycleTheme = () => setMode(themeMode === 'auto' ? 'light' : themeMode === 'light' ? 'dark' : 'auto');
   const ThemeIcon = themeMode === 'auto' ? SunMoon : themeMode === 'light' ? Sun : Moon;

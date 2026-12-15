@@ -323,13 +323,13 @@ class MailSettingsIn(BaseModel):
 
 @router.get("/mail/settings")
 async def get_mail_settings(request: Request):
-    await C.require_admin(request)
+    await C.require_manager(request)
     return public_settings(await mail_settings())
 
 
 @router.put("/mail/settings")
 async def put_mail_settings(body: MailSettingsIn, request: Request):
-    admin = await C.require_admin(request)
+    admin = await C.require_manager(request)
     cur = await mail_settings()
     upd = {}
     for k in ("tenant_id", "client_id"):
@@ -366,7 +366,7 @@ async def put_mail_settings(body: MailSettingsIn, request: Request):
 @router.post("/mail/test")
 async def test_mail(request: Request):
     """Check sign-in and read access to every mailbox — reads nothing but the inbox name."""
-    await C.require_admin(request)
+    await C.require_manager(request)
     s = await mail_settings()
     if not (s.get("tenant_id") and s.get("client_id") and s.get("client_secret")):
         raise HTTPException(400, "Fill in tenant id, client id and client secret first")
@@ -383,7 +383,7 @@ async def test_mail(request: Request):
 
 @router.post("/mail/run")
 async def run_now(request: Request):
-    await C.require_admin(request)
+    await C.require_manager(request)
     out = await poll_once()
     out["calendars"] = await refresh_calendars()
     return out

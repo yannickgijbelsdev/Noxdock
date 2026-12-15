@@ -1271,3 +1271,23 @@ def test_templates_with_variables_and_payment_reminders(monkeypatch):
     # archived, not deleted
     assert c.post(f"/api/templates/{t['id']}/archive").json()["active"] is False
     assert t["id"] not in [x["id"] for x in c.get("/api/templates").json()["templates"]]
+
+
+def test_manager_settings_are_only_for_the_manager():
+    c = setup_owner()
+    sid = core.new_id()
+    asyncio_run(core.db().staff.insert_one({"id": sid, "name": "Chiel", "email": "chiel@koodh.com", "role": "admin", "totp_enabled": True, "created_at": core.iso()}))
+    asyncio_run(core.db().sessions.insert_one({"sid": "s-" + sid, "staff_id": sid, "active": True, "created_at": core.iso(), "seen_at": core.iso()}))
+    chiel = staff_client()
+    chiel.cookies.set(core.COOKIE, core.make_jwt({"typ": "session", "sub": sid, "sid": "s-" + sid}, 600))
+    for method, path, body in [("get", "/api/mail/settings", None), ("put", "/api/mail/settings", {"enabled": False}), ("post", "/api/mail/test", None),
+                               ("get", "/api/odoo/settings", None), ("put", "/api/odoo/settings", {"enabled": False}), ("post", "/api/odoo/test", None),
+                               ("get", "/api/agent/settings", None), ("put", "/api/agent/settings", {"enabled": False}),
+                               ("post", "/api/connectors", {"name": "Test", "url": "http://x/api/mcp", "token": "t"})]:
+        r = getattr(chiel, method)(path, **({"json": body} if body is not None else {}))
+        assert r.status_code == 403, (path, r.status_code)
+        if path != "/api/connectors":       # (the Manager's call would reach out to the connector)
+            assert getattr(c, method)(path, **({"json": body} if body is not None else {})).status_code != 403, path
+    # admins keep the payment rules and the rest of Settings
+    assert chiel.get("/api/odoo/rules").status_code == 200 and chiel.get("/api/templates").status_code == 200
+    assert chiel.get("/api/connectors").status_code == 200        # flows and tasks still pick a connector

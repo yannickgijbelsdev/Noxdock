@@ -67,14 +67,14 @@ class AgentSettingsIn(BaseModel):
 
 @router.get("/agent/settings")
 async def get_agent_settings(request: Request):
-    await C.require_admin(request)
+    await C.require_manager(request)
     s = await agent_settings()
     return {**{k: v for k, v in s.items() if k != "api_key"}, "has_api_key": bool(_api_key(s))}
 
 
 @router.put("/agent/settings")
 async def put_agent_settings(body: AgentSettingsIn, request: Request):
-    admin = await C.require_admin(request)
+    admin = await C.require_manager(request)
     upd = {k: v for k, v in body.model_dump().items() if v is not None and k != "api_key"}
     if body.model is not None and not re.match(r"^claude-[a-z0-9.\-]+$", body.model):
         raise HTTPException(400, "Unknown model name")
@@ -122,7 +122,7 @@ async def list_connectors(request: Request):
 
 @router.post("/connectors")
 async def add_connector(body: ConnectorIn, request: Request):
-    admin = await C.require_admin(request)
+    admin = await C.require_manager(request)
     slug = _slug(body.name)
     if await C.db().connectors.find_one({"slug": slug}):
         raise HTTPException(400, "There is already a connector with that name")
@@ -136,7 +136,7 @@ async def add_connector(body: ConnectorIn, request: Request):
 
 @router.put("/connectors/{cid}")
 async def update_connector(cid: str, body: ConnectorIn, request: Request):
-    admin = await C.require_admin(request)
+    admin = await C.require_manager(request)
     if not await C.db().connectors.find_one({"id": cid}):
         raise HTTPException(404, "Not found")
     upd = {"name": body.name.strip(), "url": _check_url(body.url), "enabled": body.enabled}
@@ -175,7 +175,7 @@ async def refresh_tools(cid: str) -> dict:
 
 @router.post("/connectors/{cid}/refresh")
 async def refresh(cid: str, request: Request):
-    await C.require_admin(request)
+    await C.require_manager(request)
     if not await C.db().connectors.find_one({"id": cid}):
         raise HTTPException(404, "Not found")
     return await refresh_tools(cid)
@@ -187,7 +187,7 @@ class PolicyIn(BaseModel):
 
 @router.put("/connectors/{cid}/tools/{tool}")
 async def set_policy(cid: str, tool: str, body: PolicyIn, request: Request):
-    admin = await C.require_admin(request)
+    admin = await C.require_manager(request)
     if body.policy not in POLICIES:
         raise HTTPException(400, "off, ask or auto")
     r = await C.db().connectors.update_one({"id": cid, "tools.name": tool}, {"$set": {"tools.$.policy": body.policy, "tools.$.new": False}})
