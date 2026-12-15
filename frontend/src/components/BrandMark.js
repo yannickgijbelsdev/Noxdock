@@ -3,11 +3,11 @@ import { Sparkles } from '../lib/icons';
 
 /*
  * The logo of the service a thing belongs to, next to everything that is Odoo or Claude.
- * The files live in /public/brand: odoo-mark.png and odoo.png (Odoo's own logo), claude.svg (Claude's
- * logo — put the official file from Anthropic there). Without a file a neutral sparkle is shown.
+ * The files live in /public/brand: odoo-mark.png and odoo.png (Odoo's own logo), claude-mark.png and
+ * claude.png (Claude's logo). Without a file a neutral sparkle is shown.
  */
-const SRC = { odoo: '/brand/odoo-mark.png', 'odoo-word': '/brand/odoo.png', claude: '/brand/claude.svg' };
-const NAME = { odoo: 'Odoo', 'odoo-word': 'Odoo', claude: 'Claude' };
+const SRC = { odoo: '/brand/odoo-mark.png', 'odoo-word': '/brand/odoo.png', claude: '/brand/claude-mark.png', 'claude-word': '/brand/claude.png' };
+const NAME = { odoo: 'Odoo', 'odoo-word': 'Odoo', claude: 'Claude', 'claude-word': 'Claude' };
 
 export default function BrandMark({ brand, className = 'w-4 h-4', title }) {
   const [missing, setMissing] = useState(false);
