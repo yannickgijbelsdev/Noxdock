@@ -147,6 +147,36 @@ async def list_tickets(request: Request, status: str = "", platform: str = "", v
     return {"tickets": rows, "counts": counts}
 
 
+@router.get("/live")
+async def live_history(request: Request):
+    """Recent chats and calls (the live ones arrive over the websocket)."""
+    await C.current_staff(request)
+    chats = await C.db().chats.find({}, {"_id": 0, "messages": 0}).sort("created_at", -1).to_list(60)
+    calls = await C.db().calls.find({}, {"_id": 0}).sort("created_at", -1).to_list(60)
+    return {"chats": chats, "calls": calls}
+
+
+@router.get("/live/chats/{chat_id}")
+async def live_chat(chat_id: str, request: Request):
+    await C.current_staff(request)
+    chat = await C.db().chats.find_one({"id": chat_id}, {"_id": 0})
+    if not chat:
+        raise HTTPException(404, "Chat not found")
+    return chat
+
+
+@router.get("/nav")
+async def nav_counts(request: Request):
+    """Numbers for the side menu."""
+    staff = await C.current_staff(request)
+    active = {"$in": ["open", "in_progress", "waiting"]}
+    return {"/tickets": {"count": await C.db().tickets.count_documents({"assigned_to": staff["id"], "status": active, "unread_staff": True})
+                         or await C.db().tickets.count_documents({"assigned_to": None, "status": active}),
+                         "tone": "danger" if await C.db().tickets.count_documents({"status": active, "priority": "urgent"}) else None},
+            "/live": {"count": await C.db().chats.count_documents({"status": "waiting"}) + await C.db().calls.count_documents({"status": "ringing"}),
+                      "tone": "warn"}}
+
+
 async def _ticket(tid: str) -> dict:
     t = await C.db().tickets.find_one({"id": tid}, {"_id": 0})
     if not t:

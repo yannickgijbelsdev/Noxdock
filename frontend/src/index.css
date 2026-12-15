@@ -1,0 +1,262 @@
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Same typography and canvas as the Clara redesign */
+body {
+  margin: 0;
+  font-family: 'Geist', 'Outfit', 'Inter', sans-serif;
+  font-feature-settings: 'ss01', 'cv11';
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: #f3f4f7;
+  color: #0f172a;
+}
+
+code, .font-mono {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+h1, h2, h3, h4, h5, h6, .font-display {
+  font-family: 'Outfit', sans-serif;
+}
+
+.clara-soft {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+/* ── Clara shell (shared with clr.koodh.com) ── */
+.clara-canvas-bg {
+  background-color: #f3f4f7;
+  background-image: radial-gradient(1200px 600px at 0% 0%, rgba(115, 128, 182, 0.10), transparent 60%),
+    radial-gradient(900px 500px at 100% 100%, rgba(115, 128, 182, 0.06), transparent 60%);
+  background-attachment: fixed;
+}
+@keyframes clara-page-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.clara-page-in {
+  animation: clara-page-in 0.28s ease-out backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .clara-page-in { animation: none; }
+}
+.scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+/* Light <-> dark fades instead of snapping */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: background-color 0.6s ease, color 0.6s ease, border-color 0.6s ease, box-shadow 0.6s ease, fill 0.6s ease !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-switching *, .theme-switching *::before, .theme-switching *::after { transition: none !important; }
+}
+
+.clara-lift {
+  transition: transform .25s ease, box-shadow .25s ease;
+}
+.clara-lift:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 40px rgba(2, 6, 23, .09);
+}
+
+::selection { background: #d3d7ec; color: #252a40; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px; border: 2px solid #F5F6F8; }
+*::-webkit-scrollbar-thumb:hover { background: #8f99c5; }
+
+@layer base {
+  :root {
+    --background: 220 20% 97%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 228 31% 58%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 16% 47%;
+    --accent: 210 40% 96%;
+    --accent-foreground: 222 47% 11%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 91%;
+    --input: 214 32% 91%;
+    --ring: 228 31% 58%;
+    --chart-1: 228 31% 58%;
+    --chart-2: 160 84% 39%;
+    --chart-3: 38 92% 50%;
+    --chart-4: 0 84% 60%;
+    --chart-5: 270 70% 60%;
+    --radius: 1.25rem;
+  }
+}
+
+/* Clara: cards are shadow-first — soften all slate borders */
+.border-slate-200 { border-color: rgb(226 232 240 / 0.65); }
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+@layer base {
+  [data-debug-wrapper="true"] {
+    display: contents !important;
+  }
+  [data-debug-wrapper="true"] > * {
+    margin-left: inherit; margin-right: inherit; margin-top: inherit; margin-bottom: inherit;
+    padding-left: inherit; padding-right: inherit; padding-top: inherit; padding-bottom: inherit;
+    column-gap: inherit; row-gap: inherit; gap: inherit;
+    border-left-width: inherit; border-right-width: inherit; border-top-width: inherit; border-bottom-width: inherit;
+  }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background: #8f99c5; }
+
+/* Soft Clara shadow on white bordered cards */
+.bg-white.border-slate-200 { box-shadow: 0 4px 24px rgba(2, 6, 23, .06); }
+
+/* Terminal log styles */
+.terminal-log {
+  background: #050505;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  padding: 1rem;
+  overflow-y: auto;
+  max-height: 400px;
+}
+.terminal-log .log-info { color: #A3A3A3; }
+.terminal-log .log-success { color: #10B981; }
+.terminal-log .log-error { color: #EF4444; }
+.terminal-log .log-warning { color: #F59E0B; }
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in {
+  animation: fadeIn 0.3s ease-out forwards;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.pulse-dot { animation: pulse-dot 2s ease-in-out infinite; }
+
+@keyframes git-update-glow {
+  0%, 100% {
+    filter: drop-shadow(0 0 3px rgba(52, 211, 153, 0.55)) drop-shadow(0 0 6px rgba(52, 211, 153, 0.28));
+  }
+  50% {
+    filter: drop-shadow(0 0 5px rgba(52, 211, 153, 0.95)) drop-shadow(0 0 12px rgba(52, 211, 153, 0.55));
+  }
+}
+.git-update-glow {
+  animation: git-update-glow 2.2s ease-in-out infinite;
+}
+
+/* ─── Page entrance: staggered fade-up on every route load ─── */
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(16px); }
+}
+.page-anim > * > * {
+  animation: pageFadeUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: 340ms;
+}
+.page-anim > * > *:nth-child(1) { animation-delay: 40ms; }
+.page-anim > * > *:nth-child(2) { animation-delay: 90ms; }
+.page-anim > * > *:nth-child(3) { animation-delay: 140ms; }
+.page-anim > * > *:nth-child(4) { animation-delay: 190ms; }
+.page-anim > * > *:nth-child(5) { animation-delay: 240ms; }
+.page-anim > * > *:nth-child(6) { animation-delay: 290ms; }
+
+/* ─── Micro-interactions: modern press + smooth hovers everywhere ─── */
+button {
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+  transition-duration: 0.15s;
+  transition-timing-function: ease;
+}
+button:not(:disabled):active { transform: scale(0.97); }
+
+.hover-lift {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.hover-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.7);
+}
+
+::selection { background: rgba(244, 63, 94, 0.35); color: #fff; }
+
+@media (prefers-reduced-motion: reduce) {
+  .page-anim > * > * { animation: none; }
+  button:not(:disabled):active { transform: none; }
+}
+
+/* ─── CLI terminal bits (connectivity check dialog) ─── */
+.cli-cursor::after {
+  content: "█";
+  color: #34d399;
+  animation: cliBlink 1s steps(1) infinite;
+}
+.cli-dots::after {
+  content: "";
+  animation: cliDots 1.4s steps(4, end) infinite;
+}
+@keyframes cliBlink { 50% { opacity: 0; } }
+@keyframes cliDots {
+  0% { content: ""; }
+  25% { content: "."; }
+  50% { content: ".."; }
+  75% { content: "..."; }
+}
+
+/* Soft moving colour field (login brand panel) — same as Clara. Set --c to a colour. */
+.clara-aurora {
+  --c: #7380b6;
+  background:
+    radial-gradient(60% 120% at 15% 20%, color-mix(in srgb, var(--c) 55%, transparent), transparent 70%),
+    radial-gradient(50% 120% at 85% 80%, color-mix(in srgb, var(--c) 35%, #ffffff), transparent 70%),
+    linear-gradient(120deg, color-mix(in srgb, var(--c) 18%, #ffffff), #ffffff);
+  background-size: 160% 160%, 160% 160%, 100% 100%;
+  animation: clara-aurora 9s ease-in-out infinite alternate;
+}
+.theme-dark .clara-aurora {
+  background:
+    radial-gradient(60% 120% at 15% 20%, color-mix(in srgb, var(--c) 55%, transparent), transparent 70%),
+    radial-gradient(50% 120% at 85% 80%, color-mix(in srgb, var(--c) 30%, #161a22), transparent 70%),
+    linear-gradient(120deg, color-mix(in srgb, var(--c) 18%, #161a22), #161a22);
+  background-size: 160% 160%, 160% 160%, 100% 100%;
+}
+@keyframes clara-aurora {
+  from { background-position: 0% 0%, 100% 100%, 0 0; }
+  to { background-position: 60% 40%, 40% 60%, 0 0; }
+}
+@media (prefers-reduced-motion: reduce) { .clara-aurora { animation: none; } }
+
+/* Noxdock: a gentle pulse on "available", a ring on incoming calls */
+@keyframes nx-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0.45); } 50% { box-shadow: 0 0 0 5px rgba(16,185,129,0); } }
+.nx-pulse { animation: nx-pulse 2s ease-in-out infinite; }
+@keyframes nx-ring { 0%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(-12deg); } 20%, 40% { transform: rotate(12deg); } 50% { transform: rotate(0); } }
+.nx-ring svg { animation: nx-ring 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .nx-pulse, .nx-ring svg { animation: none; } }

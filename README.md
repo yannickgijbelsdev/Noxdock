@@ -1,0 +1,38 @@
+# Noxdock
+
+Koodh Support's platform: one queue for tickets, live chats and browser calls from Clara,
+Clara Campaigns and VDC, plus per-ticket support rights on those platforms.
+
+* `backend/` — FastAPI (`server:app`, port 8001), MongoDB. Tests: `pytest backend/tests`.
+* `frontend/` — React (CRA + craco), same shell and design as Clara/VDC. `/widget` is the customer widget.
+
+## Environment (backend)
+
+| Variable | |
+|---|---|
+| `MONGO_URL`, `DB_NAME` | database |
+| `JWT_SECRET` | ≥ 32 random characters |
+| `ENCRYPTION_KEY` | Fernet key (platform secrets, 2FA secrets) |
+| `SETUP_TOKEN` | needed once, to make the first owner account |
+| `GATEWAY_SECRET` | Traefik adds `X-Noxdock-Gateway` with this on the KOODH AUTH VPN route; without it staff routes answer 403 |
+| `PUBLIC_URL` | `https://noxdock.com` |
+| `TURN_URL`, `TURN_USER`, `TURN_PASSWORD` | optional TURN relay for calls behind strict firewalls |
+
+## Reachability
+
+* Staff UI and API: only over KOODH AUTH VPN (gateway header) + own account + mandatory 2FA.
+* Public: `/widget`, `/static/*`, `/api/widget/*` (customer token signed by a platform),
+  `/api/integrations/*` (HMAC-signed platform requests), `/api/health`.
+
+## Platform integration
+
+Each platform gets a secret in Noxdock → Platforms (`NOXDOCK_SECRET` on the platform).
+
+* Customer token: HS256 JWT `{iss: <platform>, aud: "noxdock-widget", sub, name, email, tenant: {id, name}, iat, exp ≤ 30 min}`;
+  the platform shows `https://noxdock.com/widget#token=…` in an iframe (`allow="microphone"`) and answers
+  `postMessage({type: 'noxdock:need-token'})` with `{type: 'noxdock:token', token}`.
+* Signed calls: `Authorization: Noxdock <platform>:<unix ts>:<hex HMAC-SHA256(secret, "ts\nMETHOD\npath\nsha256(body)")>`.
+* Support rights: the agent opens `<platform>/api/noxdock/sso?token=<JWT aud "noxdock-sso", 60 s>`; the platform
+  checks `GET /api/integrations/grants/{id}` while the agent works and reports actions to
+  `POST /api/integrations/grants/{id}/events`.
+* One-time import of old tickets: `POST /api/integrations/import`.

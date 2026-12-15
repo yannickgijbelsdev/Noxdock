@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
-node_modules/
+node_modules
 frontend/build/
 .env
+.pytest_cache/

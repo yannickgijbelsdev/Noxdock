@@ -1,0 +1,14 @@
+/* Clara Deploy Dashboard - Custom Styles */
+
+
+/* Progress bar color override */
+[role="progressbar"] > div {
+  background-color: #007AFF !important;
+}
+
+/* Recharts tooltip override */
+.recharts-default-tooltip {
+  background-color: #121212 !important;
+  border: 1px solid #262626 !important;
+  border-radius: 2px !important;
+}
