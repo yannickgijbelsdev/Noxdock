@@ -1,0 +1,31 @@
+"""Runs the real app against an in-memory MongoDB (mongomock-motor)."""
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from cryptography.fernet import Fernet
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("MONGO_URL", "mongodb://unused")
+os.environ.setdefault("DB_NAME", "noxdock_test")
+os.environ.setdefault("JWT_SECRET", "test-" + "x" * 40)
+os.environ.setdefault("ENCRYPTION_KEY", Fernet.generate_key().decode())
+os.environ.setdefault("SETUP_TOKEN", "setup-token-for-tests")
+os.environ.setdefault("GATEWAY_SECRET", "gw-secret")
+
+import motor.motor_asyncio  # noqa: E402
+from mongomock_motor import AsyncMongoMockClient  # noqa: E402
+
+motor.motor_asyncio.AsyncIOMotorClient = AsyncMongoMockClient
+
+import core  # noqa: E402
+import server  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def fresh_db():
+    core.set_db(core.client[f"t_{os.urandom(4).hex()}"])
+    from realtime import hub
+    hub.staff.clear(); hub.customers.clear()
+    yield

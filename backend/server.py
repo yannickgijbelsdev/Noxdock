@@ -1,0 +1,91 @@
+"""Noxdock — Koodh Support's platform. FastAPI app (VDC runs it as server:app on port 8001).
+
+Who can reach what:
+* /api/widget/*, /api/integrations/*, /api/health — public (customers via a platform token,
+  platforms with signed requests).
+* Everything else — only with the gateway header that Traefik adds on the KOODH AUTH VPN route,
+  plus a staff session (password + 2FA). State-changing staff requests also need
+  X-Requested-With: XMLHttpRequest (no cross-site form posts).
+"""
+import logging
+import os
+import re
+
+from fastapi import FastAPI, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+import core as C
+from auth_routes import router as auth_router
+from extras import router as extras_router
+from integrations import router as integrations_router
+from realtime import customer_socket, staff_socket
+from staff_routes import router as staff_router
+from tickets import router as tickets_router
+from widget import router as widget_router
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+
+app = FastAPI(title="Noxdock", docs_url=None, redoc_url=None, openapi_url=None)
+
+PUBLIC = re.compile(r"^/api/(widget(/.*)?|integrations/.*|health)$")
+UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+# Platforms that show the widget (their pages call the widget API from the browser)
+WIDGET_ORIGINS = os.environ.get("WIDGET_ORIGIN_REGEX", r"^https://([a-z0-9-]+\.)*(koodh\.com|noxdock\.com)$")
+
+
+@app.middleware("http")
+async def gate(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and not PUBLIC.match(path):
+        if C.GATEWAY_SECRET and not C.same(request.headers.get("x-noxdock-gateway", ""), C.GATEWAY_SECRET):
+            return JSONResponse({"detail": "Noxdock is only reachable over KOODH AUTH VPN"}, status_code=403)
+        if request.method in UNSAFE and request.headers.get("x-requested-with") != "XMLHttpRequest":
+            return JSONResponse({"detail": "Missing request header"}, status_code=403)
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_credentials=False,
+                   allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+
+for r in (auth_router, staff_router, tickets_router, integrations_router, widget_router, extras_router):
+    app.include_router(r)
+
+
+@app.get("/api/health")
+async def health():
+    return {"ok": True, "service": "noxdock"}
+
+
+@app.websocket("/api/ws/staff")
+async def ws_staff(ws: WebSocket):
+    await staff_socket(ws)
+
+
+@app.websocket("/api/widget/ws")
+async def ws_customer(ws: WebSocket):
+    await customer_socket(ws)
+
+
+@app.on_event("startup")
+async def indexes():
+    d = C.db()
+    try:
+        await d.staff.create_index("email", unique=True)
+        await d.staff.create_index("id", unique=True)
+        await d.sessions.create_index("sid", unique=True)
+        await d.tickets.create_index("id", unique=True)
+        await d.tickets.create_index([("platform", 1), ("customer_id", 1)])
+        await d.tickets.create_index([("status", 1), ("updated_at", -1)])
+        await d.file_chunks.create_index([("file_id", 1), ("n", 1)])
+        await d.grants.create_index("id", unique=True)
+        await d.audit.create_index([("at", -1)])
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger("noxdock").warning(f"indexes: {e}")
+    # chats/calls that were ringing when the server restarted: nobody can answer them anymore
+    await d.chats.update_many({"status": "waiting"}, {"$set": {"status": "missed", "ended_at": C.iso()}})
+    await d.calls.update_many({"status": {"$in": ["ringing", "active"]}}, {"$set": {"status": "ended", "ended_at": C.iso()}})

@@ -1,0 +1,140 @@
+"""Noxdock core: database, settings, time/ids, encryption, sessions and the audit log.
+
+Noxdock is Koodh Support's own platform. Staff use it only over KOODH AUTH VPN (Traefik
+puts a secret gateway header on those requests); Clara, Clara Campaigns and VDC reach a
+small public part of it with keys of their own (see integrations.py and widget.py).
+"""
+import hashlib
+import hmac
+import logging
+import os
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+import jwt
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import HTTPException, Request
+from motor.motor_asyncio import AsyncIOMotorClient
+
+logger = logging.getLogger("noxdock")
+
+client = AsyncIOMotorClient(os.environ["MONGO_URL"])
+_state = {"db": client[os.environ.get("DB_NAME", "noxdock")]}
+
+
+def db():
+    return _state["db"]
+
+
+def set_db(database):  # tests
+    _state["db"] = database
+
+
+JWT_SECRET = os.environ.get("JWT_SECRET") or ""
+if len(JWT_SECRET) < 32:
+    raise RuntimeError("JWT_SECRET must be set (at least 32 characters)")
+_fernet = Fernet(os.environ["ENCRYPTION_KEY"].encode())
+GATEWAY_SECRET = os.environ.get("GATEWAY_SECRET", "")      # set by Traefik on VPN requests
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://noxdock.com").rstrip("/")
+SESSION_HOURS = 12
+COOKIE = "nx_session"
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso(dt: Optional[datetime] = None) -> str:
+    return (dt or now()).isoformat()
+
+
+def new_id(n: int = 12) -> str:
+    return uuid.uuid4().hex[:n]
+
+
+def encrypt(value: str) -> str:
+    return _fernet.encrypt(value.encode()).decode() if value else ""
+
+
+def decrypt(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        return _fernet.decrypt(value.encode()).decode()
+    except InvalidToken:
+        return ""
+
+
+def same(a: str, b: str) -> bool:
+    return bool(a) and bool(b) and hmac.compare_digest(a.encode(), b.encode())
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def token(nbytes: int = 32) -> str:
+    return secrets.token_urlsafe(nbytes)
+
+
+# ── staff sessions ────────────────────────────────────────────────────────
+def make_jwt(claims: dict, minutes: int) -> str:
+    return jwt.encode({**claims, "iat": int(now().timestamp()), "exp": now() + timedelta(minutes=minutes)}, JWT_SECRET, "HS256")
+
+
+def read_jwt(value: str, typ: str) -> dict:
+    try:
+        claims = jwt.decode(value or "", JWT_SECRET, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(401, "Not signed in")
+    if claims.get("typ") != typ:
+        raise HTTPException(401, "Not signed in")
+    return claims
+
+
+async def staff_from_session(raw: str) -> dict:
+    claims = read_jwt(raw, "session")
+    sess = await db().sessions.find_one({"sid": claims.get("sid"), "active": True})
+    if not sess:
+        raise HTTPException(401, "Your session ended — sign in again")
+    staff = await db().staff.find_one({"id": claims.get("sub"), "disabled": {"$ne": True}}, {"_id": 0, "password_hash": 0, "totp_secret": 0})
+    if not staff:
+        raise HTTPException(401, "Not signed in")
+    staff["sid"] = claims["sid"]
+    if sess.get("seen_at", "") < iso(now() - timedelta(minutes=5)):
+        await db().sessions.update_one({"sid": claims["sid"]}, {"$set": {"seen_at": iso()}})
+    return staff
+
+
+async def current_staff(request: Request) -> dict:
+    return await staff_from_session(request.cookies.get(COOKIE, ""))
+
+
+async def require_admin(request: Request) -> dict:
+    staff = await current_staff(request)
+    if staff.get("role") not in ("owner", "admin"):
+        raise HTTPException(403, "Noxdock admins only")
+    return staff
+
+
+def public_staff(s: dict) -> dict:
+    return {"id": s["id"], "name": s.get("name", ""), "email": s.get("email", ""), "role": s.get("role", "agent"),
+            "avatar_color": s.get("avatar_color", "#7380b6"), "presence": presence_of(s), "disabled": bool(s.get("disabled")),
+            "totp_enabled": bool(s.get("totp_enabled")), "created_at": s.get("created_at"),
+            "platforms": s.get("platforms") or []}
+
+
+DEFAULT_PRESENCE = {"status": "offline", "tickets": True, "chat": True, "calls": True, "since": None}
+
+
+def presence_of(s: dict) -> dict:
+    return {**DEFAULT_PRESENCE, **(s.get("presence") or {})}
+
+
+# ── audit log: everything that touches a customer or a right ──────────────
+async def audit(actor: dict, action: str, target: str = "", **detail):
+    await db().audit.insert_one({"id": new_id(), "at": iso(), "actor_id": actor.get("id", ""), "actor": actor.get("name") or actor.get("email") or actor.get("kind", ""),
+                                 "action": action, "target": target, "detail": detail})
+    logger.info(f"[audit] {actor.get('email') or actor.get('name')} {action} {target}")
