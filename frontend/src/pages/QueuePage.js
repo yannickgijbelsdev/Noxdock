@@ -9,9 +9,10 @@ import { Switch } from '../components/ui/switch';
 import { api, ago, PRIORITY_TONE } from '../lib/api';
 import { send, useLive, useQueue } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
-import { Ticket, MessageCircle, PhoneIncoming, Inbox, Users, Clock, Phone, ListChecks, Calendar } from '../lib/icons';
+import { Ticket, MessageCircle, PhoneIncoming, Inbox, Users, Clock, Phone, ListChecks } from '../lib/icons';
 import { TaskRow } from './TasksPage';
 import { callColleague } from '../components/TeamCallLayer';
+import BrandMark from '../components/BrandMark';
 
 /* Home: your place in the queue, what is waiting right now, your tickets, and who of Koodh Support is on. */
 export default function QueuePage() {
@@ -184,7 +185,7 @@ function YourDay({ showTasks = true }) {
   return (
     <div className={`grid ${showTasks ? 'lg:grid-cols-2' : ''} gap-5 mt-5`} data-testid="your-day">
       <div className={card}>
-        <div className="flex items-center gap-2 mb-3"><Calendar className="w-4 h-4 text-zinc-500" /><p className="text-[14px] font-semibold text-zinc-900">Your day</p>
+        <div className="flex items-center gap-2 mb-3"><BrandMark brand="microsoft" className="w-4 h-4" title="Outlook calendar" /><p className="text-[14px] font-semibold text-zinc-900">Your day</p>
           <span className="ml-auto text-[11.5px] text-zinc-400">{cal?.email ? `Outlook · ${cal.email}` : ''}</span></div>
         {!cal ? <div className="h-24 rounded-2xl clara-skel" /> : cal.error ? <p className="text-[12.5px] text-amber-700">Calendar not reachable: {cal.error}</p>
           : !cal.updated_at ? <p className="text-[12.5px] text-zinc-400">Your Outlook calendar shows up here once Microsoft 365 is connected (Settings).</p>

@@ -484,7 +484,7 @@ export function MicrosoftCard() {
   return (
     <div className={`${card} space-y-4`} data-testid="microsoft-card">
       <div>
-        <p className="text-[15px] font-semibold text-zinc-900">Microsoft 365 — e-mail and calendars</p>
+        <p className="flex items-center gap-2.5 text-[15px] font-semibold text-zinc-900"><BrandMark brand="microsoft-word" className="h-5 w-auto" /><span className="text-zinc-400 font-normal">365 — e-mail and calendars</span></p>
         <p className="text-[12.5px] text-zinc-500">Mail to these addresses becomes a ticket; an answer in Noxdock goes out as a reply from the same address. Calendars: today and tomorrow of every colleague — in a meeting (Busy) nothing rings.</p>
       </div>
       <div className="grid sm:grid-cols-2 gap-3">

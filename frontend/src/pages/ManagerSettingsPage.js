@@ -32,7 +32,7 @@ export default function ManagerSettingsPage() {
           <Section title="MCP connectors" text="what the agent and flows may use"><ConnectorsCard /></Section>
         </div>
         <div className="space-y-6">
-          <Section title="Microsoft 365" text="mailboxes and calendars"><MicrosoftCard /></Section>
+          <Section brand="microsoft" title="Microsoft 365" text="mailboxes and calendars"><MicrosoftCard /></Section>
           <Section brand="odoo" title="Odoo" text="customers, products, invoices, quotes"><OdooCard /></Section>
         </div>
       </div>
