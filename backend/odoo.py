@@ -1,0 +1,614 @@
+"""Odoo (koodh.odoo.com): customers, products, invoices — and services that follow the payments.
+
+* Connection: Odoo's external API (JSON-RPC, execute_kw) with a dedicated Odoo user and its API key
+  (Settings → Odoo; the key is stored encrypted and never shown again).
+* Customers are made in Noxdock and appear in Odoo as a contact (res.partner) — or an existing Odoo contact is linked.
+  A customer gets platforms (a Clara site, a Campaigns workspace, a VDC application) and services, each service
+  an Odoo product with its price and period.
+* Products (product.product that can be sold) and invoices (account.move, out_invoice/out_refund) are read from
+  Odoo every 15 minutes; Billing in Noxdock shows them per customer, open and overdue.
+* Payment rules: X days past the due date → remind (task for Payments), pause or stop the customer's services.
+  A rule proposes by default — an admin approves the action — or, when an admin set it to automatic, acts by itself.
+  Paid again: services paused by a rule are switched back on automatically. A customer can be excluded.
+  The service action goes to the platform (signed POST {platform}/api/noxdock/service); a platform that can't do
+  it yet gets a task for a colleague instead, so nothing is ever left half-done.
+"""
+import asyncio
+import json
+import logging
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+import core as C
+
+router = APIRouter(prefix="/api", tags=["odoo"])
+logger = logging.getLogger("noxdock.odoo")
+EVERY = 15 * 60
+PERIODS = ("monthly", "quarterly", "yearly", "once")
+SERVICE_STATES = ("active", "paused", "stopped")
+RULE_ACTIONS = ("remind", "pause", "stop")
+DEFAULT_RULES = [
+    {"id": "r-remind", "days": 7, "action": "remind", "mode": "auto", "enabled": True},
+    {"id": "r-pause", "days": 30, "action": "pause", "mode": "propose", "enabled": True},
+    {"id": "r-stop", "days": 60, "action": "stop", "mode": "propose", "enabled": True},
+]
+
+
+# ── settings & client ─────────────────────────────────────────────────────
+async def odoo_settings() -> dict:
+    s = await C.db().settings.find_one({"_id": "odoo"}, {"_id": 0}) or {}
+    s.setdefault("rules", [dict(r) for r in DEFAULT_RULES])
+    return s
+
+
+def public_settings(s: dict) -> dict:
+    return {"url": s.get("url", ""), "db": s.get("db", ""), "login": s.get("login", ""), "has_key": bool(s.get("api_key")),
+            "enabled": bool(s.get("enabled")), "uid": s.get("uid"), "version": s.get("version"), "last_sync_at": s.get("last_sync_at"),
+            "last_error": s.get("last_error"), "rules": s.get("rules"), "products": s.get("product_count", 0)}
+
+
+def ready(s: dict) -> bool:
+    return bool(s.get("enabled") and s.get("url") and s.get("db") and s.get("login") and s.get("api_key"))
+
+
+class OdooError(RuntimeError):
+    pass
+
+
+async def _rpc(url: str, service: str, method: str, args: list):
+    body = {"jsonrpc": "2.0", "method": "call", "params": {"service": service, "method": method, "args": args}, "id": 1}
+    try:
+        async with httpx.AsyncClient(timeout=40, follow_redirects=False) as c:
+            r = await c.post(url.rstrip("/") + "/jsonrpc", json=body)
+    except httpx.HTTPError as e:
+        raise OdooError(f"Odoo not reachable ({type(e).__name__})")
+    if r.status_code != 200:
+        raise OdooError(f"Odoo HTTP {r.status_code}")
+    data = r.json()
+    if data.get("error"):
+        err = data["error"].get("data", {}).get("message") or data["error"].get("message") or "error"
+        raise OdooError(str(err)[:300])
+    return data.get("result")
+
+
+async def uid_for(s: dict) -> int:
+    if s.get("uid"):
+        return s["uid"]
+    uid = await _rpc(s["url"], "common", "authenticate", [s["db"], s["login"], C.decrypt(s["api_key"]), {}])
+    if not uid:
+        raise OdooError("Odoo refused the login or API key")
+    await C.db().settings.update_one({"_id": "odoo"}, {"$set": {"uid": uid}})
+    return uid
+
+
+async def call(s: dict, model: str, method: str, args: list, kw: Optional[dict] = None):
+    uid = await uid_for(s)
+    return await _rpc(s["url"], "object", "execute_kw", [s["db"], uid, C.decrypt(s["api_key"]), model, method, args, kw or {}])
+
+
+# ── settings routes ───────────────────────────────────────────────────────
+class OdooSettingsIn(BaseModel):
+    url: Optional[str] = Field(None, max_length=200)
+    db: Optional[str] = Field(None, max_length=100)
+    login: Optional[str] = Field(None, max_length=200)
+    api_key: Optional[str] = Field(None, max_length=200)     # write-only
+    enabled: Optional[bool] = None
+
+
+@router.get("/odoo/settings")
+async def get_settings(request: Request):
+    await C.require_admin(request)
+    return public_settings(await odoo_settings())
+
+
+@router.put("/odoo/settings")
+async def put_settings(body: OdooSettingsIn, request: Request):
+    admin = await C.require_admin(request)
+    upd = {}
+    if body.url is not None:
+        url = body.url.strip().rstrip("/")
+        if url and not re.match(r"^https://[a-z0-9.-]+$", url):
+            raise HTTPException(400, "Use the address of your Odoo, like https://koodh.odoo.com")
+        upd["url"] = url
+    for k in ("db", "login"):
+        v = getattr(body, k)
+        if v is not None:
+            upd[k] = v.strip()
+    if body.api_key:
+        upd["api_key"] = C.encrypt(body.api_key.strip())
+    if body.enabled is not None:
+        upd["enabled"] = body.enabled
+    if {"url", "db", "login", "api_key"} & set(upd):
+        upd["uid"] = None           # sign in again with the new details
+    await C.db().settings.update_one({"_id": "odoo"}, {"$set": upd}, upsert=True)
+    await C.audit(admin, "odoo.settings", "", **{k: ("(set)" if k == "api_key" else v) for k, v in upd.items()})
+    return public_settings(await odoo_settings())
+
+
+@router.post("/odoo/test")
+async def test(request: Request):
+    await C.require_admin(request)
+    s = await odoo_settings()
+    if not (s.get("url") and s.get("db") and s.get("login") and s.get("api_key")):
+        raise HTTPException(400, "Fill in the address, database, login and API key first")
+    try:
+        ver = await _rpc(s["url"], "common", "version", [])
+        s["uid"] = None
+        uid = await uid_for(s)
+        me = await call(s, "res.users", "read", [[uid]], {"fields": ["name", "company_id"]})
+    except OdooError as e:
+        raise HTTPException(400, str(e))
+    version = (ver or {}).get("server_version")
+    await C.db().settings.update_one({"_id": "odoo"}, {"$set": {"version": version}})
+    return {"ok": True, "version": version, "user": me[0]["name"] if me else None, "company": (me[0].get("company_id") or [None, None])[1] if me else None}
+
+
+# ── sync from Odoo ────────────────────────────────────────────────────────
+PRODUCT_FIELDS = ["id", "display_name", "default_code", "list_price", "type", "active", "uom_id", "categ_id", "description_sale"]
+INVOICE_FIELDS = ["id", "name", "partner_id", "commercial_partner_id", "invoice_date", "invoice_date_due", "amount_total", "amount_residual",
+                  "payment_state", "state", "move_type", "currency_id", "invoice_origin", "ref"]
+
+
+async def sync_products(s: dict) -> int:
+    rows = await call(s, "product.product", "search_read", [[["sale_ok", "=", True]]], {"fields": PRODUCT_FIELDS, "limit": 2000})
+    for p in rows:
+        doc = {"odoo_id": p["id"], "name": p.get("display_name"), "code": p.get("default_code") or "", "price": p.get("list_price") or 0,
+               "type": p.get("type"), "active": p.get("active", True), "category": (p.get("categ_id") or [None, ""])[1],
+               "uom": (p.get("uom_id") or [None, ""])[1], "description": (p.get("description_sale") or "")[:1000], "synced_at": C.iso()}
+        await C.db().products.update_one({"odoo_id": p["id"]}, {"$set": doc}, upsert=True)
+    await C.db().settings.update_one({"_id": "odoo"}, {"$set": {"product_count": len(rows)}})
+    return len(rows)
+
+
+def _day(v) -> Optional[str]:
+    return v if isinstance(v, str) and v else None
+
+
+async def sync_invoices(s: dict) -> int:
+    since = (datetime.now(timezone.utc) - timedelta(days=550)).strftime("%Y-%m-%d")
+    domain = [["move_type", "in", ["out_invoice", "out_refund"]], ["state", "=", "posted"],
+              "|", ["invoice_date", ">=", since], ["payment_state", "in", ["not_paid", "partial"]]]
+    rows = await call(s, "account.move", "search_read", [domain], {"fields": INVOICE_FIELDS, "limit": 5000, "order": "invoice_date desc"})
+    customers = {c["odoo_partner_id"]: c for c in await C.db().customers.find({"odoo_partner_id": {"$ne": None}}, {"_id": 0, "id": 1, "odoo_partner_id": 1}).to_list(5000)}
+    for m in rows:
+        partner = (m.get("commercial_partner_id") or m.get("partner_id") or [None, ""])
+        cust = customers.get(partner[0]) or customers.get((m.get("partner_id") or [None])[0])
+        doc = {"odoo_id": m["id"], "number": m.get("name"), "partner_id": partner[0], "partner_name": partner[1], "customer_id": cust["id"] if cust else None,
+               "date": _day(m.get("invoice_date")), "due": _day(m.get("invoice_date_due")), "total": m.get("amount_total") or 0,
+               "open": m.get("amount_residual") or 0, "payment_state": m.get("payment_state"), "kind": "refund" if m.get("move_type") == "out_refund" else "invoice",
+               "currency": (m.get("currency_id") or [None, "EUR"])[1], "origin": m.get("invoice_origin") or m.get("ref") or "", "synced_at": C.iso()}
+        await C.db().invoices.update_one({"odoo_id": m["id"]}, {"$set": doc}, upsert=True)
+    return len(rows)
+
+
+async def sync_once() -> dict:
+    s = await odoo_settings()
+    if not ready(s):
+        return {"skipped": "Odoo is not set up"}
+    out, err = {}, None
+    try:
+        out["products"] = await sync_products(s)
+        out["invoices"] = await sync_invoices(s)
+        out["actions"] = await apply_rules()
+    except OdooError as e:
+        err = str(e)
+        if "refused" in err:
+            await C.db().settings.update_one({"_id": "odoo"}, {"$set": {"uid": None}})
+    await C.db().settings.update_one({"_id": "odoo"}, {"$set": {"last_sync_at": C.iso(), "last_error": err}})
+    return {**out, "error": err}
+
+
+@router.post("/odoo/sync")
+async def sync_now(request: Request):
+    await C.require_admin(request)
+    return await sync_once()
+
+
+async def loop():
+    await asyncio.sleep(40)
+    while True:
+        try:
+            await sync_once()
+        except Exception:  # noqa: BLE001
+            logger.exception("odoo sync")
+        await asyncio.sleep(EVERY)
+
+
+def start_loop():
+    if os.environ.get("NOXDOCK_ODOO_LOOP", "1") != "0":
+        asyncio.get_event_loop().create_task(loop())
+
+
+# ── customers ─────────────────────────────────────────────────────────────
+class PlatformLink(BaseModel):
+    platform: str = Field(max_length=20)
+    tenant_id: str = Field("", max_length=80)
+    tenant_name: str = Field(max_length=120)
+
+
+class CustomerIn(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    company: bool = True
+    email: str = Field("", max_length=200)
+    phone: str = Field("", max_length=60)
+    vat: str = Field("", max_length=40)
+    street: str = Field("", max_length=200)
+    zip: str = Field("", max_length=20)
+    city: str = Field("", max_length=100)
+    country: str = Field("BE", max_length=2)
+    platforms: List[PlatformLink] = Field(default_factory=list, max_length=30)
+    no_auto_actions: bool = False      # never pause/stop this customer automatically
+    odoo_partner_id: Optional[int] = None   # link an existing Odoo contact instead of making one
+
+
+async def _country_id(s: dict, code: str) -> Optional[int]:
+    if not code:
+        return None
+    ids = await call(s, "res.country", "search", [[["code", "=", code.upper()]]], {"limit": 1})
+    return ids[0] if ids else None
+
+
+async def _partner_vals(s: dict, c: dict) -> dict:
+    vals = {"name": c["name"], "is_company": bool(c.get("company")), "email": c.get("email") or False, "phone": c.get("phone") or False,
+            "vat": c.get("vat") or False, "street": c.get("street") or False, "zip": c.get("zip") or False, "city": c.get("city") or False,
+            "comment": "Made in Noxdock (Koodh Support)"}
+    cid = await _country_id(s, c.get("country") or "")
+    if cid:
+        vals["country_id"] = cid
+    return vals
+
+
+def _public_customer(c: dict) -> dict:
+    return {k: c.get(k) for k in ("id", "name", "company", "email", "phone", "vat", "street", "zip", "city", "country", "platforms", "services",
+                                   "odoo_partner_id", "odoo_error", "no_auto_actions", "payment", "created_at", "updated_at", "created_by")}
+
+
+@router.get("/customers")
+async def list_customers(request: Request, q: str = ""):
+    await C.current_staff(request)
+    query = {}
+    if q:
+        rx = {"$regex": re.escape(q[:80]), "$options": "i"}
+        query["$or"] = [{"name": rx}, {"email": rx}, {"vat": rx}, {"platforms.tenant_name": rx}]
+    rows = await C.db().customers.find(query, {"_id": 0}).sort("name", 1).to_list(2000)
+    return {"customers": [_public_customer(c) for c in rows]}
+
+
+@router.get("/customers/{cid}")
+async def get_customer(cid: str, request: Request):
+    await C.current_staff(request)
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
+    if not c:
+        raise HTTPException(404, "Not found")
+    inv = await C.db().invoices.find({"customer_id": cid}, {"_id": 0}).sort("date", -1).to_list(200)
+    tickets = await C.db().tickets.find({"$or": [{"tenant_id": {"$in": [p["tenant_id"] for p in c.get("platforms") or [] if p.get("tenant_id")] or ["-"]}},
+                                                 {"customer_email": c.get("email") or "-"}]},
+                                        {"_id": 0, "id": 1, "number": 1, "subject": 1, "status": 1, "updated_at": 1}).sort("updated_at", -1).to_list(20)
+    actions = await C.db().billing_actions.find({"customer_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    return {**_public_customer(c), "invoices": inv, "tickets": tickets, "actions": actions}
+
+
+@router.post("/customers")
+async def add_customer(body: CustomerIn, request: Request):
+    staff = await C.current_staff(request)
+    s = await odoo_settings()
+    c = {"id": C.new_id(), **body.model_dump(exclude={"odoo_partner_id"}), "platforms": [p.model_dump() for p in body.platforms],
+         "services": [], "odoo_partner_id": None, "odoo_error": None, "payment": None, "created_at": C.iso(), "updated_at": C.iso(),
+         "created_by": staff["name"]}
+    if ready(s):
+        try:
+            if body.odoo_partner_id:
+                found = await call(s, "res.partner", "read", [[body.odoo_partner_id]], {"fields": ["id", "name"]})
+                if not found:
+                    raise HTTPException(400, "That Odoo contact doesn't exist")
+                c["odoo_partner_id"] = body.odoo_partner_id
+            else:
+                c["odoo_partner_id"] = await call(s, "res.partner", "create", [await _partner_vals(s, c)])
+        except OdooError as e:
+            c["odoo_error"] = str(e)       # the customer is kept; "Send to Odoo" tries again
+    await C.db().customers.insert_one(dict(c))
+    await C.audit(staff, "customer.added", c["name"], odoo_partner_id=c["odoo_partner_id"])
+    return _public_customer(c)
+
+
+@router.put("/customers/{cid}")
+async def update_customer(cid: str, body: CustomerIn, request: Request):
+    staff = await C.current_staff(request)
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
+    if not c:
+        raise HTTPException(404, "Not found")
+    upd = {**body.model_dump(exclude={"odoo_partner_id"}), "platforms": [p.model_dump() for p in body.platforms], "updated_at": C.iso(), "odoo_error": None}
+    if body.no_auto_actions != bool(c.get("no_auto_actions")) and staff.get("role") not in ("owner", "admin") and not C.is_manager(staff):
+        raise HTTPException(403, "Only admins change the automatic actions for a customer")
+    s = await odoo_settings()
+    if ready(s):
+        try:
+            if c.get("odoo_partner_id"):
+                await call(s, "res.partner", "write", [[c["odoo_partner_id"]], await _partner_vals(s, {**c, **upd})])
+            else:
+                upd["odoo_partner_id"] = await call(s, "res.partner", "create", [await _partner_vals(s, {**c, **upd})])
+        except OdooError as e:
+            upd["odoo_error"] = str(e)
+    await C.db().customers.update_one({"id": cid}, {"$set": upd})
+    await C.audit(staff, "customer.changed", upd["name"])
+    return _public_customer(await C.db().customers.find_one({"id": cid}, {"_id": 0}))
+
+
+@router.get("/odoo/partners")
+async def search_partners(request: Request, q: str = ""):
+    """Find an existing Odoo contact to link (customers that were already in Odoo)."""
+    await C.current_staff(request)
+    s = await odoo_settings()
+    if not ready(s):
+        raise HTTPException(409, "Odoo is not set up")
+    try:
+        rows = await call(s, "res.partner", "search_read", [["|", ["name", "ilike", q[:80]], ["email", "ilike", q[:80]]]],
+                          {"fields": ["id", "name", "email", "vat", "city"], "limit": 20})
+    except OdooError as e:
+        raise HTTPException(400, str(e))
+    return {"partners": rows}
+
+
+@router.get("/products")
+async def list_products(request: Request, q: str = ""):
+    await C.current_staff(request)
+    query = {"active": {"$ne": False}}
+    if q:
+        query["name"] = {"$regex": re.escape(q[:80]), "$options": "i"}
+    rows = await C.db().products.find(query, {"_id": 0}).sort("name", 1).to_list(2000)
+    return {"products": rows}
+
+
+# ── services ──────────────────────────────────────────────────────────────
+class ServiceIn(BaseModel):
+    product_id: int                                  # Odoo product.product id
+    platform: str = Field("", max_length=20)
+    tenant_id: str = Field("", max_length=80)
+    tenant_name: str = Field("", max_length=120)
+    price: Optional[float] = Field(None, ge=0)
+    period: str = "quarterly"
+    note: str = Field("", max_length=500)
+
+
+@router.post("/customers/{cid}/services")
+async def add_service(cid: str, body: ServiceIn, request: Request):
+    staff = await C.current_staff(request)
+    if not await C.db().customers.find_one({"id": cid}):
+        raise HTTPException(404, "Not found")
+    p = await C.db().products.find_one({"odoo_id": body.product_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(400, "Unknown product — sync the products from Odoo first")
+    if body.period not in PERIODS:
+        raise HTTPException(400, "Unknown period")
+    svc = {"id": C.new_id(), "product_id": p["odoo_id"], "product_name": p["name"], "code": p.get("code"), "platform": body.platform,
+           "tenant_id": body.tenant_id, "tenant_name": body.tenant_name, "price": body.price if body.price is not None else p.get("price"),
+           "period": body.period, "note": body.note, "status": "active", "since": C.iso(), "history": [{"at": C.iso(), "status": "active", "by": staff["name"]}]}
+    await C.db().customers.update_one({"id": cid}, {"$push": {"services": svc}, "$set": {"updated_at": C.iso()}})
+    await C.audit(staff, "service.added", svc["product_name"], customer=cid)
+    return svc
+
+
+class ServiceStateIn(BaseModel):
+    status: str
+    reason: str = Field("", max_length=300)
+
+
+async def set_service(cid: str, sid: str, status: str, by: str, reason: str = "") -> dict:
+    """Change a service and tell its platform. A platform that can't do it yet → a task for a colleague."""
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
+    svc = next((x for x in (c or {}).get("services") or [] if x["id"] == sid), None)
+    if not svc:
+        raise HTTPException(404, "Service not found")
+    if status not in SERVICE_STATES:
+        raise HTTPException(400, "Unknown state")
+    result = await tell_platform(c, svc, status, reason)
+    services = c.get("services") or []
+    for x in services:
+        if x["id"] == sid:
+            x.update(status=status, since=C.iso(), platform_result=result)
+            x.setdefault("history", []).append({"at": C.iso(), "status": status, "by": by, "reason": reason, "platform": result})
+    await C.db().customers.update_one({"id": cid}, {"$set": {"services": services, "updated_at": C.iso()}})
+    if result != "done" and status != svc["status"]:
+        await _task(f"{status.capitalize()}: {svc['product_name']} for {c['name']}",
+                    f"Noxdock couldn't do this on {svc.get('platform') or 'the platform'} itself ({result}). {reason}".strip())
+    return {"status": status, "platform": result}
+
+
+async def _mark(cid: str, sid: str, **fields):
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0, "services": 1}) or {}
+    services = c.get("services") or []
+    for x in services:
+        if x["id"] == sid:
+            x.update(fields)
+    await C.db().customers.update_one({"id": cid}, {"$set": {"services": services}})
+
+
+async def _task(title: str, notes: str):
+    """A task for whoever handles payments: the person of a category about payments/invoices, else unassigned."""
+    owner, cat = None, None
+    for cat in await C.db().categories.find({"active": {"$ne": False}, "assignee_id": {"$ne": None}}, {"_id": 0}).to_list(200):
+        if re.search(r"pay|invoice|factu|betal|billing", cat["name"], re.I):
+            owner = {"id": cat["assignee_id"], "name": cat["assignee_name"]}
+            break
+    else:
+        cat = None
+    t = {"id": C.new_id(), "title": title[:200], "notes": notes[:5000], "status": "todo", "assignee_id": owner["id"] if owner else None,
+         "assignee_name": owner["name"] if owner else "Payments", "category_id": cat["id"] if cat else None, "category_name": cat["name"] if cat else None,
+         "category_color": cat["color"] if cat else None, "due_at": None, "ticket_id": None, "created_by_id": "noxdock", "created_by": "Noxdock billing",
+         "created_at": C.iso(), "updated_at": C.iso()}
+    await C.db().tasks.insert_one(dict(t))
+    if owner:
+        from realtime import hub
+        await hub.to_staff(owner["id"], {"t": "task.assigned", "task": t, "by": "Noxdock billing"})
+
+
+async def tell_platform(c: dict, svc: dict, status: str, reason: str) -> str:
+    pid = svc.get("platform")
+    if not pid or not svc.get("tenant_id"):
+        return "no platform linked"
+    p = await C.db().platforms.find_one({"id": pid, "enabled": {"$ne": False}}, {"_id": 0})
+    if not p:
+        return "platform not connected"
+    import time
+    from integrations import sign
+    body = json.dumps({"action": {"active": "resume", "paused": "pause", "stopped": "stop"}[status], "tenant_id": svc["tenant_id"],
+                       "service": svc["product_name"], "customer": c["name"], "reason": reason}).encode()
+    path = "/api/noxdock/service"
+    ts = int(time.time())
+    base = (os.environ.get(f"SYNC_URL_{pid.upper()}") or p.get("base_url") or "").rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=20) as cl:
+            r = await cl.post(base + path, content=body, headers={"Content-Type": "application/json",
+                                                                 "Authorization": f"Noxdock noxdock:{ts}:{sign(C.decrypt(p['secret']), ts, 'POST', path, body)}"})
+    except httpx.HTTPError:
+        return "platform not reachable"
+    if r.status_code == 200:
+        return "done"
+    if r.status_code == 404:
+        return "the platform can't do this yet"
+    return f"platform said HTTP {r.status_code}"
+
+
+@router.put("/customers/{cid}/services/{sid}")
+async def change_service(cid: str, sid: str, body: ServiceStateIn, request: Request):
+    staff = await C.current_staff(request)
+    if body.status in ("paused", "stopped") and staff.get("role") not in ("owner", "admin") and not C.is_manager(staff):
+        raise HTTPException(403, "Only admins pause or stop a customer's service")
+    out = await set_service(cid, sid, body.status, staff["name"], body.reason)
+    await C.audit(staff, "service.changed", sid, customer=cid, status=body.status, platform=out["platform"])
+    return out
+
+
+# ── billing & payment rules ───────────────────────────────────────────────
+def _days_late(inv: dict) -> int:
+    if not inv.get("due") or inv.get("open", 0) <= 0 or inv.get("kind") == "refund":
+        return 0
+    return max(0, (datetime.now(timezone.utc).date() - datetime.strptime(inv["due"], "%Y-%m-%d").date()).days)
+
+
+@router.get("/billing")
+async def billing(request: Request, view: str = "open", customer: str = "", q: str = ""):
+    await C.current_staff(request)
+    query: dict = {}
+    if view == "open":
+        query["open"] = {"$gt": 0}
+    elif view == "paid":
+        query["payment_state"] = {"$in": ["paid", "in_payment"]}
+    if customer:
+        query["customer_id"] = customer
+    if q:
+        rx = {"$regex": re.escape(q[:80]), "$options": "i"}
+        query["$or"] = [{"number": rx}, {"partner_name": rx}, {"origin": rx}]
+    rows = await C.db().invoices.find(query, {"_id": 0}).sort([("due", 1), ("date", -1)]).to_list(1000)
+    for r in rows:
+        r["days_late"] = _days_late(r)
+    if view == "overdue":
+        rows = [r for r in rows if r["days_late"] > 0]
+    allopen = await C.db().invoices.find({"open": {"$gt": 0}, "kind": "invoice"}, {"_id": 0, "open": 1, "due": 1, "kind": 1}).to_list(5000)
+    totals = {"open": round(sum(i["open"] for i in allopen), 2), "overdue": round(sum(i["open"] for i in allopen if _days_late(i) > 0), 2),
+              "overdue_count": sum(1 for i in allopen if _days_late(i) > 0)}
+    pending = await C.db().billing_actions.find({"status": "proposed"}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return {"invoices": rows, "totals": totals, "proposed": pending}
+
+
+class RulesIn(BaseModel):
+    rules: List[dict] = Field(max_length=10)
+
+
+@router.put("/odoo/rules")
+async def put_rules(body: RulesIn, request: Request):
+    admin = await C.require_admin(request)
+    rules = []
+    for r in body.rules:
+        days, action, mode = int(r.get("days", 0)), r.get("action"), r.get("mode", "propose")
+        if not 1 <= days <= 365 or action not in RULE_ACTIONS or mode not in ("propose", "auto"):
+            raise HTTPException(400, "A rule needs 1–365 days, an action (remind/pause/stop) and a mode (propose/auto)")
+        rules.append({"id": r.get("id") or C.new_id(8), "days": days, "action": action, "mode": mode, "enabled": bool(r.get("enabled", True))})
+    await C.db().settings.update_one({"_id": "odoo"}, {"$set": {"rules": sorted(rules, key=lambda x: x["days"])}}, upsert=True)
+    await C.audit(admin, "odoo.rules", "", rules=rules)
+    return {"rules": rules}
+
+
+async def apply_rules() -> dict:
+    """Payment state per customer, rules for late invoices, and paused services back on once paid."""
+    s = await odoo_settings()
+    rules = [r for r in s.get("rules") or [] if r.get("enabled")]
+    made = {"proposed": 0, "done": 0, "resumed": 0}
+    for c in await C.db().customers.find({}, {"_id": 0}).to_list(5000):
+        inv = await C.db().invoices.find({"customer_id": c["id"], "open": {"$gt": 0}, "kind": "invoice"}, {"_id": 0}).to_list(500)
+        late = [i for i in inv if _days_late(i) > 0]
+        worst = max((_days_late(i) for i in late), default=0)
+        payment = {"state": "late" if late else "open" if inv else "paid", "open": round(sum(i["open"] for i in inv), 2),
+                   "late": round(sum(i["open"] for i in late), 2), "days_late": worst, "checked_at": C.iso()}
+        await C.db().customers.update_one({"id": c["id"]}, {"$set": {"payment": payment}})
+        if not late:
+            # paid again: what a rule paused comes back on its own
+            for svc in c.get("services") or []:
+                if svc["status"] == "paused" and svc.get("paused_by_rule"):
+                    await set_service(c["id"], svc["id"], "active", "Noxdock billing", "Paid — switched back on")
+                    await _mark(c["id"], svc["id"], paused_by_rule=False)
+                    made["resumed"] += 1
+            continue
+        for rule in [r for r in rules if worst >= r["days"]]:
+            key = f"{c['id']}:{rule['id']}:{min(i['odoo_id'] for i in late)}"
+            if await C.db().billing_actions.find_one({"key": key}):
+                continue
+            targets = [x for x in c.get("services") or [] if (rule["action"] == "pause" and x["status"] == "active")
+                       or (rule["action"] == "stop" and x["status"] in ("active", "paused"))]
+            if rule["action"] != "remind" and not targets:
+                continue
+            act = {"id": C.new_id(), "key": key, "customer_id": c["id"], "customer_name": c["name"], "action": rule["action"], "days_late": worst,
+                   "amount": payment["late"], "invoices": [i["number"] for i in late], "services": [x["id"] for x in targets],
+                   "service_names": [x["product_name"] for x in targets], "rule": rule, "created_at": C.iso(), "status": "proposed"}
+            auto = rule["mode"] == "auto" and (rule["action"] == "remind" or not c.get("no_auto_actions"))
+            await C.db().billing_actions.insert_one(dict(act))
+            if auto:
+                await carry_out(act["id"], "Noxdock billing (automatic rule)")
+                made["done"] += 1
+            else:
+                made["proposed"] += 1
+    return made
+
+
+async def carry_out(aid: str, by: str) -> dict:
+    act = await C.db().billing_actions.find_one({"id": aid}, {"_id": 0})
+    r = await C.db().billing_actions.update_one({"id": aid, "status": "proposed"}, {"$set": {"status": "running", "decided_by": by, "decided_at": C.iso()}})
+    if not act or not r.modified_count:
+        raise HTTPException(409, "Already handled")
+    results = []
+    if act["action"] == "remind":
+        await _task(f"Payment reminder: {act['customer_name']} ({act['days_late']} days late)",
+                    f"Open: € {act['amount']:.2f} — invoices {', '.join(act['invoices'])}")
+        results.append("reminder task made")
+    else:
+        status = "paused" if act["action"] == "pause" else "stopped"
+        for sid in act["services"]:
+            out = await set_service(act["customer_id"], sid, status, by, f"{act['days_late']} days late — invoices {', '.join(act['invoices'])}")
+            if status == "paused":
+                await _mark(act["customer_id"], sid, paused_by_rule=True)
+            results.append(out["platform"])
+    await C.db().billing_actions.update_one({"id": aid}, {"$set": {"status": "done", "results": results}})
+    await C.audit({"name": by}, f"billing.{act['action']}", act["customer_name"], results=results)
+    return {"ok": True, "results": results}
+
+
+class DecideIn(BaseModel):
+    approve: bool
+
+
+@router.post("/billing/actions/{aid}")
+async def decide_action(aid: str, body: DecideIn, request: Request):
+    admin = await C.require_admin(request)
+    if not body.approve:
+        r = await C.db().billing_actions.update_one({"id": aid, "status": "proposed"}, {"$set": {"status": "declined", "decided_by": admin["name"], "decided_at": C.iso()}})
+        if not r.modified_count:
+            raise HTTPException(409, "Already handled")
+        await C.audit(admin, "billing.declined", aid)
+        return {"ok": True}
+    return await carry_out(aid, admin["name"])

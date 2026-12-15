@@ -4,7 +4,7 @@ import { api, errText } from '../lib/api';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Robot, Vault,
+  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Robot, Vault, AddressBook, Receipt,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -32,6 +32,8 @@ const mainNav = [
   { to: '/tasks', label: 'Tasks', icon: ListChecks },
   { to: '/agent', label: 'Agent', icon: Robot },
   { to: '/vault', label: 'Passwords', icon: Vault },
+  { to: '/customers', label: 'Customers', icon: AddressBook },
+  { to: '/billing', label: 'Billing', icon: Receipt },
   { to: '/announcements', label: 'Announcements', icon: Megaphone },
 ];
 const adminNav = [

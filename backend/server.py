@@ -27,6 +27,7 @@ from work import router as work_router
 from avatars import router as avatars_router
 import agent as agent_mod
 from vault import router as vault_router
+import odoo as odoo_mod
 from tickets import router as tickets_router
 from widget import router as widget_router
 
@@ -58,7 +59,7 @@ async def gate(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_credentials=False,
                    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
-for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, vault_router, tickets_router, integrations_router, widget_router, extras_router):
+for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, vault_router, odoo_mod.router, tickets_router, integrations_router, widget_router, extras_router):
     app.include_router(r)
 
 
@@ -100,4 +101,5 @@ async def indexes():
     start_sync_loop()
     start_mail_loop()
     await agent_mod.on_startup()
+    odoo_mod.start_loop()
     await d.mail_seen.create_index("at")

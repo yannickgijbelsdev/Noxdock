@@ -650,3 +650,78 @@ def test_do_not_disturb_is_not_rung():
         _until(me, "queue")
         me.send_text(json.dumps({"t": "icall.start", "to": dnd_id}))
         assert "Do not disturb" in _until(me, "icall.failed")["reason"]
+
+
+# ── Odoo ──────────────────────────────────────────────────────────────────
+def test_odoo_customers_products_invoices_and_payment_rules(monkeypatch):
+    import datetime as dt
+    import odoo
+    partners, calls = {}, []
+    today = dt.date.today()
+    invoices = [
+        {"id": 501, "name": "INV/2026/0118", "partner_id": [None, "Bakkerij Smets"], "commercial_partner_id": [None, "Bakkerij Smets"],
+         "invoice_date": str(today - dt.timedelta(days=75)), "invoice_date_due": str(today - dt.timedelta(days=45)), "amount_total": 363.0,
+         "amount_residual": 363.0, "payment_state": "not_paid", "state": "posted", "move_type": "out_invoice", "currency_id": [1, "EUR"]},
+    ]
+
+    async def fake_rpc(url, service, method, args):
+        calls.append((service, method, args[3:5] if service == "object" else None))
+        if service == "common" and method == "authenticate":
+            return 7
+        if service == "common" and method == "version":
+            return {"server_version": "18.0"}
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "res.users":
+            return [{"name": "Noxdock API", "company_id": [1, "Koodh"]}]
+        if model == "res.country":
+            return [21]
+        if model == "res.partner" and meth == "create":
+            pid = 900 + len(partners)
+            partners[pid] = a[0]
+            for inv in invoices:
+                inv["partner_id"][0] = inv["commercial_partner_id"][0] = pid
+            return pid
+        if model == "res.partner" and meth == "write":
+            partners[a[0][0]].update(a[1]); return True
+        if model == "product.product":
+            return [{"id": 11, "display_name": "Clara Site — per kwartaal", "default_code": "CLR-Q", "list_price": 120.0, "type": "service", "active": True,
+                     "uom_id": [1, "Units"], "categ_id": [2, "Services"]}]
+        if model == "account.move":
+            return invoices
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c = setup_owner()
+    secret = add_platform(c)
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "noxdock@koodh.com", "api_key": "odoo-key-van-yannick", "enabled": True})
+    s = c.get("/api/odoo/settings").json()
+    assert s["has_key"] and "api_key" not in s
+    assert c.post("/api/odoo/test").json()["version"] == "18.0"
+    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "email": "boekhouding@bakkerij.be", "vat": "BE0123456789", "city": "Genk",
+                                          "platforms": [{"platform": "clara", "tenant_id": "site-bs", "tenant_name": "Bakkerij Smets"}]}).json()
+    assert cust["odoo_partner_id"] == 900 and partners[900]["name"] == "Bakkerij Smets" and partners[900]["country_id"] == 21
+    r = c.post("/api/odoo/sync").json()
+    assert r["products"] == 1 and r["invoices"] == 1 and r["actions"]["done"] == 1      # 45 days late: the reminder goes out by itself
+    assert c.get("/api/products").json()["products"][0]["price"] == 120.0
+    svc = c.post(f"/api/customers/{cust['id']}/services", json={"product_id": 11, "platform": "clara", "tenant_id": "site-bs", "tenant_name": "Bakkerij Smets"}).json()
+    assert svc["price"] == 120.0 and svc["status"] == "active"
+    # now there is a service: the pause is proposed (not done); stop (60 days) not yet
+    r = c.post("/api/odoo/sync").json()
+    assert r["actions"]["done"] == 0 and r["actions"]["proposed"] == 1
+    b = c.get("/api/billing", params={"view": "overdue"}).json()
+    assert b["totals"]["overdue"] == 363.0 and b["invoices"][0]["days_late"] == 45 and b["proposed"][0]["action"] == "pause"
+    assert c.get(f"/api/customers/{cust['id']}").json()["services"][0]["status"] == "active"
+    # approving the pause tells the platform (Clara can't yet → a task, nothing half-done)
+    sent = []
+
+    async def fake_tell(cu, sv, status, reason):
+        sent.append((sv["tenant_id"], status)); return "done"
+    monkeypatch.setattr(odoo, "tell_platform", fake_tell)
+    assert c.post(f"/api/billing/actions/{b['proposed'][0]['id']}", json={"approve": True}).json()["results"] == ["done"]
+    assert c.post(f"/api/billing/actions/{b['proposed'][0]['id']}", json={"approve": True}).status_code == 409
+    assert sent == [("site-bs", "paused")]
+    assert c.post("/api/odoo/sync").json()["actions"] == {"proposed": 0, "done": 0, "resumed": 0}   # no repeats
+    # paid → switched back on by itself
+    invoices[0].update(amount_residual=0, payment_state="paid")
+    assert c.post("/api/odoo/sync").json()["actions"]["resumed"] == 1 and sent[-1] == ("site-bs", "active")
+    full = c.get(f"/api/customers/{cust['id']}").json()
+    assert full["payment"]["state"] == "paid" and full["services"][0]["status"] == "active" and full["invoices"][0]["number"] == "INV/2026/0118"

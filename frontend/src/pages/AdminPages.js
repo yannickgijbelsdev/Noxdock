@@ -338,6 +338,7 @@ export function SettingsPage() {
       </div>
       <CategoriesCard />
       <MicrosoftCard />
+      <OdooCard />
     </div>
   );
 }
@@ -455,6 +456,73 @@ function MicrosoftCard() {
       </div>
       {test && <ul className="text-[12.5px] space-y-1">{test.map((x) => <li key={x.address} className={x.ok ? 'text-emerald-700' : 'text-red-600'}>{x.address}: {x.ok ? `OK · ${x.unread ?? 0} unread` : x.error}</li>)}</ul>}
       <p className={`text-[12px] ${m.last_error ? 'text-amber-700' : 'text-zinc-400'}`}>{m.last_run_at ? `Last fetched ${ago(m.last_run_at)}${m.last_error ? ` — ${m.last_error}` : ''}` : 'Not fetched yet'}</p>
+    </div>
+  );
+}
+
+
+/* ── Odoo: connection and payment rules ─────────────────────────────── */
+const RULE_ACTION = { remind: 'Reminder task', pause: 'Pause services', stop: 'Stop services' };
+function OdooCard() {
+  const confirm = useConfirm();
+  const [o, setO] = useState(null);
+  const [key, setKey] = useState('');
+  const [test, setTest] = useState(null);
+  const [busy, setBusy] = useState('');
+  useEffect(() => { api.get('/odoo/settings').then(({ data }) => setO(data)).catch(() => {}); }, []);
+  const save = async (patch, ok = 'Saved') => { try { const { data } = await api.put('/odoo/settings', patch); setO(data); toast.success(ok); } catch (e) { toast.error(errText(e)); } };
+  const saveRules = async (rules) => { try { const { data } = await api.put('/odoo/rules', { rules }); setO({ ...o, rules: data.rules }); toast.success('Payment rules saved'); } catch (e) { toast.error(errText(e)); } };
+  if (!o) return null;
+  const setRule = async (i, patch) => {
+    if (patch.mode === 'auto' && o.rules[i].action !== 'remind' && !(await confirm({ title: 'Let this rule act by itself?', description: `${RULE_ACTION[o.rules[i].action]} ${o.rules[i].days} days after the due date — without asking an admin first. Customers marked “never automatically” stay excluded; paid again, paused services come back on.`, confirmLabel: 'Automatic', destructive: true }))) return;
+    saveRules(o.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  };
+  return (
+    <div className={`${card} max-w-3xl mt-5 space-y-4`} data-testid="odoo-card">
+      <div><p className="text-[15px] font-semibold text-zinc-900">Odoo</p>
+        <p className="text-[12.5px] text-zinc-500">Customers made in Noxdock appear in Odoo; products and invoices come from Odoo every 15 minutes. Use a separate Odoo user for Noxdock with its own API key.</p></div>
+      <div className="grid sm:grid-cols-3 gap-3">
+        <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Address</span>
+          <input className={field} defaultValue={o.url || 'https://koodh.odoo.com'} onBlur={(e) => e.target.value !== o.url && save({ url: e.target.value })} data-testid="odoo-url" /></label>
+        <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Database</span>
+          <input className={field} defaultValue={o.db} onBlur={(e) => e.target.value !== o.db && save({ db: e.target.value })} placeholder="koodh" /></label>
+        <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Odoo user (login)</span>
+          <input className={field} defaultValue={o.login} onBlur={(e) => e.target.value !== o.login && save({ login: e.target.value })} placeholder="noxdock@koodh.com" /></label>
+      </div>
+      <div className="flex gap-2 items-end">
+        <label className="block flex-1"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">API key {o.has_key ? '· saved (never shown again)' : ''}</span>
+          <input className={field} type="password" autoComplete="new-password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={o.has_key ? '••••••••  type a new one to replace it' : 'From Odoo: My profile → Account security → New API key'} /></label>
+        <button type="button" className={softBtn} disabled={!key} onClick={async () => { await save({ api_key: key }, 'Key saved'); setKey(''); }}>Save key</button>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-[13px] text-zinc-700"><Switch checked={!!o.enabled} onCheckedChange={(v) => save({ enabled: v }, v ? 'Odoo on' : 'Odoo off')} data-testid="odoo-enabled" />Connected</label>
+        <span className="flex-1" />
+        <button type="button" className={softBtn} disabled={busy === 'test'} onClick={async () => { setBusy('test'); try { const { data } = await api.post('/odoo/test'); setTest(data); } catch (e) { toast.error(errText(e)); setTest(null); } finally { setBusy(''); } }}>
+          {busy === 'test' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}Test connection</button>
+        <button type="button" className={softBtn} disabled={!o.enabled || busy === 'sync'} onClick={async () => { setBusy('sync'); try { const { data } = await api.post('/odoo/sync'); if (data.error) toast.error(data.error); else toast.success(`${data.products} products, ${data.invoices} invoices`); const r = await api.get('/odoo/settings'); setO(r.data); } catch (e) { toast.error(errText(e)); } finally { setBusy(''); } }}>Fetch now</button>
+      </div>
+      {test && <p className="text-[12.5px] text-emerald-700">Connected to Odoo {test.version} as {test.user}{test.company ? ` (${test.company})` : ''}.</p>}
+      <p className={`text-[12px] ${o.last_error ? 'text-amber-700' : 'text-zinc-400'}`}>{o.last_sync_at ? `Last fetched ${ago(o.last_sync_at)} · ${o.products} products${o.last_error ? ` — ${o.last_error}` : ''}` : 'Not fetched yet'}</p>
+      <div className="pt-2 border-t border-zinc-100">
+        <p className="text-[14px] font-semibold text-zinc-900 mt-2">When a customer doesn't pay</p>
+        <p className="text-[12.5px] text-zinc-500 mb-2">Days after the due date of the oldest open invoice. “Propose” waits for an admin under Billing; “Automatic” acts by itself.</p>
+        <ul className="divide-y divide-zinc-100">
+          {(o.rules || []).map((r, i) => (
+            <li key={r.id} className={`py-2.5 flex items-center gap-3 flex-wrap ${r.enabled ? '' : 'opacity-50'}`}>
+              <input type="number" min={1} max={365} defaultValue={r.days} onBlur={(e) => Number(e.target.value) !== r.days && setRule(i, { days: Number(e.target.value) })} className={`${field} w-[80px]`} />
+              <span className="text-[13px] text-zinc-600">days late →</span>
+              <span className="flex-1 text-[13.5px] font-medium text-zinc-900">{RULE_ACTION[r.action]}</span>
+              <div className="inline-flex p-0.5 rounded-full bg-zinc-100">
+                {[['propose', 'Propose'], ['auto', 'Automatic']].map(([k, l]) => (
+                  <button key={k} type="button" onClick={() => setRule(i, { mode: k })} data-testid={`rule-${r.action}-${k}`}
+                    className={`h-7 px-3 rounded-full text-[11.5px] font-medium ${r.mode === k ? (k === 'auto' ? 'bg-amber-500 text-white' : 'bg-white text-zinc-900 shadow-sm') : 'text-zinc-500'}`}>{l}</button>
+                ))}
+              </div>
+              <Switch checked={r.enabled} onCheckedChange={(v) => setRule(i, { enabled: v })} />
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }

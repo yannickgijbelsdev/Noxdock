@@ -1,0 +1,268 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useParams, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import PageHeader from '../components/PageHeader';
+import { card, softBtn, primary, field, Empty, Pill, PlatformPill } from '../components/bits';
+import { Switch } from '../components/ui/switch';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
+import { useConfirm } from '../components/ConfirmDialog';
+import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
+import { Plus, Search, Users, Check, Ticket, X, ExternalLink } from '../lib/icons';
+
+/* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
+export const eur = (n) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(n || 0);
+export const PAY = { paid: ['Paid', 'green'], open: ['Open', 'blue'], late: ['Late', 'red'] };
+const SVC = { active: ['Active', 'green'], paused: ['Paused', 'amber'], stopped: ['Stopped', 'zinc'] };
+const PERIOD = { monthly: 'per month', quarterly: 'per quarter', yearly: 'per year', once: 'once' };
+const blank = { name: '', company: true, email: '', phone: '', vat: '', street: '', zip: '', city: '', country: 'BE', platforms: [], no_auto_actions: false };
+
+function CustomerForm({ value, onClose, onSaved }) {
+  const [f, setF] = useState(null);
+  const [link, setLink] = useState({ q: '', rows: null, picked: null });
+  useEffect(() => { setF(value ? { ...blank, ...value } : null); setLink({ q: '', rows: null, picked: null }); }, [value]);
+  if (!f) return null;
+  const save = async (e) => {
+    e.preventDefault();
+    try {
+      const body = { ...f, odoo_partner_id: link.picked?.id || null };
+      const { data } = f.id ? await api.put(`/customers/${f.id}`, body) : await api.post('/customers', body);
+      toast[data.odoo_error ? 'warning' : 'success'](data.odoo_error ? `Saved in Noxdock — Odoo said: ${data.odoo_error}` : data.odoo_partner_id ? 'Saved — also in Odoo' : 'Saved');
+      onSaved(data); onClose();
+    } catch (err) { toast.error(errText(err)); }
+  };
+  const findOdoo = async () => { try { const { data } = await api.get('/odoo/partners', { params: { q: link.q } }); setLink({ ...link, rows: data.partners }); } catch (e) { toast.error(errText(e)); } };
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  return (
+    <Dialog open={!!value} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-xl rounded-[28px] p-6 max-h-[90vh] overflow-y-auto">
+        <DialogHeader><DialogTitle className="font-display text-xl">{f.id ? f.name : 'New customer'}</DialogTitle>
+          <DialogDescription className="text-zinc-500">{f.id ? 'Changes go to the Odoo contact too.' : 'Made in Noxdock and in Odoo as a contact — or link a contact that is already in Odoo.'}</DialogDescription></DialogHeader>
+        <form onSubmit={save} className="space-y-3 mt-2">
+          {!f.id && (
+            <div className="rounded-2xl bg-zinc-50 p-3">
+              <p className="text-[12px] font-medium text-zinc-500 mb-1.5">Already in Odoo?</p>
+              {link.picked ? (
+                <p className="text-[13px] flex items-center gap-2"><Pill tone="green">Linked</Pill>{link.picked.name} <button type="button" className="text-zinc-400" onClick={() => setLink({ ...link, picked: null })}><X className="w-3.5 h-3.5" /></button></p>
+              ) : (
+                <div className="flex gap-2">
+                  <input className={`${field} bg-white`} value={link.q} onChange={(e) => setLink({ ...link, q: e.target.value })} placeholder="Search name or e-mail in Odoo" />
+                  <button type="button" className={softBtn} onClick={findOdoo}><Search className="w-4 h-4" /></button>
+                </div>
+              )}
+              {!link.picked && link.rows && (link.rows.length ? link.rows.map((p) => (
+                <button key={p.id} type="button" className="w-full text-left px-2 py-1.5 rounded-xl hover:bg-white text-[13px]" onClick={() => { setLink({ ...link, picked: p }); setF({ ...f, name: f.name || p.name, email: f.email || p.email || '', vat: f.vat || p.vat || '', city: f.city || p.city || '' }); }}>
+                  {p.name} <span className="text-zinc-400">{p.email || ''} {p.city || ''}</span></button>)) : <p className="text-[12px] text-zinc-400 px-1 pt-1">Not found — it will be made.</p>)}
+            </div>
+          )}
+          <input className={field} value={f.name} onChange={set('name')} placeholder="Name" required minLength={2} data-testid="customer-name" />
+          <div className="grid grid-cols-2 gap-3">
+            <input className={field} type="email" value={f.email} onChange={set('email')} placeholder="E-mail (invoices)" />
+            <input className={field} value={f.phone} onChange={set('phone')} placeholder="Phone" />
+            <input className={field} value={f.vat} onChange={set('vat')} placeholder="VAT, e.g. BE0123456789" />
+            <label className="flex items-center gap-2 text-[13px] text-zinc-700 px-1"><Switch checked={f.company} onCheckedChange={(v) => setF({ ...f, company: v })} />Company</label>
+          </div>
+          <input className={field} value={f.street} onChange={set('street')} placeholder="Street and number" />
+          <div className="grid grid-cols-[1fr_2fr_80px] gap-3">
+            <input className={field} value={f.zip} onChange={set('zip')} placeholder="Postcode" />
+            <input className={field} value={f.city} onChange={set('city')} placeholder="City" />
+            <input className={field} value={f.country} onChange={(e) => setF({ ...f, country: e.target.value.toUpperCase().slice(0, 2) })} placeholder="BE" />
+          </div>
+          <div>
+            <p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Platforms</p>
+            {f.platforms.map((p, i) => (
+              <div key={i} className="flex gap-2 mb-2">
+                <Select value={p.platform} onValueChange={(v) => setF({ ...f, platforms: f.platforms.map((x, j) => (j === i ? { ...x, platform: v } : x)) })}>
+                  <SelectTrigger className="h-10 w-[150px] rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue /></SelectTrigger>
+                  <SelectContent>{Object.entries(PLATFORM_LABEL).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+                </Select>
+                <input className={field} value={p.tenant_name} onChange={(e) => setF({ ...f, platforms: f.platforms.map((x, j) => (j === i ? { ...x, tenant_name: e.target.value } : x)) })} placeholder="Site / workspace / application" />
+                <input className={`${field} w-[150px]`} value={p.tenant_id} onChange={(e) => setF({ ...f, platforms: f.platforms.map((x, j) => (j === i ? { ...x, tenant_id: e.target.value } : x)) })} placeholder="ID" />
+                <button type="button" className="text-zinc-400 hover:text-zinc-700 px-1" onClick={() => setF({ ...f, platforms: f.platforms.filter((_, j) => j !== i) })}><X className="w-4 h-4" /></button>
+              </div>
+            ))}
+            <button type="button" className="text-[12.5px] text-[#5f6ca3] hover:underline px-1" onClick={() => setF({ ...f, platforms: [...f.platforms, { platform: 'clara', tenant_id: '', tenant_name: '' }] })}>+ Platform</button>
+          </div>
+          <label className="flex items-center justify-between rounded-2xl bg-zinc-50 px-4 py-3 text-[13px] text-zinc-700">
+            <span><span className="block font-medium text-zinc-800">Never pause or stop automatically</span><span className="block text-[11.5px] text-zinc-500">Payment rules only propose for this customer (admins)</span></span>
+            <Switch checked={f.no_auto_actions} onCheckedChange={(v) => setF({ ...f, no_auto_actions: v })} /></label>
+          <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={onClose}>Cancel</button><button type="submit" className={primary} data-testid="customer-save"><Check className="w-4 h-4" />Save</button></div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AddService({ customer, onClose, onDone }) {
+  const [products, setProducts] = useState([]);
+  const [f, setF] = useState(null);
+  useEffect(() => {
+    if (!customer) return;
+    const p0 = customer.platforms?.[0];
+    setF({ product_id: '', platform: p0?.platform || '', tenant_id: p0?.tenant_id || '', tenant_name: p0?.tenant_name || '', price: '', period: 'quarterly', note: '' });
+    api.get('/products').then(({ data }) => setProducts(data.products)).catch(() => {});
+  }, [customer]);
+  if (!customer || !f) return null;
+  const pick = products.find((p) => String(p.odoo_id) === String(f.product_id));
+  const save = async (e) => {
+    e.preventDefault();
+    try { await api.post(`/customers/${customer.id}/services`, { ...f, product_id: Number(f.product_id), price: f.price === '' ? null : Number(f.price) }); toast.success('Service added'); onDone(); onClose(); }
+    catch (err) { toast.error(errText(err)); }
+  };
+  return (
+    <Dialog open={!!customer} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
+        <DialogHeader><DialogTitle className="font-display text-xl">Service for {customer.name}</DialogTitle><DialogDescription className="text-zinc-500">A product from Odoo, on one of the customer's platforms.</DialogDescription></DialogHeader>
+        <form onSubmit={save} className="space-y-3 mt-2">
+          <Select value={String(f.product_id)} onValueChange={(v) => setF({ ...f, product_id: v })}>
+            <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]" data-testid="service-product"><SelectValue placeholder={products.length ? 'Product from Odoo' : 'No products yet — sync Odoo first'} /></SelectTrigger>
+            <SelectContent>{products.map((p) => <SelectItem key={p.odoo_id} value={String(p.odoo_id)}>{p.name}{p.code ? ` [${p.code}]` : ''} · {eur(p.price)}</SelectItem>)}</SelectContent>
+          </Select>
+          <Select value={`${f.platform}|${f.tenant_id}`} onValueChange={(v) => { const p = customer.platforms.find((x) => `${x.platform}|${x.tenant_id}` === v); setF({ ...f, platform: p?.platform || '', tenant_id: p?.tenant_id || '', tenant_name: p?.tenant_name || '' }); }}>
+            <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue placeholder="Platform" /></SelectTrigger>
+            <SelectContent>{(customer.platforms || []).map((p) => <SelectItem key={`${p.platform}|${p.tenant_id}`} value={`${p.platform}|${p.tenant_id}`}>{PLATFORM_LABEL[p.platform]} · {p.tenant_name}</SelectItem>)}</SelectContent>
+          </Select>
+          <div className="grid grid-cols-2 gap-3">
+            <input className={field} type="number" step="0.01" min="0" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} placeholder={pick ? `${pick.price} (Odoo price)` : 'Price'} />
+            <Select value={f.period} onValueChange={(v) => setF({ ...f, period: v })}>
+              <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue /></SelectTrigger>
+              <SelectContent>{Object.entries(PERIOD).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+          <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={onClose}>Cancel</button><button type="submit" className={primary} disabled={!f.product_id}><Plus className="w-4 h-4" />Add</button></div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Detail({ id }) {
+  const navigate = useNavigate();
+  const confirm = useConfirm();
+  const { staff } = useAuth();
+  const isAdmin = ['owner', 'admin'].includes(staff?.role) || staff?.manager;
+  const [c, setC] = useState(null);
+  const [edit, setEdit] = useState(null);
+  const [svcFor, setSvcFor] = useState(null);
+  const load = useCallback(() => api.get(`/customers/${id}`).then(({ data }) => setC(data)).catch((e) => toast.error(errText(e))), [id]);
+  useEffect(() => { setC(null); load(); }, [load]);
+  if (!c) return <div className={`${card} h-[60vh] clara-skel`} />;
+  const state = async (s, status) => {
+    if (status !== 'active' && !(await confirm({ title: `${status === 'paused' ? 'Pause' : 'Stop'} ${s.product_name}?`, description: `For ${c.name}${s.tenant_name ? ` (${s.tenant_name})` : ''}. Noxdock tells the platform; when it can't yet, a colleague gets a task.`, confirmLabel: status === 'paused' ? 'Pause' : 'Stop', destructive: true }))) return;
+    try { const { data } = await api.put(`/customers/${c.id}/services/${s.id}`, { status }); toast.success(data.platform === 'done' ? 'Done on the platform' : `Saved — ${data.platform}`); load(); } catch (e) { toast.error(errText(e)); }
+  };
+  const pay = PAY[c.payment?.state];
+  return (
+    <div className="space-y-5" data-testid="customer-detail">
+      <div className={card}>
+        <div className="flex items-start gap-3 flex-wrap">
+          <div className="flex-1 min-w-0">
+            <p className="font-display text-[22px] font-semibold text-zinc-900">{c.name}</p>
+            <p className="text-[12.5px] text-zinc-500">{[c.email, c.phone, c.vat, [c.zip, c.city].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {c.odoo_partner_id ? <Pill tone="violet">Odoo #{c.odoo_partner_id}</Pill> : <Pill tone="amber">Not in Odoo yet{c.odoo_error ? ` — ${c.odoo_error}` : ''}</Pill>}
+              {pay && <Pill tone={pay[1]}>{pay[0]}{c.payment?.open ? ` · ${eur(c.payment.open)} open` : ''}{c.payment?.days_late ? ` · ${c.payment.days_late} days late` : ''}</Pill>}
+              {c.no_auto_actions && <Pill>No automatic actions</Pill>}
+              {(c.platforms || []).map((p, i) => <PlatformPill key={i} platform={p.platform} name={p.tenant_name} />)}
+            </div>
+          </div>
+          <button type="button" className={softBtn} onClick={() => setEdit(c)}>Edit</button>
+        </div>
+      </div>
+      <div className={card}>
+        <div className="flex items-center mb-2"><p className="text-[14px] font-semibold text-zinc-900 flex-1">Services</p>
+          <button type="button" className={softBtn} onClick={() => setSvcFor(c)} data-testid="service-add"><Plus className="w-4 h-4" />Service</button></div>
+        {(c.services || []).length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No services yet.</p> : (
+          <ul className="divide-y divide-zinc-100">
+            {c.services.map((s) => (
+              <li key={s.id} className="py-3 flex items-center gap-3 flex-wrap">
+                <div className="flex-1 min-w-[200px]">
+                  <p className="text-[13.5px] font-medium text-zinc-900">{s.product_name}</p>
+                  <p className="text-[12px] text-zinc-500">{eur(s.price)} {PERIOD[s.period]}{s.tenant_name ? ` · ${PLATFORM_LABEL[s.platform] || s.platform} — ${s.tenant_name}` : ''} · since {ago(s.since)}{s.platform_result && s.platform_result !== 'done' ? ` · ${s.platform_result}` : ''}</p>
+                </div>
+                <Pill tone={SVC[s.status][1]}>{SVC[s.status][0]}{s.paused_by_rule ? ' · payment rule' : ''}</Pill>
+                {isAdmin && s.status !== 'active' && <button type="button" className={softBtn} onClick={() => state(s, 'active')}>Switch on</button>}
+                {isAdmin && s.status === 'active' && <button type="button" className={softBtn} onClick={() => state(s, 'paused')}>Pause</button>}
+                {isAdmin && s.status !== 'stopped' && <button type="button" className="text-[12px] text-red-600 hover:underline" onClick={() => state(s, 'stopped')}>Stop</button>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="grid lg:grid-cols-2 gap-5">
+        <div className={card}>
+          <p className="text-[14px] font-semibold text-zinc-900 mb-2">Invoices (Odoo)</p>
+          {c.invoices.length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No invoices.</p> : <InvoiceList rows={c.invoices} />}
+        </div>
+        <div className={card}>
+          <p className="text-[14px] font-semibold text-zinc-900 mb-2">Tickets</p>
+          {c.tickets.length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No tickets.</p> : (
+            <ul className="divide-y divide-zinc-100">{c.tickets.map((t) => <li key={t.id}><Link to={`/tickets/${t.id}`} className="py-2 flex items-center gap-2 text-[13px] hover:text-[#5f6ca3]"><Ticket className="w-3.5 h-3.5 text-zinc-400" />#{t.number} {t.subject}<span className="ml-auto text-[11.5px] text-zinc-400">{ago(t.updated_at)}</span></Link></li>)}</ul>
+          )}
+          {c.actions.length > 0 && <><p className="text-[12px] font-medium text-zinc-400 mt-4 mb-1">Payment actions</p>
+            <ul className="space-y-1">{c.actions.map((a) => <li key={a.id} className="text-[12px] text-zinc-600">{ago(a.created_at)} · {a.action} ({a.days_late} days late) · {a.status}{a.decided_by ? ` by ${a.decided_by}` : ''}</li>)}</ul></>}
+        </div>
+      </div>
+      <CustomerForm value={edit} onClose={() => setEdit(null)} onSaved={load} />
+      <AddService customer={svcFor} onClose={() => setSvcFor(null)} onDone={load} />
+      <button type="button" className="hidden" onClick={() => navigate('/customers')} />
+    </div>
+  );
+}
+
+export function InvoiceList({ rows, showCustomer = false }) {
+  return (
+    <ul className="divide-y divide-zinc-100">
+      {rows.map((i) => (
+        <li key={i.odoo_id} className="py-2.5 flex items-center gap-3 text-[13px]" data-testid={`invoice-${i.odoo_id}`}>
+          <span className="font-mono text-[12px] text-zinc-500 w-[120px] shrink-0">{i.number}</span>
+          {showCustomer && (i.customer_id ? <Link to={`/customers/${i.customer_id}`} className="flex-1 min-w-0 truncate text-zinc-900 hover:text-[#5f6ca3]">{i.partner_name}</Link> : <span className="flex-1 min-w-0 truncate text-zinc-700">{i.partner_name}</span>)}
+          <span className="text-zinc-500 w-[90px] shrink-0">{i.date || ''}</span>
+          <span className="w-[110px] shrink-0 text-right tabular-nums">{eur(i.total)}</span>
+          <span className="w-[150px] shrink-0 text-right">
+            {i.kind === 'refund' ? <Pill>Credit note</Pill> : i.open <= 0 ? <Pill tone="green">Paid</Pill> : (i.days_late || 0) > 0 ? <Pill tone="red">{eur(i.open)} · {i.days_late} d late</Pill> : <Pill tone="blue">{eur(i.open)} due {i.due}</Pill>}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default function CustomersPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [rows, setRows] = useState(null);
+  const [q, setQ] = useState('');
+  const [newOpen, setNewOpen] = useState(null);
+  const load = useCallback(() => api.get('/customers', { params: { q } }).then(({ data }) => setRows(data.customers)).catch(() => {}), [q]);
+  useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
+  return (
+    <div data-testid="customers-page">
+      <PageHeader title="Customers" subtitle="Koodh's customers — also in Odoo — with their platforms, services and invoices."
+        actions={<button type="button" className={primary} onClick={() => setNewOpen({ ...blank })} data-testid="customer-new"><Plus className="w-4 h-4" />Customer</button>} />
+      <div className="grid xl:grid-cols-[340px_minmax(0,1fr)] gap-5 items-start">
+        <div className={`${card} p-3`}>
+          <div className="relative px-1.5 pt-1.5 pb-2"><Search className="absolute left-5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, e-mail, VAT, site…" className={`${field} pl-10`} /></div>
+          {!rows ? <div className="h-40 rounded-2xl clara-skel" /> : rows.length === 0 ? <Empty icon={Users} title="No customers yet." /> : (
+            <ul>
+              {rows.map((c) => {
+                const pay = PAY[c.payment?.state];
+                return (
+                  <li key={c.id}><button type="button" onClick={() => navigate(`/customers/${c.id}`)} className={`w-full text-left px-3 py-2.5 rounded-2xl hover:bg-zinc-50 ${c.id === id ? 'bg-zinc-100' : ''}`}>
+                    <span className="flex items-center gap-2"><span className="flex-1 min-w-0 truncate text-[13.5px] font-medium text-zinc-900">{c.name}</span>{pay && <Pill tone={pay[1]}>{pay[0]}</Pill>}</span>
+                    <span className="block text-[11.5px] text-zinc-400 truncate">{(c.services || []).filter((s) => s.status === 'active').length} active services · {(c.platforms || []).map((p) => p.tenant_name).join(', ') || 'no platform'}</span>
+                  </button></li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+        {id ? <Detail id={id} /> : <div className={`${card} text-center py-16`}><Users className="w-8 h-8 text-zinc-300 mx-auto mb-2" /><p className="text-[13px] text-zinc-400">Pick a customer, or make a new one — it appears in Odoo too.</p>
+          <a className="inline-flex items-center gap-1 mt-2 text-[12.5px] text-[#5f6ca3] hover:underline" href="https://koodh.odoo.com/odoo/contacts" target="_blank" rel="noopener noreferrer">Contacts in Odoo <ExternalLink className="w-3 h-3" /></a></div>}
+      </div>
+      <CustomerForm value={newOpen} onClose={() => setNewOpen(null)} onSaved={(c) => { load(); navigate(`/customers/${c.id}`); }} />
+    </div>
+  );
+}
