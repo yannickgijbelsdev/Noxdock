@@ -55,7 +55,7 @@ export function AuthFrame({ children }) {
               ))}
             </div>
           </div>
-          <p className="text-[12px] text-zinc-500">© {new Date().getFullYear()} Koodh · Koodh Support</p>
+          <p className="text-[12px] text-zinc-500">© {new Date().getFullYear()} Koodh</p>
           <motion.span aria-hidden="true" className="absolute -right-24 -bottom-24 w-[420px] h-[420px] rounded-full border border-white/50"
             animate={{ scale: [1, 1.06, 1], rotate: [0, 8, 0] }} transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }} />
           <motion.span aria-hidden="true" className="absolute -right-6 -bottom-6 w-[260px] h-[260px] rounded-full border border-white/60"
@@ -142,7 +142,7 @@ export default function LoginPage() {
       )}
       {step === 'login' && (
         <motion.div key="login" {...swap}>
-          <Title sub="Sign in to Koodh Support.">Welcome back</Title>
+          <Title sub="Sign in to Noxdock.">Welcome back</Title>
           <ErrorNote text={error} />
           <form onSubmit={login} className="space-y-5" data-testid="login-form">
             <div className="space-y-2">
