@@ -108,7 +108,11 @@ def test_customer_ticket_flow_and_internal_notes_stay_internal():
     c.put("/api/me/presence", json={"status": "online"})
     w = widget(cust_token(secret))
     assert w.get("/api/widget/me").json()["customer"]["tenant_name"] == "Radio X"
-    t = w.post("/api/widget/tickets", json={"subject": "Player werkt niet", "text": "De radioplayer laadt niet"}).json()
+    t0 = w.post("/api/widget/tickets", json={"subject": "Eerste", "text": "Noxdock is nog niet open"}).json()
+    assert t0["agent"] is None                                       # nobody has Noxdock open: waits unassigned
+    with staff_ws(c) as sws:
+        _until(sws, "queue")
+        t = w.post("/api/widget/tickets", json={"subject": "Player werkt niet", "text": "De radioplayer laadt niet"}).json()
     assert t["status"] == "open" and t["agent"] == "Yannick"           # auto-assigned to the available colleague
     staff_list = c.get("/api/tickets", params={"status": "active"}).json()
     assert staff_list["counts"]["mine"] == 1 and staff_list["tickets"][0]["tenant_name"] == "Radio X"
@@ -334,3 +338,127 @@ def test_manager_account_always_stays_owner():
     assert r.status_code == 200
     assert c.patch(f"/api/staff/{me['id']}", json={"role": "agent"}).status_code == 403
     assert c.patch(f"/api/staff/{me['id']}", json={"disabled": True}).status_code in (400, 403)
+
+
+# ── e-mail: payments@ and info@ become tickets ────────────────────────────
+def test_mail_becomes_tickets_in_the_right_queue_and_replies_go_back(monkeypatch):
+    import asyncio
+    import base64 as b64
+    import mail
+    c = setup_owner()
+    assert c.put("/api/mail/settings", json={"tenant_id": "not-a-guid"}).status_code == 400
+    s = c.put("/api/mail/settings", json={"tenant_id": "11111111-1111-1111-1111-111111111111", "client_id": "22222222-2222-2222-2222-222222222222",
+                                          "client_secret": "geheim-van-yannick", "enabled": True}).json()
+    assert s["has_secret"] is True and "client_secret" not in s and [b["queue"] for b in s["mailboxes"]] == ["payments", "all"]
+    calls = []
+    inbox = {
+        "payments@koodh.com": [{"id": "g1", "internetMessageId": "<a@x>", "conversationId": "conv-1", "subject": "Factuur 2026-118",
+                                "from": {"emailAddress": {"address": "Boekhouding@Bakkerij.be", "name": "Bakkerij Smets"}},
+                                "body": {"content": "Hoi,\nIn bijlage de betaling.\n\nVan: Koodh\nVerzonden: gisteren\noude mail"},
+                                "receivedDateTime": "2026-12-15T14:00:00Z", "hasAttachments": True, "internetMessageHeaders": []},
+                               {"id": "g2", "internetMessageId": "<b@x>", "conversationId": "conv-9", "subject": "Out of office",
+                                "from": {"emailAddress": {"address": "els@smets.be"}}, "body": {"content": "Ik ben afwezig"},
+                                "receivedDateTime": "2026-12-15T14:01:00Z", "internetMessageHeaders": [{"name": "Auto-Submitted", "value": "auto-replied"}]},
+                               {"id": "g3", "internetMessageId": "<c@x>", "conversationId": "conv-8", "subject": "loop",
+                                "from": {"emailAddress": {"address": "info@koodh.com"}}, "body": {"content": "x"},
+                                "receivedDateTime": "2026-12-15T14:02:00Z"}],
+        "info@koodh.com": [{"id": "g4", "internetMessageId": "<d@x>", "conversationId": "conv-2", "subject": "Vraag over Clara",
+                            "from": {"emailAddress": {"address": "jan@radiox.be", "name": "Jan Peeters"}}, "body": {"content": "Kan dat?"},
+                            "receivedDateTime": "2026-12-15T14:03:00Z"}],
+    }
+
+    async def fake_graph(st, method, path, *, json_body=None, params=None, text_body=False):
+        calls.append((method, path, json_body))
+        if path.endswith("/mailFolders/inbox/messages"):
+            box = path.split("/")[2]
+            return {"value": inbox.pop(box, [])}
+        if path.endswith("/attachments") and method == "GET":
+            return {"value": [{"@odata.type": "#microsoft.graph.fileAttachment", "name": "betaling.pdf", "contentType": "application/pdf",
+                               "size": 5, "contentBytes": b64.b64encode(b"%PDF-").decode()},
+                              {"@odata.type": "#microsoft.graph.fileAttachment", "name": "virus.exe", "contentType": "application/x-msdownload",
+                               "size": 5, "contentBytes": "AAAA"}]}
+        if path.endswith("/createReply"):
+            return {"id": "draft1"}
+        return {}
+    monkeypatch.setattr(mail, "graph", fake_graph)
+    r = c.post("/api/mail/run").json()
+    assert r["imported"] == {"payments@koodh.com": 1, "info@koodh.com": 1}
+    pay = c.get("/api/tickets", params={"queue": "payments"}).json()["tickets"]
+    assert [t["subject"] for t in pay] == ["Factuur 2026-118"] and pay[0]["customer_email"] == "boekhouding@bakkerij.be"
+    every = c.get("/api/tickets").json()
+    assert {t["subject"] for t in every["tickets"]} == {"Factuur 2026-118", "Vraag over Clara"} and every["counts"]["payments"] == 1
+    t = c.get(f"/api/tickets/{pay[0]['id']}").json()
+    t = t.get("ticket", t)
+    first = t["messages"][0]
+    assert first["text"].startswith("Hoi,\nIn bijlage de betaling.\n\n[Not imported: virus.exe")   # quoted history cut off
+    assert [a["name"] for a in first["attachments"]] == ["betaling.pdf"]
+    assert ("PATCH", "/users/payments@koodh.com/messages/g2", {"isRead": True}) in calls     # auto-reply read, no ticket
+    # reply in the same conversation → same ticket
+    inbox["payments@koodh.com"] = [{"id": "g5", "internetMessageId": "<e@x>", "conversationId": "conv-1", "subject": "RE: Factuur 2026-118",
+                                    "from": {"emailAddress": {"address": "boekhouding@bakkerij.be"}}, "body": {"content": "Nog een vraag"},
+                                    "receivedDateTime": "2026-12-15T14:10:00Z"}]
+    c.post("/api/mail/run")
+    assert len(c.get("/api/tickets", params={"queue": "payments"}).json()["tickets"]) == 1
+    # Koodh Support answers → a real reply from payments@; an internal note stays inside
+    calls.clear()
+    c.post(f"/api/tickets/{pay[0]['id']}/messages", json={"text": "Bedankt, betaling ontvangen.", "internal": True})
+    assert not any(p.endswith("/send") for _, p, _ in calls)
+    m = c.post(f"/api/tickets/{pay[0]['id']}/messages", json={"text": "Bedankt, betaling ontvangen."}).json()["message"]
+    assert ("POST", "/users/payments@koodh.com/messages/g5/createReply", {"comment": "Bedankt, betaling ontvangen."}) in calls
+    assert ("POST", "/users/payments@koodh.com/messages/draft1/send", None) in calls and m["mail"]["sent"] is True
+
+
+def test_categories_route_tickets_to_their_person_and_tasks_get_assigned():
+    c = setup_owner()
+    secret = add_platform(c)
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    inv = c.post("/api/staff/invite", json={"email": "lotte@koodh.com", "name": "Lotte Peeters", "role": "agent"}).json()
+    lotte = [s for s in c.get("/api/staff").json()["staff"] if s["email"] == "lotte@koodh.com"][0]
+    r = c.post("/api/categories", json={"name": "MFA resets", "color": "#8b5cf6", "assignee_id": me["id"], "keywords": ["MFA", "2FA", "authenticator"]})
+    assert r.status_code == 200
+    mfa = r.json()
+    c.post("/api/categories", json={"name": "Passwords", "assignee_id": me["id"], "keywords": ["wachtwoord", "password"]})
+    assert c.post("/api/categories", json={"name": "mfa resets"}).status_code == 400
+    w = widget(cust_token(secret))
+    t = w.post("/api/widget/tickets", json={"subject": "Kan niet inloggen", "text": "Mijn 2FA app is weg"}).json()
+    full = c.get(f"/api/tickets/{t['id']}").json()
+    full = full.get("ticket", full)
+    assert full["category_name"] == "MFA resets" and full["assigned_to"] == me["id"]
+    t2 = w.post("/api/widget/tickets", json={"subject": "Player", "text": "laadt niet"}).json()
+    assert c.put(f"/api/tickets/{t2['id']}/category", json={"category_id": mfa["id"]}).json()["assigned_to"] == me["id"]
+    assert len(c.get("/api/tickets", params={"category": mfa["id"]}).json()["tickets"]) == 2
+    # tasks
+    task = c.post("/api/tasks", json={"title": "MFA resetten voor Jan", "assignee_id": lotte["id"], "ticket_id": t["id"], "due_at": "2026-12-16T09:00:00Z"}).json()
+    assert task["assignee_name"] == "Lotte Peeters" and task["ticket_number"] == full["number"]
+    own = c.post("/api/tasks", json={"title": "Wachtwoordbeleid nakijken", "category_id": mfa["id"]}).json()
+    assert own["assignee_id"] == me["id"]                       # category's person
+    assert [x["title"] for x in c.get("/api/tasks", params={"view": "given"}).json()["tasks"]] == ["MFA resetten voor Jan"]
+    assert c.patch(f"/api/tasks/{own['id']}", json={"status": "gone"}).status_code == 400
+    assert c.patch(f"/api/tasks/{own['id']}", json={"status": "done"}).json()["done_at"]
+    assert [x["title"] for x in c.get("/api/tasks", params={"view": "done"}).json()["tasks"]] == ["Wachtwoordbeleid nakijken"]
+    assert c.post("/api/categories", json={"name": "Nope"}).status_code == 200   # owner may
+
+
+def test_outlook_meeting_means_in_a_meeting_and_nothing_rings(monkeypatch):
+    import asyncio
+    import mail
+    from datetime import timedelta
+    c = setup_owner()
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    c.put("/api/mail/settings", json={"tenant_id": "11111111-1111-1111-1111-111111111111", "client_id": "22222222-2222-2222-2222-222222222222", "client_secret": "x"})
+    now = core.now()
+    ev = lambda h0, h1, show: {"subject": "Overleg", "start": {"dateTime": (now + timedelta(hours=h0)).strftime("%Y-%m-%dT%H:%M:%S.0000000")},
+                               "end": {"dateTime": (now + timedelta(hours=h1)).strftime("%Y-%m-%dT%H:%M:%S.0000000")}, "showAs": show}
+    seen = []
+
+    async def fake_graph(st, method, path, *, json_body=None, params=None, text_body=False):
+        seen.append(path)
+        return {"value": [ev(-1, 1, "busy"), ev(2, 3, "free")]}
+    monkeypatch.setattr(mail, "graph", fake_graph)
+    asyncio.run(mail.refresh_calendars())
+    assert "/users/yannick@koodh.com/calendarView" in seen
+    cal = c.get("/api/me/calendar").json()
+    assert len(cal["events"]) == 2 and cal["now"]["subject"] == "Overleg"
+    assert me["id"] in asyncio.run(mail.in_meeting_ids())

@@ -66,19 +66,24 @@ class Hub:
     # ── who can pick something up ─────────────────────────────────────────
     async def available(self, channel: str, platform: str) -> list:
         rows = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "platforms": 1, "presence": 1}).to_list(200)
-        return [r["id"] for r in rows if C.takes(C.presence_of(r), channel)
-                and (not r.get("platforms") or platform in r["platforms"]) and self.staff.get(r["id"])]
+        from mail import in_meeting_ids
+        meeting = await in_meeting_ids()          # in an Outlook meeting (Busy/Out of office): nothing rings
+        return [r["id"] for r in rows if C.takes(C.presence_of(r), channel) and r["id"] not in meeting
+                and (not r.get("platforms") or platform in r["platforms"] or platform == "email") and self.staff.get(r["id"])]
 
     async def queue_snapshot(self) -> dict:
         chats = await C.db().chats.find({"status": "waiting"}, {"_id": 0, "messages": 0}).sort("created_at", 1).to_list(50)
         calls = await C.db().calls.find({"status": "ringing"}, {"_id": 0}).sort("created_at", 1).to_list(50)
         staff = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "presence": 1, "avatar_color": 1}).to_list(200)
         in_call = {c["agent_id"] for c in await C.db().calls.find({"status": "active"}, {"_id": 0, "agent_id": 1}).to_list(200) if c.get("agent_id")}
+        from mail import in_meeting_ids
+        meeting = await in_meeting_ids()
         for s in staff:
             s["presence"] = C.presence_of(s)
             s["connected"] = bool(self.staff.get(s["id"]))
             # automatic, on top of the chosen status — the same as in Clara
-            s["auto"] = "in_call" if s["id"] in in_call else "idle" if s["connected"] and s["id"] in self.idle else None
+            s["auto"] = ("in_call" if s["id"] in in_call else "in_meeting" if s["id"] in meeting
+                         else "idle" if s["connected"] and s["id"] in self.idle else None)
         return {"t": "queue", "chats": chats, "calls": calls, "staff": staff}
 
     async def presence_changed(self, staff_id: str):
@@ -86,7 +91,7 @@ class Hub:
 
     async def ticket_changed(self, t: dict, kind: str, message: Optional[dict] = None):
         brief = {k: t.get(k) for k in ("id", "number", "subject", "status", "priority", "platform", "tenant_name", "customer_name",
-                                         "assigned_to", "assigned_name", "updated_at", "unread_staff", "channel")}
+                                         "assigned_to", "assigned_name", "updated_at", "unread_staff", "channel", "queue", "category_id", "category_name", "category_color")}
         await self.to_all_staff({"t": kind, "ticket": brief, "message": message if message and message.get("by_kind") == "customer" else None})
         if t.get("customer_id") and t.get("platform"):
             from tickets import customer_view

@@ -22,6 +22,8 @@ from integrations import router as integrations_router
 from realtime import customer_socket, staff_socket
 from staff_routes import router as staff_router
 from sync import router as sync_router, start_loop as start_sync_loop
+from mail import router as mail_router, start_loop as start_mail_loop
+from work import router as work_router
 from tickets import router as tickets_router
 from widget import router as widget_router
 
@@ -53,7 +55,7 @@ async def gate(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_credentials=False,
                    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
-for r in (auth_router, staff_router, sync_router, tickets_router, integrations_router, widget_router, extras_router):
+for r in (auth_router, staff_router, sync_router, mail_router, work_router, tickets_router, integrations_router, widget_router, extras_router):
     app.include_router(r)
 
 
@@ -93,3 +95,5 @@ async def indexes():
     # the Manager account is always an active owner
     await d.staff.update_one({"email": C.MANAGER_EMAIL}, {"$set": {"role": "owner", "disabled": False}})
     start_sync_loop()
+    start_mail_loop()
+    await d.mail_seen.create_index("at")

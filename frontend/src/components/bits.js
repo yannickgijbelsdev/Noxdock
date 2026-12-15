@@ -16,7 +16,7 @@ export function StatusPill({ status }) {
   return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${STATUS_TONE[status] || ''}`}>{STATUS_LABEL[status] || status}</span>;
 }
 
-const PLATFORM_TONE = { clara: 'blue', campaigns: 'sky', vdc: 'zinc' };
+const PLATFORM_TONE = { clara: 'blue', campaigns: 'sky', vdc: 'zinc', email: 'violet' };
 export function PlatformPill({ platform, name }) {
   if (!platform && !name) return null;
   return <Pill tone={PLATFORM_TONE[platform] || 'zinc'}>{PLATFORM_LABEL[platform] || name || platform}</Pill>;

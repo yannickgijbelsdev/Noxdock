@@ -35,7 +35,10 @@ def _msg(by: dict, text: str, internal=False, attachments=None) -> dict:
 async def pick_agent(platform: str, channel: str = "tickets") -> Optional[dict]:
     """The available colleague with the fewest open tickets who takes this channel and platform."""
     rows = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "platforms": 1, "presence": 1}).to_list(200)
-    rows = [s for s in rows if C.takes(C.presence_of(s), channel) and (not s.get("platforms") or platform in s["platforms"])]
+    from realtime import hub
+    # only colleagues who actually have Noxdock open (not someone who was only invited, or is signed out)
+    rows = [s for s in rows if C.takes(C.presence_of(s), channel) and hub.staff.get(s["id"])
+            and (not s.get("platforms") or platform in s["platforms"] or platform == "email")]
     if not rows:
         return None
     load = {}
@@ -49,7 +52,7 @@ async def settings() -> dict:
 
 
 async def create_ticket(*, subject: str, text: str, by: dict, customer: dict, channel="ticket", priority="normal",
-                        page_url="", diagnostics=None, attachments=None, assign_to: Optional[dict] = None) -> dict:
+                        page_url="", diagnostics=None, attachments=None, assign_to: Optional[dict] = None, queue: Optional[str] = None) -> dict:
     t = {"id": C.new_id(), "number": await next_number(), "subject": subject.strip()[:200] or "(no subject)",
          "status": "open", "priority": priority if priority in PRIORITIES else "normal", "channel": channel,
          "platform": customer.get("platform", ""), "platform_name": customer.get("platform_name", ""),
@@ -59,8 +62,14 @@ async def create_ticket(*, subject: str, text: str, by: dict, customer: dict, ch
          "assigned_to": None, "assigned_name": None, "messages": [_msg(by, text, attachments=attachments)] if text else [],
          "events": [{"at": C.iso(), "by": by.get("name", ""), "text": f"Ticket created ({channel})"}],
          "unread_staff": by.get("kind") == "customer", "unread_customer": by.get("kind") != "customer",
-         "created_at": C.iso(), "updated_at": C.iso()}
-    agent = assign_to
+         "created_at": C.iso(), "updated_at": C.iso(), "queue": queue or "all"}
+    # categories: keywords in the subject or text pick one; a category with a fixed person sends it to them
+    import work
+    cat = await work.match_category(t["subject"], text)
+    if cat:
+        t.update(category_id=cat["id"], category_name=cat["name"], category_color=cat["color"])
+        t["events"].append({"at": C.iso(), "by": "Noxdock", "text": f"Category → {cat['name']}"})
+    agent = assign_to or await work.owner_of(cat)
     if not agent and (await settings())["auto_assign"]:
         agent = await pick_agent(t["platform"])
     if agent:
@@ -117,7 +126,7 @@ def customer_view(t: dict) -> dict:
 
 # ── staff routes ──────────────────────────────────────────────────────────
 @router.get("/tickets")
-async def list_tickets(request: Request, status: str = "", platform: str = "", view: str = "", q: str = ""):
+async def list_tickets(request: Request, status: str = "", platform: str = "", view: str = "", q: str = "", queue: str = "", category: str = ""):
     staff = await C.current_staff(request)
     query: dict = {}
     if status == "active":
@@ -126,6 +135,10 @@ async def list_tickets(request: Request, status: str = "", platform: str = "", v
         query["status"] = status
     if platform:
         query["platform"] = platform
+    if queue == "payments":                  # Payments: mail to payments@koodh.com. All: everything.
+        query["queue"] = "payments"
+    if category:
+        query["category_id"] = category
     if view == "mine":
         query["assigned_to"] = staff["id"]
     elif view == "unassigned":
@@ -142,6 +155,7 @@ async def list_tickets(request: Request, status: str = "", platform: str = "", v
         "unassigned": await C.db().tickets.count_documents({"assigned_to": None, "status": {"$in": ["open", "in_progress", "waiting"]}}),
         "mine": await C.db().tickets.count_documents({"assigned_to": staff["id"], "status": {"$in": ["open", "in_progress", "waiting"]}}),
         "unread": await C.db().tickets.count_documents({"unread_staff": True, "status": {"$ne": "closed"}}),
+        "payments": await C.db().tickets.count_documents({"queue": "payments", "status": {"$in": ["open", "in_progress", "waiting"]}}),
     }
     return {"tickets": rows, "counts": counts}
 
@@ -173,7 +187,10 @@ async def nav_counts(request: Request):
                          or await C.db().tickets.count_documents({"assigned_to": None, "status": active}),
                          "tone": "danger" if await C.db().tickets.count_documents({"status": active, "priority": "urgent"}) else None},
             "/live": {"count": await C.db().chats.count_documents({"status": "waiting"}) + await C.db().calls.count_documents({"status": "ringing"}),
-                      "tone": "warn"}}
+                      "tone": "warn"},
+            "/tasks": {"count": await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": "todo"}),
+                       "tone": "danger" if await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": {"$in": ["todo", "doing"]},
+                                                                               "due_at": {"$ne": None, "$lt": C.iso()}}) else None}}
 
 
 async def _ticket(tid: str) -> dict:
@@ -243,6 +260,13 @@ async def staff_reply(tid: str, body: ReplyIn, request: Request):
     if not body.text.strip() and not files:
         raise HTTPException(400, "Write a message or attach a file")
     m = await add_message(t, {**staff, "kind": "staff"}, body.text.strip(), body.internal, files)
+    if t.get("channel") == "email" and not body.internal:
+        import mail
+        err = await mail.send_reply(t, body.text.strip(), files)
+        note = f"E-mail sent from {(t.get('mail') or {}).get('mailbox', '')}" if not err else f"E-mail not sent: {err}"
+        await C.db().tickets.update_one({"id": tid, "messages.id": m["id"]}, {"$set": {"messages.$.mail": {"sent": not err or err.startswith("Sent"), "note": note}},
+                                                                               "$push": {"events": {"at": C.iso(), "by": "Noxdock", "text": note}}})
+        m["mail"] = {"sent": not err or err.startswith("Sent"), "note": note}
     if not body.internal and t["status"] == "open":
         await set_status(await _ticket(tid), "in_progress", staff)
     if not t.get("assigned_to") and not body.internal:

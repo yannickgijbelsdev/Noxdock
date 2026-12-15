@@ -9,7 +9,8 @@ import { Switch } from '../components/ui/switch';
 import { api, ago, PRIORITY_TONE } from '../lib/api';
 import { send, useLive, useQueue } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
-import { Ticket, MessageCircle, PhoneIncoming, Inbox, Users, Clock, Phone } from '../lib/icons';
+import { Ticket, MessageCircle, PhoneIncoming, Inbox, Users, Clock, Phone, ListChecks, Calendar } from '../lib/icons';
+import { TaskRow } from './TasksPage';
 
 /* Home: your place in the queue, what is waiting right now, your tickets, and who of Koodh Support is on. */
 export default function QueuePage() {
@@ -96,6 +97,8 @@ export default function QueuePage() {
         </div>
       </div>
 
+      <YourDay />
+
       {((q.chats || []).length > 0 || (q.calls || []).length > 0) && (
         <div className={`${card} mt-5`}>
           <p className="text-[14px] font-semibold text-zinc-900 mb-3">Waiting right now</p>
@@ -148,6 +151,59 @@ function TicketList({ title, items, empty }) {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+
+/* Your day: today in your Outlook calendar and the tasks on your name. */
+const hm = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+function YourDay() {
+  const [cal, setCal] = useState(null);
+  const [tasks, setTasks] = useState(null);
+  const loadTasks = useCallback(() => api.get('/tasks', { params: { view: 'mine' } }).then(({ data }) => setTasks(data.tasks)).catch(() => setTasks([])), []);
+  useEffect(() => {
+    const loadCal = () => api.get('/me/calendar').then(({ data }) => setCal(data)).catch(() => setCal({ events: [] }));
+    loadCal(); loadTasks();
+    const t = setInterval(loadCal, 60000);
+    return () => clearInterval(t);
+  }, [loadTasks]);
+  useLive(useCallback((m) => { if (m.t === 'task.assigned') loadTasks(); }, [loadTasks]));
+  const today = new Date().toDateString();
+  const now = Date.now();
+  const events = (cal?.events || []).filter((e) => new Date(e.start).toDateString() === today || (new Date(e.start) < new Date() && new Date(e.end) > new Date()));
+  return (
+    <div className="grid lg:grid-cols-2 gap-5 mt-5" data-testid="your-day">
+      <div className={card}>
+        <div className="flex items-center gap-2 mb-3"><Calendar className="w-4 h-4 text-zinc-500" /><p className="text-[14px] font-semibold text-zinc-900">Your day</p>
+          <span className="ml-auto text-[11.5px] text-zinc-400">{cal?.email ? `Outlook · ${cal.email}` : ''}</span></div>
+        {!cal ? <div className="h-24 rounded-2xl clara-skel" /> : cal.error ? <p className="text-[12.5px] text-amber-700">Calendar not reachable: {cal.error}</p>
+          : !cal.updated_at ? <p className="text-[12.5px] text-zinc-400">Your Outlook calendar shows up here once Microsoft 365 is connected (Settings).</p>
+            : events.length === 0 ? <p className="text-[13px] text-zinc-400 py-4 text-center">Nothing in your calendar today.</p> : (
+              <ul className="space-y-1.5">
+                {events.map((e, i) => {
+                  const live = new Date(e.start).getTime() <= now && now < new Date(e.end).getTime();
+                  const past = new Date(e.end).getTime() <= now;
+                  return (
+                    <li key={i} className={`flex items-center gap-3 rounded-2xl px-3 py-2 ${live ? 'bg-orange-50' : ''} ${past ? 'opacity-50' : ''}`}>
+                      <span className="w-[86px] shrink-0 font-mono text-[12px] text-zinc-500 tabular-nums">{e.all_day ? 'All day' : `${hm(e.start)}–${hm(e.end)}`}</span>
+                      <span className={`w-1.5 h-6 rounded-full shrink-0 ${e.show_as === 'busy' || e.show_as === 'oof' ? 'bg-[#f97316]' : e.show_as === 'tentative' ? 'bg-amber-300' : 'bg-zinc-200'}`} />
+                      <span className="flex-1 min-w-0"><span className="block text-[13px] text-zinc-900 truncate">{e.subject}</span>
+                        {(e.location || e.online) && <span className="block text-[11.5px] text-zinc-400 truncate">{e.location || 'Online meeting'}</span>}</span>
+                      {live && <span className="text-[11px] font-medium text-orange-700">Now</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+      </div>
+      <div className={card}>
+        <div className="flex items-center gap-2 mb-1"><ListChecks className="w-4 h-4 text-zinc-500" /><p className="text-[14px] font-semibold text-zinc-900">Your tasks</p>
+          <Link to="/tasks" className="ml-auto text-[12.5px] text-[#5f6ca3] hover:underline">All tasks</Link></div>
+        {!tasks ? <div className="h-24 rounded-2xl clara-skel" /> : tasks.length === 0 ? <Empty icon={ListChecks} title="Nothing on your list." /> : (
+          <ul className="divide-y divide-zinc-100">{tasks.slice(0, 6).map((t) => <TaskRow key={t.id} t={t} onChange={loadTasks} showAssignee={false} />)}</ul>
+        )}
+      </div>
     </div>
   );
 }

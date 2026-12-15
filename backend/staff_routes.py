@@ -76,6 +76,8 @@ class StaffUpdate(BaseModel):
     platforms: Optional[List[str]] = None   # which platforms' customers this colleague serves ([] = all)
     links: Optional[Dict[str, str]] = None  # their own account on each platform: {platform: email}
     dev_mode: Optional[bool] = None         # Clara's dev mode for their linked accounts
+    calendar_email: Optional[str] = Field(None, max_length=254)   # Outlook calendar (empty: their Noxdock address)
+    calendar_off: Optional[bool] = None
 
 
 @router.patch("/staff/{staff_id}")
@@ -88,7 +90,8 @@ async def update_staff(staff_id: str, body: StaffUpdate, request: Request):
         raise HTTPException(403, "Only an owner can change an owner")
     if C.is_manager(target) and (body.disabled or (body.role and body.role != "owner")):
         raise HTTPException(403, "The Manager account always stays owner and can't be blocked")
-    if C.is_manager(target) and not C.is_manager(admin) and (body.links is not None or body.dev_mode is not None or body.platforms is not None):
+    if C.is_manager(target) and not C.is_manager(admin) and (body.links is not None or body.dev_mode is not None or body.platforms is not None
+                                                             or body.calendar_email is not None or body.calendar_off is not None):
         raise HTTPException(403, "Only the Manager changes the Manager account")
     upd = {}
     if body.name is not None:
@@ -112,6 +115,14 @@ async def update_staff(staff_id: str, body: StaffUpdate, request: Request):
         upd["links"] = links
     if body.dev_mode is not None:
         upd["dev_mode"] = body.dev_mode
+    if body.calendar_email is not None:
+        import sync
+        ce = body.calendar_email.strip().lower()
+        if ce and not sync.EMAIL.match(ce):
+            raise HTTPException(400, f"That is not an email address: {ce}")
+        upd["calendar_email"] = ce or None
+    if body.calendar_off is not None:
+        upd["calendar_off"] = body.calendar_off
     if body.disabled is not None:
         if staff_id == admin["id"]:
             raise HTTPException(400, "You cannot block yourself")

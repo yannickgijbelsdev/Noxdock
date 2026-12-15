@@ -111,7 +111,7 @@ export function StaffPage() {
             <form className="space-y-3 mt-2" onSubmit={async (e) => {
               e.preventDefault();
               const links = Object.fromEntries(Object.entries(acc.links).filter(([, v]) => v && v.trim()));
-              await patch(acc.id, { links, dev_mode: !!acc.dev_mode }, 'Saved — the platforms are updated');
+              await patch(acc.id, { links, dev_mode: !!acc.dev_mode, calendar_email: acc.calendar_email || '', calendar_off: !!acc.calendar_off }, 'Saved — the platforms are updated');
               setAcc(null);
             }}>
               {['clara', 'campaigns', 'vdc'].map((pid) => (
@@ -124,6 +124,13 @@ export function StaffPage() {
                     onChange={(e) => setAcc({ ...acc, links: { ...acc.links, [pid]: e.target.value } })} />
                 </label>
               ))}
+              <label className="block">
+                <span className="flex items-center justify-between text-[12px] font-medium text-zinc-500 mb-1 px-1">
+                  Outlook calendar
+                  <span className="flex items-center gap-2 font-normal">Linked<Switch checked={!acc.calendar_off} onCheckedChange={(v) => setAcc({ ...acc, calendar_off: !v })} data-testid="calendar-on" /></span>
+                </span>
+                <input className={field} type="email" value={acc.calendar_email || ''} placeholder={acc.email} onChange={(e) => setAcc({ ...acc, calendar_email: e.target.value })} disabled={acc.calendar_off} />
+              </label>
               <label className="flex items-center gap-3 rounded-2xl bg-zinc-50 vdc-soft-panel px-4 py-3 cursor-pointer">
                 <Code className="w-4 h-4 text-zinc-500" />
                 <span className="flex-1">
@@ -318,6 +325,125 @@ export function SettingsPage() {
           <span className="block text-[11.5px] text-zinc-400 mt-1">Shown to the customer; their chat or call becomes a ticket.</span></label>
         <p className="text-[12px] text-zinc-500">Calls: {s.ice_servers?.length > 1 ? 'STUN + TURN relay configured.' : 'STUN only — behind strict company firewalls a TURN relay (TURN_URL) is needed.'}</p>
       </div>
+      <CategoriesCard />
+      <MicrosoftCard />
+    </div>
+  );
+}
+
+/* ── Categories: keywords route tickets to a fixed person ─────────────── */
+function CategoriesCard() {
+  const [cats, setCats] = useState(null);
+  const [colors, setColors] = useState([]);
+  const [staff, setStaff] = useState([]);
+  const [edit, setEdit] = useState(null);
+  const load = useCallback(() => api.get('/categories').then(({ data }) => { setCats(data.categories); setColors(data.colors); }).catch(() => {}), []);
+  useEffect(() => { load(); api.get('/staff').then(({ data }) => setStaff(data.staff.filter((x) => !x.disabled))).catch(() => {}); }, [load]);
+  const save = async (e) => {
+    e.preventDefault();
+    const body = { name: edit.name, color: edit.color, assignee_id: edit.assignee_id || null, active: edit.active !== false,
+      keywords: String(edit.keywords_text || '').split(',').map((k) => k.trim()).filter(Boolean) };
+    try { if (edit.id) await api.put(`/categories/${edit.id}`, body); else await api.post('/categories', body); toast.success('Saved'); setEdit(null); load(); }
+    catch (err) { toast.error(errText(err)); }
+  };
+  return (
+    <div className={`${card} max-w-3xl mt-5`} data-testid="categories-card">
+      <div className="flex items-center justify-between gap-3 mb-1">
+        <p className="text-[15px] font-semibold text-zinc-900">Categories</p>
+        <button type="button" className={softBtn} onClick={() => setEdit({ name: '', color: colors[0] || '#7380b6', assignee_id: '', keywords_text: '', active: true })} data-testid="add-category"><Plus className="w-4 h-4" />Category</button>
+      </div>
+      <p className="text-[12.5px] text-zinc-500 mb-3">A ticket whose subject or text has one of the words gets the category — and goes straight to its person. Also for tasks.</p>
+      {!cats ? <div className="h-20 rounded-2xl clara-skel" /> : cats.length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No categories yet — for example “MFA resets” with the words MFA, 2FA, authenticator.</p> : (
+        <ul className="divide-y divide-zinc-100">
+          {cats.map((c) => (
+            <li key={c.id} className={`py-3 flex items-center gap-3 ${c.active === false ? 'opacity-50' : ''}`}>
+              <span className="w-3 h-3 rounded-full shrink-0" style={{ background: c.color }} />
+              <div className="flex-1 min-w-0">
+                <p className="text-[13.5px] font-medium text-zinc-900">{c.name}{c.assignee_name ? <span className="font-normal text-zinc-500"> → {c.assignee_name}</span> : ''}</p>
+                <p className="text-[12px] text-zinc-500 truncate">{(c.keywords || []).join(', ') || 'No words — only chosen by hand'}</p>
+              </div>
+              <button type="button" className={softBtn} onClick={() => setEdit({ ...c, keywords_text: (c.keywords || []).join(', ') })}>Edit</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Dialog open={!!edit} onOpenChange={(o) => !o && setEdit(null)}>
+        <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-md rounded-[28px] p-6">
+          <DialogHeader><DialogTitle className="font-display text-xl">{edit?.id ? 'Category' : 'New category'}</DialogTitle>
+            <DialogDescription className="text-zinc-500">Words separated by commas; whole words, upper or lower case doesn't matter.</DialogDescription></DialogHeader>
+          {edit && (
+            <form onSubmit={save} className="space-y-3 mt-2">
+              <input className={field} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="e.g. MFA resets" required minLength={2} data-testid="category-name" />
+              <div className="flex flex-wrap gap-2">
+                {colors.map((col) => <button key={col} type="button" onClick={() => setEdit({ ...edit, color: col })} className={`w-7 h-7 rounded-full ${edit.color === col ? 'ring-2 ring-offset-2 ring-zinc-900' : ''}`} style={{ background: col }} aria-label={col} />)}
+              </div>
+              <Select value={edit.assignee_id || 'none'} onValueChange={(v) => setEdit({ ...edit, assignee_id: v === 'none' ? '' : v })}>
+                <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]" data-testid="category-assignee"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="none">Nobody fixed — normal queue</SelectItem>{staff.map((x) => <SelectItem key={x.id} value={x.id}>Always to {x.name}</SelectItem>)}</SelectContent>
+              </Select>
+              <input className={field} value={edit.keywords_text} onChange={(e) => setEdit({ ...edit, keywords_text: e.target.value })} placeholder="MFA, 2FA, authenticator" data-testid="category-keywords" />
+              {edit.id && <label className="flex items-center justify-between text-[13px] text-zinc-700 px-1">In use<Switch checked={edit.active !== false} onCheckedChange={(v) => setEdit({ ...edit, active: v })} /></label>}
+              <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={() => setEdit(null)}>Cancel</button><button type="submit" className={primary} data-testid="category-save"><Check className="w-4 h-4" />Save</button></div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/* ── Microsoft 365: payments@ and info@ as tickets, Outlook calendars ─── */
+function MicrosoftCard() {
+  const [m, setM] = useState(null);
+  const [secret, setSecret] = useState('');
+  const [test, setTest] = useState(null);
+  const [busy, setBusy] = useState('');
+  useEffect(() => { api.get('/mail/settings').then(({ data }) => setM(data)).catch(() => {}); }, []);
+  const save = async (patch, ok = 'Saved') => { try { const { data } = await api.put('/mail/settings', patch); setM(data); toast.success(ok); } catch (e) { toast.error(errText(e)); } };
+  if (!m) return null;
+  const boxes = m.mailboxes || [];
+  return (
+    <div className={`${card} max-w-3xl mt-5 space-y-4`} data-testid="microsoft-card">
+      <div>
+        <p className="text-[15px] font-semibold text-zinc-900">Microsoft 365 — e-mail and calendars</p>
+        <p className="text-[12.5px] text-zinc-500">Mail to these addresses becomes a ticket; an answer in Noxdock goes out as a reply from the same address. Calendars: today and tomorrow of every colleague — in a meeting (Busy) nothing rings.</p>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3">
+        <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Tenant ID</span>
+          <input className={field} defaultValue={m.tenant_id} onBlur={(e) => e.target.value !== m.tenant_id && save({ tenant_id: e.target.value })} placeholder="00000000-0000-0000-0000-000000000000" data-testid="ms-tenant" /></label>
+        <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Client ID (app registration)</span>
+          <input className={field} defaultValue={m.client_id} onBlur={(e) => e.target.value !== m.client_id && save({ client_id: e.target.value })} placeholder="00000000-0000-0000-0000-000000000000" data-testid="ms-client" /></label>
+      </div>
+      <div className="flex gap-2 items-end">
+        <label className="block flex-1"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Client secret {m.has_secret ? '· saved (never shown again)' : ''}</span>
+          <input className={field} type="password" autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={m.has_secret ? '••••••••  type a new one to replace it' : 'Paste the secret'} data-testid="ms-secret" /></label>
+        <button type="button" className={softBtn} disabled={!secret} onClick={async () => { await save({ client_secret: secret }, 'Secret saved'); setSecret(''); }}>Save secret</button>
+      </div>
+      <div>
+        <p className="text-[12px] font-medium text-zinc-500 mb-1 px-1">Mailboxes</p>
+        <ul className="divide-y divide-zinc-100">
+          {boxes.map((b, i) => (
+            <li key={b.address} className="py-2.5 flex items-center gap-3 flex-wrap">
+              <span className="flex-1 min-w-[180px] text-[13.5px] text-zinc-900">{b.address}</span>
+              <Select value={b.queue} onValueChange={(v) => save({ mailboxes: boxes.map((x, j) => (j === i ? { ...x, queue: v } : x)) })}>
+                <SelectTrigger className="h-9 w-[150px] rounded-full bg-zinc-100 border-0 text-[12.5px]"><SelectValue /></SelectTrigger>
+                <SelectContent>{Object.entries(m.queues || {}).map(([k, l]) => <SelectItem key={k} value={k}>Under {l}</SelectItem>)}</SelectContent>
+              </Select>
+              <Switch checked={!!b.enabled} onCheckedChange={(v) => save({ mailboxes: boxes.map((x, j) => (j === i ? { ...x, enabled: v } : x)) })} />
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-[13px] text-zinc-700"><Switch checked={!!m.enabled} onCheckedChange={(v) => save({ enabled: v }, v ? 'E-mail on — new mail becomes tickets' : 'E-mail off')} data-testid="ms-enabled" />Read the mailboxes</label>
+        <label className="flex items-center gap-2 text-[13px] text-zinc-700"><Switch checked={m.calendars !== false} onCheckedChange={(v) => save({ calendars: v })} />Outlook calendars</label>
+        <span className="flex-1" />
+        <button type="button" className={softBtn} disabled={busy === 'test'} onClick={async () => { setBusy('test'); try { const { data } = await api.post('/mail/test'); setTest(data.mailboxes); } catch (e) { toast.error(errText(e)); } finally { setBusy(''); } }} data-testid="ms-test">
+          {busy === 'test' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}Test connection</button>
+        <button type="button" className={softBtn} disabled={!m.enabled || busy === 'run'} onClick={async () => { setBusy('run'); try { await api.post('/mail/run'); const { data } = await api.get('/mail/settings'); setM(data); toast.success('Mail and calendars fetched'); } catch (e) { toast.error(errText(e)); } finally { setBusy(''); } }}>Fetch now</button>
+      </div>
+      {test && <ul className="text-[12.5px] space-y-1">{test.map((x) => <li key={x.address} className={x.ok ? 'text-emerald-700' : 'text-red-600'}>{x.address}: {x.ok ? `OK · ${x.unread ?? 0} unread` : x.error}</li>)}</ul>}
+      <p className={`text-[12px] ${m.last_error ? 'text-amber-700' : 'text-zinc-400'}`}>{m.last_run_at ? `Last fetched ${ago(m.last_run_at)}${m.last_error ? ` — ${m.last_error}` : ''}` : 'Not fetched yet'}</p>
     </div>
   );
 }

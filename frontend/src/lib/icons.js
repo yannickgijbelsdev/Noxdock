@@ -47,6 +47,7 @@ import { CircleHalfTilt as PhCircleHalfTilt } from '@phosphor-icons/react/dist/c
 import { CircleNotch as PhCircleNotch } from '@phosphor-icons/react/dist/csr/CircleNotch';
 import { ClipboardText as PhClipboardText } from '@phosphor-icons/react/dist/csr/ClipboardText';
 import { Clock as PhClock } from '@phosphor-icons/react/dist/csr/Clock';
+import { CalendarBlank as PhCalendarBlank } from '@phosphor-icons/react/dist/csr/CalendarBlank';
 import { ClockCounterClockwise as PhClockCounterClockwise } from '@phosphor-icons/react/dist/csr/ClockCounterClockwise';
 import { Cloud as PhCloud } from '@phosphor-icons/react/dist/csr/Cloud';
 import { CloudArrowUp as PhCloudArrowUp } from '@phosphor-icons/react/dist/csr/CloudArrowUp';
@@ -167,6 +168,7 @@ export const Circle = wrap(PhCircle, 'Circle');
 export const CircleDashed = wrap(PhCircleDashed, 'CircleDashed');
 export const ClipboardCheck = wrap(PhClipboardText, 'ClipboardCheck');
 export const Clock = wrap(PhClock, 'Clock');
+export const Calendar = wrap(PhCalendarBlank, 'Calendar');
 export const Cloud = wrap(PhCloud, 'Cloud');
 export const CloudUpload = wrap(PhCloudArrowUp, 'CloudUpload');
 export const Code = wrap(PhCode, 'Code');

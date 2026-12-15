@@ -9,8 +9,9 @@ import { api, ago, errText, PLATFORM_LABEL, STATUS_LABEL, PRIORITY_TONE, API } f
 import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
+import { CategoryPill, NewTaskDialog, TaskRow } from './TasksPage';
 import {
-  Search, Ticket, Plus, Send, Paperclip, NotePencil, ExternalLink, ShieldCheck, ShieldOff, Globe, User, Loader2, History, X, Phone, MessageCircle, Server,
+  Search, Ticket, Plus, Send, Paperclip, NotePencil, ExternalLink, ShieldCheck, ShieldOff, Globe, User, Loader2, History, X, Phone, MessageCircle, Server, Mail,
 } from '../lib/icons';
 
 const VIEWS = [['active', 'Open'], ['mine', 'Mine'], ['unassigned', 'Unassigned'], ['solved', 'Solved'], ['closed', 'Closed'], ['all', 'All']];
@@ -20,15 +21,16 @@ export default function TicketsPage() {
   const { id } = useParams();
   const [view, setView] = useState('active');
   const [platform, setPlatform] = useState('');
+  const [queue, setQueue] = useState('all');      // All: everything · Payments: mail to payments@koodh.com
   const [q, setQ] = useState('');
   const [data, setData] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
   const load = useCallback(() => {
-    const params = { q, platform };
+    const params = { q, platform, queue };
     if (view === 'mine' || view === 'unassigned') Object.assign(params, { view, status: 'active' });
     else if (view !== 'all') params.status = view;
     api.get('/tickets', { params }).then(({ data: d }) => setData(d)).catch(() => {});
-  }, [view, platform, q]);
+  }, [view, platform, q, queue]);
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   useLive(useCallback((m) => { if (m.t?.startsWith('ticket.')) load(); }, [load]));
 
@@ -39,6 +41,14 @@ export default function TicketsPage() {
       <div className="grid xl:grid-cols-[340px_minmax(0,1fr)] gap-5 items-start">
         <div className={`${card} p-3`}>
           <div className="px-1.5 pt-1.5 pb-2 space-y-2.5">
+            <div className="grid grid-cols-2 p-1 rounded-full bg-zinc-100" data-testid="ticket-queues">
+              {[['all', 'All'], ['payments', 'Payments']].map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setQueue(k)} data-testid={`queue-${k}`}
+                  className={`h-8 rounded-full text-[12.5px] font-medium transition-colors ${queue === k ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500 hover:text-zinc-800'}`}>
+                  {label}{k === 'payments' && data?.counts?.payments ? ` · ${data.counts.payments}` : ''}
+                </button>
+              ))}
+            </div>
             <div className="relative">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, subject, customer, site…" className={`${field} pl-10`} data-testid="ticket-search" />
@@ -51,8 +61,8 @@ export default function TicketsPage() {
                 </button>
               ))}
             </div>
-            <div className="flex gap-1.5">
-              {[['', 'All platforms'], ['clara', 'Clara'], ['campaigns', 'Campaigns'], ['vdc', 'VDC']].map(([k, label]) => (
+            <div className="flex flex-wrap gap-1">
+              {[['', 'All'], ['clara', 'Clara'], ['campaigns', 'Campaigns'], ['vdc', 'VDC'], ['email', 'Mail']].map(([k, label]) => (
                 <button key={k} type="button" onClick={() => setPlatform(k)}
                   className={`h-7 px-2.5 rounded-full text-[11.5px] ${platform === k ? 'bg-[#7380b6] text-white' : 'text-zinc-500 hover:bg-zinc-100'}`}>{label}</button>
               ))}
@@ -77,6 +87,7 @@ export default function TicketsPage() {
                             <span className="flex-1 min-w-0 truncate text-[11.5px] text-zinc-400">{t.customer_name || t.customer_email || '—'}{t.tenant_name ? ` · ${t.tenant_name}` : ''}</span>
                             {t.priority !== 'normal' && <span className={`text-[10.5px] font-semibold uppercase ${PRIORITY_TONE[t.priority]}`}>{t.priority}</span>}
                             <PlatformPill platform={t.platform} name={t.platform_name} />
+                            <CategoryPill name={t.category_name} color={t.category_color} />
                             <StatusPill status={t.status} />
                           </div>
                           <p className="mt-0.5 text-[11px] text-zinc-400">{t.assigned_name ? `${t.assigned_name} · ` : 'Unassigned · '}{ago(t.updated_at)}</p>
@@ -117,11 +128,16 @@ export function TicketDetail({ id, onChanged }) {
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState('');
   const [platforms, setPlatforms] = useState([]);
+  const [cats, setCats] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [taskOpen, setTaskOpen] = useState(false);
   const end = useRef(null);
   const fileInput = useRef(null);
 
   const load = useCallback(() => api.get(`/tickets/${id}`).then(({ data }) => setT(data)).catch((e) => toast.error(errText(e, 'Ticket not found'))), [id]);
   useEffect(() => { load(); api.get('/staff').then(({ data }) => setColleagues(data.staff.filter((s) => !s.disabled))).catch(() => {}); api.get('/platforms').then(({ data }) => setPlatforms(data.platforms)).catch(() => {}); }, [load]);
+  const loadTasks = useCallback(() => api.get('/tasks', { params: { ticket: id } }).then(({ data }) => setTasks(data.tasks)).catch(() => {}), [id]);
+  useEffect(() => { loadTasks(); api.get('/categories').then(({ data }) => setCats(data.categories.filter((c) => c.active !== false))).catch(() => {}); }, [loadTasks]);
   useLive(useCallback((m) => { if (m.ticket?.id === id) load(); }, [id, load]));
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [t?.messages?.length]);
 
@@ -195,6 +211,7 @@ export function TicketDetail({ id, onChanged }) {
                     {m.text}
                     {(m.attachments || []).length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{m.attachments.map((f, i) => (f.id ? <FileChip key={f.id} f={f} /> : <span key={i} className="text-[11.5px] opacity-70">{f.name}</span>))}</div>}
                   </div>
+                  {m.mail && <p className={`mt-1 text-[11px] ${m.mail.sent ? 'text-zinc-400' : 'text-amber-700'}`} data-testid="mail-note"><Mail className="w-3 h-3 inline mr-1" />{m.mail.note}</p>}
                 </div>
               </div>
             );
@@ -208,7 +225,7 @@ export function TicketDetail({ id, onChanged }) {
               <span key={f.id} className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-1 text-[11.5px]">{f.name}<X className="w-3 h-3 cursor-pointer" onClick={() => setFiles((x) => x.filter((y) => y.id !== f.id))} /></span>))}</div>}
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} data-testid="reply-text"
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) reply(e); }}
-              placeholder={internal ? 'Internal note — only Koodh Support sees this' : `Reply to ${t.customer_name || 'the customer'}…`}
+              placeholder={internal ? 'Internal note — only Koodh Support sees this' : t.channel === 'email' ? `E-mail to ${t.customer_email} — sent from ${t.mail?.mailbox || 'the mailbox'}…` : `Reply to ${t.customer_name || 'the customer'}…`}
               className="w-full resize-none rounded-2xl bg-white px-4 py-3 text-[13.5px] outline-none focus:ring-1 focus:ring-[#7380b6] border border-zinc-100" />
             <div className="mt-2 flex items-center gap-2 flex-wrap">
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
@@ -228,6 +245,23 @@ export function TicketDetail({ id, onChanged }) {
 
       <div className="space-y-5">
         <div className={card}>
+          <p className="text-[12px] font-medium text-zinc-400 mb-2">Category</p>
+          <Select value={t.category_id || 'none'} onValueChange={(v) => act('cat', () => api.put(`/tickets/${id}/category`, { category_id: v === 'none' ? null : v }), 'Category changed')}>
+            <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]" data-testid="ticket-category"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">No category</SelectItem>
+              {cats.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}{c.assignee_name ? ` → ${c.assignee_name}` : ''}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <div className="mt-4 flex items-center justify-between">
+            <p className="text-[12px] font-medium text-zinc-400">Tasks</p>
+            <button type="button" onClick={() => setTaskOpen(true)} className="text-[12px] text-[#5f6ca3] hover:underline" data-testid="ticket-add-task">+ Task</button>
+          </div>
+          {tasks.length ? <ul className="divide-y divide-zinc-100">{tasks.map((x) => <TaskRow key={x.id} t={x} onChange={loadTasks} compact />)}</ul>
+            : <p className="text-[12px] text-zinc-400 py-1">No tasks for this ticket.</p>}
+          <NewTaskDialog open={taskOpen} onOpenChange={setTaskOpen} ticket={t} onDone={() => { loadTasks(); load(); }} />
+        </div>
+        <div className={card}>
           <p className="text-[12px] font-medium text-zinc-400 mb-2">Customer</p>
           <div className="flex items-center gap-3">
             <Avatar name={t.customer_name || t.customer_email} color="#94a3b8" size="w-10 h-10 text-[14px]" />
@@ -243,7 +277,7 @@ export function TicketDetail({ id, onChanged }) {
           </div>
         </div>
 
-        <div className={card}>
+        {t.platform !== 'email' && <div className={card}>
           <div className="flex items-center gap-2 mb-1"><ShieldCheck className="w-4 h-4 text-[#5f6ca3]" /><p className="text-[14px] font-semibold text-zinc-900">Support rights</p></div>
           <p className="text-[12px] text-zinc-500 mb-3">Admin rights on this customer while the ticket is open. Logged.</p>
           <div className="space-y-2">
@@ -266,7 +300,7 @@ export function TicketDetail({ id, onChanged }) {
               ))}
             </ul>
           )}
-        </div>
+        </div>}
 
         <div className={card}>
           <div className="flex items-center gap-2 mb-2"><History className="w-4 h-4 text-zinc-500" /><p className="text-[14px] font-semibold text-zinc-900">History</p></div>

@@ -35,6 +35,9 @@ export default function LiveLayer() {
     if (m.t === 'call.ringing' && document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted') {
       new Notification(`Call from ${m.call.customer_name || 'a customer'}`, { body: m.call.tenant_name || '' });
     }
+    if (m.t === 'task.assigned') {
+      toast(`${m.by} gave you a task`, { description: m.task.title, action: { label: 'Open', onClick: () => navigate('/tasks') } });
+    }
     if (m.t === 'chat.open') setChats((c) => ({ ...c, [m.chat.id]: m.chat }));
     if (m.t === 'chat.msg') setChats((c) => (c[m.chat_id] && !c[m.chat_id].messages.some((x) => x.id === m.message.id)
       ? { ...c, [m.chat_id]: { ...c[m.chat_id], messages: [...c[m.chat_id].messages, m.message] } } : c));

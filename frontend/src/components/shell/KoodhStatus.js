@@ -14,6 +14,7 @@ export const STATUS_OPTIONS = [
 /** Automatic states shown on top of the chosen status. */
 export const AUTO_STATES = {
   in_call: { label: 'In a call', dot: 'bg-yellow-400', chip: 'bg-yellow-50 text-yellow-800' },
+  in_meeting: { label: 'In a meeting', dot: 'bg-[#f97316]', chip: 'bg-orange-50 text-orange-800' },
   idle: { label: 'Signed in, not active', dot: 'bg-zinc-400', chip: 'bg-zinc-100 text-zinc-600' },
   offline: { label: 'Offline', dot: 'bg-zinc-300', chip: 'bg-zinc-100 text-zinc-500' },
 };
@@ -47,7 +48,7 @@ export function StatusSection({ status, focus, auto, onPick, onFocus, note }) {
           <span className={`w-2.5 h-2.5 rounded-full ${current.dot} shrink-0`} />
           <span className="min-w-0 flex-1">
             <span className="block text-[13px] font-medium truncate">{current.label}</span>
-            <span className="block text-[11px] opacity-70">{auto === 'in_call' ? 'Colleagues see you are busy' : 'Move the mouse or type to be active again'}</span>
+            <span className="block text-[11px] opacity-70">{auto === 'in_call' ? 'Colleagues see you are busy' : auto === 'in_meeting' ? 'From your Outlook calendar — no chats or calls ring' : 'Move the mouse or type to be active again'}</span>
           </span>
         </div>
       )}

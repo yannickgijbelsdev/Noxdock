@@ -3,7 +3,7 @@ import { api } from '../lib/api';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw,
+  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -27,6 +27,7 @@ const mainNav = [
   { to: '/', label: 'Queue', icon: Home, end: true },
   { to: '/tickets', label: 'Tickets', icon: Ticket },
   { to: '/live', label: 'Live chats & calls', icon: MessageCircle },
+  { to: '/tasks', label: 'Tasks', icon: ListChecks },
   { to: '/announcements', label: 'Announcements', icon: Megaphone },
 ];
 const adminNav = [

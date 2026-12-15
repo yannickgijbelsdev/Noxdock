@@ -5,6 +5,7 @@ import { Toaster } from './components/ui/sonner';
 import { ConfirmProvider } from './components/ConfirmDialog';
 import Layout from './components/Layout';
 import LoginPage, { InvitePage } from './pages/LoginPage';
+import TasksPage from './pages/TasksPage';
 import QueuePage from './pages/QueuePage';
 import TicketsPage from './pages/TicketsPage';
 import LivePage from './pages/LivePage';
@@ -41,6 +42,7 @@ export default function App() {
               <Route path="/tickets" element={<TicketsPage />} />
               <Route path="/tickets/:id" element={<TicketsPage />} />
               <Route path="/live" element={<LivePage />} />
+              <Route path="/tasks" element={<TasksPage />} />
               <Route path="/announcements" element={<AnnouncementsPage />} />
               <Route path="/staff" element={<AdminOnly><StaffPage /></AdminOnly>} />
               <Route path="/platforms" element={<AdminOnly><PlatformsPage /></AdminOnly>} />

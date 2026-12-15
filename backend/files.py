@@ -10,6 +10,10 @@ MAX_FILE = 50 * 1024 * 1024
 ALLOWED = {
     "image/png", "image/jpeg", "image/webp", "image/gif", "video/webm", "video/mp4", "audio/webm", "audio/ogg",
     "application/pdf", "text/plain", "text/csv", "application/zip", "application/json",
+    # invoices and statements that come in by e-mail
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/msword", "application/vnd.ms-excel", "message/rfc822",
 }
 
 
@@ -36,6 +40,30 @@ async def save_upload(up: UploadFile, owner: dict) -> dict:
             "by_kind": owner.get("kind", "staff"), "by_id": owner.get("id", "")}
     await C.db().files.insert_one(dict(meta))
     return {k: meta[k] for k in ("id", "name", "type", "size")}
+
+
+async def save_bytes(data: bytes, name: str, ctype: str, owner: dict) -> dict:
+    """Same as an upload, for bytes that came from elsewhere (e-mail attachments)."""
+    if ctype not in ALLOWED or not data or len(data) > MAX_FILE:
+        raise HTTPException(415, "Not accepted")
+    fid = C.new_id(16)
+    n = 0
+    for i in range(0, len(data), CHUNK):
+        await C.db().file_chunks.insert_one({"file_id": fid, "n": n, "data": data[i:i + CHUNK]})
+        n += 1
+    name = name.replace("/", "_").replace("\\", "_")[-120:]
+    meta = {"id": fid, "name": name, "type": ctype, "size": len(data), "chunks": n, "at": C.iso(),
+            "by_kind": owner.get("kind", "customer"), "by_id": owner.get("id", "")}
+    await C.db().files.insert_one(dict(meta))
+    return {k: meta[k] for k in ("id", "name", "type", "size")}
+
+
+async def read_bytes(fid: str) -> bytes:
+    meta = await C.db().files.find_one({"id": fid}, {"_id": 0, "chunks": 1})
+    if not meta:
+        return b""
+    parts = await C.db().file_chunks.find({"file_id": fid}, {"_id": 0, "data": 1}).sort("n", 1).to_list(meta["chunks"] + 1)
+    return b"".join(p["data"] for p in parts)
 
 
 async def file_response(fid: str) -> Response:
