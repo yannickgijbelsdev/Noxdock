@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, addEdge, useNodesState, useEdgesState, useReactFlow, MarkerType,
+  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, addEdge, useNodesState, useEdgesState, useReactFlow, MarkerType, useNodesInitialized,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import PageHeader from '../components/PageHeader';
@@ -56,24 +56,28 @@ function summary(n) {
 function Block({ id, type, data, selected }) {
   const b = BLOCKS[type] || BLOCKS.task;
   const Icon = b.icon;
-  const outs = type === 'condition' ? [['yes', 'Yes', '#10b981'], ['no', 'No', '#ef4444']] : ['mcp_tool', 'ai'].includes(type) ? [['out', 'Next', '#7380b6'], ['error', 'Error', '#ef4444']] : [['out', '', '#7380b6']];
+  const outs = type === 'condition' ? [['yes', 'Yes', '#10b981'], ['no', 'No', '#ef4444']] : ['mcp_tool', 'ai'].includes(type) ? [['out', 'Next', '#7380b6'], ['error', 'On error', '#ef4444']] : null;
   return (
-    <div className={`w-[230px] rounded-[20px] bg-white shadow-[0_10px_30px_-12px_rgba(15,23,42,0.35)] border ${selected ? 'border-[#7380b6] ring-2 ring-[#7380b6]/30' : 'border-zinc-200'}`} data-testid={`block-${id}`}>
-      {type !== 'trigger' && <Handle type="target" position={Position.Left} className="!w-3.5 !h-3.5 !bg-white !border-2 !border-zinc-400" />}
-      <div className="flex items-center gap-2.5 px-3.5 pt-3">
+    <div className={`relative w-[230px] rounded-[20px] bg-white shadow-[0_10px_30px_-12px_rgba(15,23,42,0.35)] border ${selected ? 'border-[#7380b6] ring-2 ring-[#7380b6]/30' : 'border-zinc-200'}`} data-testid={`block-${id}`}>
+      {type !== 'trigger' && <Handle type="target" position={Position.Left} style={{ top: 28 }} className="!w-3.5 !h-3.5 !bg-white !border-2 !border-zinc-400" />}
+      <div className="flex items-center gap-2.5 px-3.5 pt-3 h-[44px]">
         <span className="w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: b.color }}><Icon className="w-4 h-4" /></span>
         <div className="min-w-0">
           <p className="text-[12.5px] font-semibold text-zinc-900 truncate">{data?.label || b.label}</p>
-          <p className="text-[10.5px] text-zinc-400 truncate">{b.label}{data?.label ? '' : ` · {{steps.${keyOf({ id, data })}}}`}</p>
+          <p className="text-[10.5px] text-zinc-400 truncate">{data?.label ? b.label : type === 'trigger' ? 'Trigger' : 'No name yet'}</p>
         </div>
       </div>
-      <p className="px-3.5 pt-1.5 pb-3 text-[11.5px] text-zinc-600 line-clamp-2 min-h-[34px]">{summary({ type, data })}</p>
-      {outs.map(([h, label, color], i) => (
-        <div key={h}>
-          <Handle type="source" id={h} position={Position.Right} style={{ top: outs.length === 1 ? '50%' : `${35 + i * 35}%`, background: color }} className="!w-3.5 !h-3.5 !border-2 !border-white" />
-          {label && <span className="absolute right-[-46px] text-[10px] font-medium" style={{ top: `calc(${outs.length === 1 ? 50 : 35 + i * 35}% - 7px)`, color }}>{label}</span>}
+      <p className="px-3.5 pt-1.5 pb-2.5 text-[11.5px] text-zinc-600 line-clamp-2 min-h-[38px]">{summary({ type, data })}</p>
+      {outs ? (
+        <div className="border-t border-zinc-100 py-1">
+          {outs.map(([h, label, color]) => (
+            <div key={h} className="relative h-[24px] flex items-center justify-end pr-4 text-[10.5px] font-medium" style={{ color }}>
+              {label}
+              <Handle type="source" id={h} position={Position.Right} style={{ top: '50%', background: color }} className="!w-3.5 !h-3.5 !border-2 !border-white" />
+            </div>
+          ))}
         </div>
-      ))}
+      ) : <Handle type="source" id="out" position={Position.Right} style={{ top: 28, background: '#7380b6' }} className="!w-3.5 !h-3.5 !border-2 !border-white" />}
     </div>
   );
 }
@@ -223,8 +227,13 @@ function Editor({ flowId, isAdmin, onSaved }) {
   const [staff, setStaff] = useState([]);
   const [categories, setCategories] = useState([]);
   const [runsOpen, setRunsOpen] = useState(false);
+  const ready = useNodesInitialized();
+  const fitted = useRef(false);
   useEffect(() => {
-    api.get(`/flows/${flowId}`).then(({ data }) => { setFlow(data); const g = toRF(data); setNodes(g.nodes); setEdges(g.edges); setDirty(false); setSel(null); setTimeout(() => rf.fitView({ padding: 0.3 }), 50); }).catch((e) => toast.error(errText(e)));
+    if (ready && nodes.length && !fitted.current) { fitted.current = true; rf.fitView({ padding: 0.08, maxZoom: 1 }); }
+  }, [ready, nodes.length, rf]);
+  useEffect(() => {
+    api.get(`/flows/${flowId}`).then(({ data }) => { setFlow(data); const g = toRF(data); setNodes(g.nodes); setEdges(g.edges); setDirty(false); setSel(null); fitted.current = false; }).catch((e) => toast.error(errText(e)));
     api.get('/connectors').then(({ data }) => setConnectors(data.connectors.filter((c) => c.enabled))).catch(() => {});
     api.get('/staff').then(({ data }) => setStaff(data.staff.filter((x) => !x.disabled))).catch(() => {});
     api.get('/categories').then(({ data }) => setCategories(data.categories)).catch(() => {});
@@ -266,7 +275,7 @@ function Editor({ flowId, isAdmin, onSaved }) {
         <button type="button" className={softBtn} onClick={run} data-testid="flow-run"><Play className="w-4 h-4" />Run</button>
         {isAdmin && <button type="button" className={primary} disabled={!dirty} onClick={() => save()} data-testid="flow-save"><Check className="w-4 h-4" />{dirty ? 'Save' : 'Saved'}</button>}
       </div>
-      <div className="grid grid-cols-[180px_minmax(0,1fr)_300px] h-[calc(100vh-260px)] min-h-[560px]">
+      <div className="grid grid-cols-[170px_minmax(0,1fr)_280px] h-[calc(100vh-330px)] min-h-[520px]">
         <div className="border-r border-zinc-100 p-3 overflow-y-auto bg-zinc-50/60">
           <p className="text-[11px] font-medium text-zinc-400 mb-2 px-1">Drag onto the canvas</p>
           {Object.entries(BLOCKS).filter(([k]) => k !== 'trigger').map(([k, b]) => (
@@ -281,7 +290,7 @@ function Editor({ flowId, isAdmin, onSaved }) {
           <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={(c) => { onNodesChange(c); if (c.some((x) => x.type === 'position' || x.type === 'remove')) setDirty(true); }}
             onEdgesChange={(c) => { onEdgesChange(c); if (c.some((x) => x.type === 'remove')) setDirty(true); }} onConnect={onConnect}
             onNodeClick={(_, n) => setSel(n.id)} onPaneClick={() => setSel(null)} nodesDraggable={isAdmin} nodesConnectable={isAdmin} elementsSelectable
-            deleteKeyCode={isAdmin ? ['Backspace', 'Delete'] : null} proOptions={{ hideAttribution: true }} fitView snapToGrid snapGrid={[16, 16]}>
+            deleteKeyCode={isAdmin ? ['Backspace', 'Delete'] : null} proOptions={{ hideAttribution: true }} fitView fitViewOptions={{ padding: 0.12, maxZoom: 1 }} minZoom={0.3} snapToGrid snapGrid={[16, 16]}>
             <Background gap={16} size={1.2} color="#d4d4d8" />
             <Controls showInteractive={false} />
             <MiniMap pannable zoomable nodeColor={(n) => BLOCKS[n.type]?.color || '#7380b6'} />
