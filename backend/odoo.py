@@ -176,6 +176,8 @@ async def sync_invoices(s: dict) -> int:
               "|", ["invoice_date", ">=", since], ["payment_state", "in", ["not_paid", "partial"]]]
     rows = await call(s, "account.move", "search_read", [domain], {"fields": INVOICE_FIELDS, "limit": 5000, "order": "invoice_date desc"})
     customers = {c["odoo_partner_id"]: c for c in await C.db().customers.find({"odoo_partner_id": {"$ne": None}}, {"_id": 0, "id": 1, "odoo_partner_id": 1}).to_list(5000)}
+    before = {i["odoo_id"]: i.get("payment_state") for i in await C.db().invoices.find({"odoo_id": {"$in": [m["id"] for m in rows]}}, {"_id": 0, "odoo_id": 1, "payment_state": 1}).to_list(10000)}
+    paid_now = []
     for m in rows:
         partner = (m.get("commercial_partner_id") or m.get("partner_id") or [None, ""])
         cust = customers.get(partner[0]) or customers.get((m.get("partner_id") or [None])[0])
@@ -184,6 +186,13 @@ async def sync_invoices(s: dict) -> int:
                "open": m.get("amount_residual") or 0, "payment_state": m.get("payment_state"), "kind": "refund" if m.get("move_type") == "out_refund" else "invoice",
                "currency": (m.get("currency_id") or [None, "EUR"])[1], "origin": m.get("invoice_origin") or m.get("ref") or "", "synced_at": C.iso()}
         await C.db().invoices.update_one({"odoo_id": m["id"]}, {"$set": doc}, upsert=True)
+        if m["id"] in before and before[m["id"]] not in ("paid", "in_payment") and doc["payment_state"] in ("paid", "in_payment") and doc["customer_id"]:
+            paid_now.append(doc)
+    if paid_now:
+        import flows
+        for inv in paid_now:
+            c = await C.db().customers.find_one({"id": inv["customer_id"]}, {"_id": 0}) or {}
+            await flows.fire("invoice_paid", {"invoice": {k: v for k, v in inv.items() if k != "synced_at"}, "customer": _public_customer(c) if c else {}})
     return len(rows)
 
 
@@ -220,9 +229,26 @@ async def loop():
         await asyncio.sleep(EVERY)
 
 
+async def quotes_loop():
+    """Quotes are followed more often than the rest: a signature or a reply should show up within minutes."""
+    await asyncio.sleep(70)
+    import quotes
+    while True:
+        try:
+            if ready(await odoo_settings()):
+                await quotes.follow_all()
+        except Exception:  # noqa: BLE001
+            logger.exception("quotes")
+        await asyncio.sleep(QUOTES_EVERY)
+
+
+QUOTES_EVERY = 3 * 60
+
+
 def start_loop():
     if os.environ.get("NOXDOCK_ODOO_LOOP", "1") != "0":
         asyncio.get_event_loop().create_task(loop())
+        asyncio.get_event_loop().create_task(quotes_loop())
 
 
 # ── customers ─────────────────────────────────────────────────────────────
@@ -230,6 +256,11 @@ class PlatformLink(BaseModel):
     platform: str = Field(max_length=20)
     tenant_id: str = Field("", max_length=80)
     tenant_name: str = Field(max_length=120)
+
+
+class ChosenProduct(BaseModel):
+    odoo_id: int
+    qty: float = Field(1, gt=0, le=100000)
 
 
 class CustomerIn(BaseModel):
@@ -245,6 +276,7 @@ class CustomerIn(BaseModel):
     platforms: List[PlatformLink] = Field(default_factory=list, max_length=30)
     no_auto_actions: bool = False      # never pause/stop this customer automatically
     odoo_partner_id: Optional[int] = None   # link an existing Odoo contact instead of making one
+    products: List[ChosenProduct] = Field(default_factory=list, max_length=50)   # for the first quote (a flow uses them)
 
 
 async def _country_id(s: dict, code: str) -> Optional[int]:
@@ -266,7 +298,7 @@ async def _partner_vals(s: dict, c: dict) -> dict:
 
 def _public_customer(c: dict) -> dict:
     return {k: c.get(k) for k in ("id", "name", "company", "email", "phone", "vat", "street", "zip", "city", "country", "platforms", "services",
-                                   "odoo_partner_id", "odoo_error", "no_auto_actions", "payment", "created_at", "updated_at", "created_by")}
+                                   "odoo_partner_id", "odoo_error", "no_auto_actions", "payment", "created_at", "updated_at", "created_by", "quote_products")}
 
 
 @router.get("/customers")
@@ -300,7 +332,13 @@ async def get_customer(cid: str, request: Request):
 async def add_customer(body: CustomerIn, request: Request):
     staff = await C.require_page(request, "customers")
     s = await odoo_settings()
-    c = {"id": C.new_id(), **body.model_dump(exclude={"odoo_partner_id"}), "platforms": [p.model_dump() for p in body.platforms],
+    chosen = []
+    for p in body.products:
+        prod = await C.db().products.find_one({"odoo_id": p.odoo_id}, {"_id": 0})
+        if not prod:
+            raise HTTPException(400, f"Product {p.odoo_id} is not in Odoo's product list")
+        chosen.append({"odoo_id": p.odoo_id, "name": prod["name"], "qty": p.qty, "price": prod.get("price")})
+    c = {"id": C.new_id(), **body.model_dump(exclude={"odoo_partner_id", "products"}), "quote_products": chosen, "platforms": [p.model_dump() for p in body.platforms],
          "services": [], "odoo_partner_id": None, "odoo_error": None, "payment": None, "created_at": C.iso(), "updated_at": C.iso(),
          "created_by": staff["name"]}
     if ready(s):
@@ -317,7 +355,7 @@ async def add_customer(body: CustomerIn, request: Request):
     await C.db().customers.insert_one(dict(c))
     await C.audit(staff, "customer.added", c["name"], odoo_partner_id=c["odoo_partner_id"])
     import flows
-    flows.fire_later("customer_created", {"customer": _public_customer(c), "by": staff["name"]})
+    flows.fire_later("customer_created", {"customer": _public_customer(c), "products": chosen, "by": staff["name"]})
     return _public_customer(c)
 
 
@@ -327,7 +365,7 @@ async def update_customer(cid: str, body: CustomerIn, request: Request):
     c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(404, "Not found")
-    upd = {**body.model_dump(exclude={"odoo_partner_id"}), "platforms": [p.model_dump() for p in body.platforms], "updated_at": C.iso(), "odoo_error": None}
+    upd = {**body.model_dump(exclude={"odoo_partner_id", "products"}), "platforms": [p.model_dump() for p in body.platforms], "updated_at": C.iso(), "odoo_error": None}
     if body.no_auto_actions != bool(c.get("no_auto_actions")) and staff.get("role") not in ("owner", "admin") and not C.is_manager(staff):
         raise HTTPException(403, "Only admins change the automatic actions for a customer")
     s = await odoo_settings()

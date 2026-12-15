@@ -43,6 +43,10 @@ export default function LiveLayer() {
     }
     if (m.t === 'flow.notice') toast(`Flow · ${m.flow}`, { description: m.text, duration: 12000 });
     if (m.t === 'flow.approval') toast('A flow asks an admin’s OK', { description: `${m.flow} — ${m.tool}`, duration: 20000 });
+    if (m.t?.startsWith('quote.')) {
+      const what = { 'quote.signed': 'signed', 'quote.replied': 'replied to', 'quote.cancelled': 'cancelled' }[m.t];
+      if (what) toast(`${m.customer} ${what} quote ${m.quote}`, { description: m.text || undefined, duration: 15000, action: { label: 'Open', onClick: () => navigate(`/customers/${m.customer_id}`) } });
+    }
     if (m.t === 'task.assigned') {
       toast(`${m.by} gave you a task`, { description: m.task.title, action: { label: 'Open', onClick: () => navigate('/tasks') } });
     }

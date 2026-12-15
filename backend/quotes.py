@@ -1,0 +1,310 @@
+"""Quotes and invoices through Odoo, for flows (and visible on the customer in Noxdock).
+
+* Quote = Odoo sale.order. Noxdock makes it with the customer's Odoo contact and the chosen products, and can send it
+  with Odoo's own e-mail template (PDF attached, link to sign online in Odoo's customer portal).
+* Noxdock follows every quote it made: the state in Odoo, the customer's replies (e-mails and portal messages on the
+  quote, with their attachments) and — once signed — the signed PDF. Replies and files are kept in Noxdock.
+  Each change fires a flow trigger: quote_signed, quote_replied, quote_cancelled.
+* Invoice = Odoo account.move (out_invoice): made from a signed quote, or straight from products for a customer;
+  posted and sent with Odoo's invoice template. A paid invoice fires invoice_paid (see odoo.sync_invoices).
+
+Sending anything to a customer is, in a flow, an "ask" step by default: an admin approves it unless the block was
+set to send automatically.
+"""
+import base64
+import html
+import logging
+import re
+from datetime import timedelta
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Request
+
+import core as C
+
+router = APIRouter(prefix="/api", tags=["quotes"])
+logger = logging.getLogger("noxdock.quotes")
+QUOTE_FIELDS = ["id", "name", "state", "amount_total", "amount_untaxed", "currency_id", "validity_date", "signed_by", "signed_on",
+                "partner_id", "invoice_ids", "date_order"]
+TEMPLATES = {"sale.order": ("sale", "email_template_edi_sale"), "account.move": ("account", "email_template_edi_invoice")}
+STATE = {"draft": "draft", "sent": "sent", "sale": "signed", "done": "signed", "cancel": "cancelled"}
+
+
+class QuoteError(RuntimeError):
+    pass
+
+
+async def _s() -> dict:
+    import odoo
+    s = await odoo.odoo_settings()
+    if not odoo.ready(s):
+        raise QuoteError("Odoo is not connected (Settings → Odoo)")
+    return s
+
+
+async def _call(model: str, method: str, args: list, kw: Optional[dict] = None):
+    import odoo
+    try:
+        return await odoo.call(await _s(), model, method, args, kw)
+    except odoo.OdooError as e:
+        raise QuoteError(str(e))
+
+
+def _id(v) -> int:
+    return v[0] if isinstance(v, list) else int(v)
+
+
+def _plain(body: str) -> str:
+    t = re.sub(r"<br\s*/?>|</p>|</div>", "\n", body or "", flags=re.I)
+    t = html.unescape(re.sub(r"<[^>]+>", "", t))
+    return re.sub(r"\n{3,}", "\n\n", t).strip()[:8000]
+
+
+async def _customer(cid: str) -> dict:
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
+    if not c:
+        raise QuoteError("Unknown customer")
+    if not c.get("odoo_partner_id"):
+        raise QuoteError(f"{c['name']} is not in Odoo yet")
+    return c
+
+
+async def _lines(products: list) -> list:
+    """[{odoo_id, qty}] → order lines, only products Noxdock knows from Odoo."""
+    out = []
+    for p in products or []:
+        pid = int(p.get("odoo_id") or 0)
+        qty = float(p.get("qty") or 1)
+        if pid <= 0 or qty <= 0:
+            continue
+        if not await C.db().products.find_one({"odoo_id": pid}):
+            raise QuoteError(f"Product {pid} is not in Odoo's product list")
+        out.append((pid, qty))
+    if not out:
+        raise QuoteError("No products chosen")
+    return out
+
+
+# ── quotes ────────────────────────────────────────────────────────────────
+async def create_quote(cid: str, products: list, by: str, validity_days: int = 30, note: str = "") -> dict:
+    c = await _customer(cid)
+    lines = await _lines(products)
+    vals = {"partner_id": c["odoo_partner_id"], "order_line": [[0, 0, {"product_id": pid, "product_uom_qty": qty}] for pid, qty in lines]}
+    if validity_days:
+        vals["validity_date"] = (C.now() + timedelta(days=int(validity_days))).strftime("%Y-%m-%d")
+    if note:
+        vals["note"] = note[:4000]
+    oid = _id(await _call("sale.order", "create", [vals]))
+    o = (await _call("sale.order", "read", [[oid]], {"fields": QUOTE_FIELDS}))[0]
+    names = {p["odoo_id"]: p for p in await C.db().products.find({"odoo_id": {"$in": [pid for pid, _ in lines]}}, {"_id": 0}).to_list(200)}
+    q = {"id": C.new_id(), "odoo_id": oid, "name": o.get("name"), "customer_id": cid, "customer_name": c["name"], "partner_id": c["odoo_partner_id"],
+         "lines": [{"odoo_id": pid, "name": names.get(pid, {}).get("name", str(pid)), "qty": qty, "price": names.get(pid, {}).get("price")} for pid, qty in lines],
+         "amount": o.get("amount_total") or 0, "currency": (o.get("currency_id") or [None, "EUR"])[1], "state": STATE.get(o.get("state"), "draft"),
+         "validity": o.get("validity_date") or None, "signed_by": None, "signed_on": None, "sent_at": None, "messages": [], "files": [],
+         "seen_message_ids": [], "invoice_ids": [], "created_by": by, "created_at": C.iso(), "updated_at": C.iso()}
+    await C.db().quotes.insert_one(dict(q))
+    return public(q)
+
+
+async def _template(model: str) -> int:
+    module, name = TEMPLATES[model]
+    rows = await _call("ir.model.data", "search_read", [[["module", "=", module], ["name", "=", name], ["model", "=", "mail.template"]]],
+                       {"fields": ["res_id"], "limit": 1})
+    if not rows:
+        raise QuoteError(f"Odoo's e-mail template {module}.{name} is missing")
+    return rows[0]["res_id"]
+
+
+async def _send(model: str, rid: int):
+    """Odoo's own e-mail composer with the standard template: Odoo renders the PDF, sends it and logs it on the record."""
+    ctx = {"default_model": model, "default_res_ids": [rid], "default_res_id": rid, "default_template_id": await _template(model),
+           "default_composition_mode": "comment", "mark_so_as_sent": True, "force_email": True}
+    wid = _id(await _call("mail.compose.message", "create", [{}], {"context": ctx}))
+    await _call("mail.compose.message", "action_send_mail", [[wid]], {"context": ctx})
+
+
+async def send_quote(qid: str, by: str) -> dict:
+    q = await _quote(qid)
+    if q["state"] in ("signed", "cancelled"):
+        raise QuoteError(f"{q['name']} is {q['state']} — not sent again")
+    await _send("sale.order", q["odoo_id"])
+    o = (await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": ["state"]}))[0]
+    await C.db().quotes.update_one({"id": qid}, {"$set": {"state": STATE.get(o.get("state"), "sent"), "sent_at": C.iso(), "sent_by": by, "updated_at": C.iso()}})
+    return public(await _quote(qid))
+
+
+async def _quote(qid: str) -> dict:
+    q = await C.db().quotes.find_one({"$or": [{"id": str(qid)}, {"name": str(qid)}]}, {"_id": 0})
+    if not q:
+        raise QuoteError("Unknown quote")
+    return q
+
+
+def public(q: dict) -> dict:
+    return {k: v for k, v in q.items() if k not in ("seen_message_ids",)}
+
+
+# ── invoices ──────────────────────────────────────────────────────────────
+async def create_invoice(*, by: str, quote_id: str = "", customer_id: str = "", products: Optional[list] = None, post: bool = True) -> dict:
+    if quote_id:
+        q = await _quote(quote_id)
+        o = (await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": ["state", "invoice_ids"]}))[0]
+        if o.get("state") not in ("sale", "done"):
+            raise QuoteError(f"{q['name']} is not signed or confirmed yet — no invoice")
+        before = set(o.get("invoice_ids") or [])
+        ctx = {"active_model": "sale.order", "active_ids": [q["odoo_id"]], "active_id": q["odoo_id"]}
+        wid = _id(await _call("sale.advance.payment.inv", "create", [{"advance_payment_method": "delivered"}], {"context": ctx}))
+        await _call("sale.advance.payment.inv", "create_invoices", [[wid]], {"context": ctx})
+        after = (await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": ["invoice_ids"]}))[0].get("invoice_ids") or []
+        new = [i for i in after if i not in before]
+        if not new:
+            raise QuoteError("Odoo made no invoice (nothing left to invoice on this quote)")
+        mid, cid, cname = max(new), q["customer_id"], q["customer_name"]
+        await C.db().quotes.update_one({"id": q["id"]}, {"$addToSet": {"invoice_ids": mid}})
+    else:
+        c = await _customer(customer_id)
+        lines = await _lines(products or [])
+        mid = _id(await _call("account.move", "create", [{"move_type": "out_invoice", "partner_id": c["odoo_partner_id"],
+                                                          "invoice_line_ids": [[0, 0, {"product_id": pid, "quantity": qty}] for pid, qty in lines]}]))
+        cid, cname = c["id"], c["name"]
+    if post:
+        await _call("account.move", "action_post", [[mid]])
+    m = (await _call("account.move", "read", [[mid]], {"fields": ["name", "state", "amount_total", "invoice_date_due"]}))[0]
+    await C.db().made_invoices.insert_one({"odoo_id": mid, "number": m.get("name"), "customer_id": cid, "customer_name": cname, "by": by,
+                                           "quote_id": quote_id or None, "at": C.iso()})
+    return {"invoice_id": mid, "number": m.get("name"), "state": m.get("state"), "amount": m.get("amount_total"), "due": m.get("invoice_date_due") or None,
+            "customer_id": cid, "customer_name": cname}
+
+
+async def send_invoice(invoice_id, by: str) -> dict:
+    mid = int(invoice_id)
+    m = (await _call("account.move", "read", [[mid]], {"fields": ["name", "state", "move_type"]}))
+    if not m or m[0].get("move_type") != "out_invoice":
+        raise QuoteError("Unknown invoice")
+    if m[0].get("state") != "posted":
+        raise QuoteError(f"{m[0].get('name') or 'This invoice'} is still a draft — post it first")
+    await _send("account.move", mid)
+    try:
+        await _call("account.move", "write", [[mid], {"is_move_sent": True}])
+    except QuoteError:
+        pass  # older Odoo without the field: the e-mail is sent anyway
+    return {"invoice_id": mid, "number": m[0].get("name"), "sent": True}
+
+
+# ── following quotes in Odoo ──────────────────────────────────────────────
+async def _attachment(aid: int, owner: dict) -> Optional[dict]:
+    from files import save_bytes, ALLOWED
+    rows = await _call("ir.attachment", "read", [[aid]], {"fields": ["name", "mimetype", "datas", "file_size"]})
+    if not rows or not rows[0].get("datas") or (rows[0].get("mimetype") or "") not in ALLOWED:
+        return None
+    try:
+        return await save_bytes(base64.b64decode(rows[0]["datas"]), rows[0].get("name") or "file", rows[0]["mimetype"], owner)
+    except HTTPException:
+        return None
+
+
+async def follow(q: dict) -> list:
+    """Look at one quote in Odoo; returns the flow events it caused."""
+    events = []
+    o = await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": QUOTE_FIELDS})
+    if not o:
+        await C.db().quotes.update_one({"id": q["id"]}, {"$set": {"state": "cancelled", "gone": True, "updated_at": C.iso()}})
+        return events
+    o = o[0]
+    state = STATE.get(o.get("state"), q["state"])
+    upd = {"amount": o.get("amount_total") or q.get("amount"), "signed_by": o.get("signed_by") or None, "signed_on": o.get("signed_on") or None,
+           "invoice_ids": o.get("invoice_ids") or [], "checked_at": C.iso()}
+    owner = {"kind": "customer", "id": q["customer_id"]}
+    # the customer's messages on the quote (e-mail replies and portal messages)
+    partners = {q["partner_id"]}
+    try:
+        kids = await _call("res.partner", "search", [[["commercial_partner_id", "=", q["partner_id"]]]])
+        partners |= set(kids or [])
+    except QuoteError:
+        pass
+    seen = set(q.get("seen_message_ids") or [])
+    msgs = await _call("mail.message", "search_read", [[["model", "=", "sale.order"], ["res_id", "=", q["odoo_id"]],
+                                                        ["message_type", "in", ["email", "comment"]], ["author_id", "in", list(partners)]]],
+                       {"fields": ["id", "date", "author_id", "body", "attachment_ids", "subject"], "order": "id asc", "limit": 100})
+    new_msgs = []
+    for m in msgs or []:
+        if m["id"] in seen:
+            continue
+        files = [f for f in [await _attachment(a, owner) for a in (m.get("attachment_ids") or [])[:10]] if f]
+        entry = {"odoo_id": m["id"], "at": (m.get("date") or "").replace(" ", "T") + "Z" if m.get("date") else C.iso(),
+                 "author": (m.get("author_id") or [None, q["customer_name"]])[1], "text": _plain(m.get("body") or ""), "files": files}
+        new_msgs.append(entry)
+        seen.add(m["id"])
+    # signed: keep the signed PDF (Odoo attaches it to the order when it confirms) and the signature
+    new_files = []
+    if state == "signed" and not any(f.get("kind") == "signed_pdf" for f in q.get("files") or []):
+        atts = await _call("ir.attachment", "search_read", [[["res_model", "=", "sale.order"], ["res_id", "=", q["odoo_id"]],
+                                                             ["mimetype", "=", "application/pdf"]]], {"fields": ["id", "create_date"], "order": "id desc", "limit": 1})
+        if atts:
+            f = await _attachment(atts[0]["id"], owner)
+            if f:
+                new_files.append({**f, "kind": "signed_pdf"})
+        sig = await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": ["signature"]})
+        if sig and sig[0].get("signature") and not any(f.get("kind") == "signature" for f in q.get("files") or []):
+            from files import save_bytes
+            try:
+                f = await save_bytes(base64.b64decode(sig[0]["signature"]), f"{q['name']} signature.png", "image/png", owner)
+                new_files.append({**f, "kind": "signature"})
+            except (HTTPException, ValueError):
+                pass
+    upd["state"], upd["seen_message_ids"] = state, list(seen)
+    if new_msgs or new_files or state != q["state"]:
+        upd["updated_at"] = C.iso()
+    await C.db().quotes.update_one({"id": q["id"]}, {"$set": upd, "$push": {"messages": {"$each": new_msgs}, "files": {"$each": new_files}}})
+    fresh = public(await _quote(q["id"]))
+    cust = await C.db().customers.find_one({"id": q["customer_id"]}, {"_id": 0}) or {}
+    from odoo import _public_customer
+    base = {"quote": fresh, "customer": _public_customer(cust) if cust else {"id": q["customer_id"], "name": q["customer_name"]}}
+    if state == "signed" and q["state"] != "signed":
+        events.append(("quote_signed", {**base, "signed_pdf": next((f for f in fresh["files"] if f.get("kind") == "signed_pdf"), None)}))
+    if state == "cancelled" and q["state"] != "cancelled":
+        events.append(("quote_cancelled", base))
+    for m in new_msgs:
+        events.append(("quote_replied", {**base, "message": m}))
+    return events
+
+
+async def follow_all() -> int:
+    """Quotes still open, and signed ones in their first days (for the signed PDF and late replies)."""
+    since = C.iso(C.now() - timedelta(days=120))
+    recent = C.iso(C.now() - timedelta(days=14))
+    rows = await C.db().quotes.find({"gone": {"$ne": True}, "created_at": {"$gte": since},
+                                     "$or": [{"state": {"$in": ["draft", "sent"]}}, {"updated_at": {"$gte": recent}}]}, {"_id": 0}).to_list(500)
+    import flows
+    from realtime import hub
+    n = 0
+    for q in rows:
+        try:
+            events = await follow(q)
+        except QuoteError as e:
+            logger.warning("quote %s: %s", q.get("name"), e)
+            continue
+        for kind, data in events:
+            n += 1
+            await flows.fire(kind, data)
+            await hub.to_all_staff({"t": "quote." + kind.split("_", 1)[1], "quote": data["quote"]["name"], "customer": data["customer"].get("name"),
+                                    "customer_id": data["customer"].get("id"), "text": (data.get("message") or {}).get("text", "")[:300]})
+    return n
+
+
+# ── routes ────────────────────────────────────────────────────────────────
+@router.get("/customers/{cid}/quotes")
+async def customer_quotes(cid: str, request: Request):
+    await C.require_page(request, "customers")
+    rows = await C.db().quotes.find({"customer_id": cid}, {"_id": 0, "seen_message_ids": 0}).sort("created_at", -1).to_list(100)
+    return {"quotes": rows}
+
+
+@router.get("/customer-files/{fid}")
+async def customer_file(fid: str, request: Request):
+    """Signed quotes and the customer's attachments (Customers page)."""
+    await C.require_page(request, "customers")
+    if not await C.db().quotes.find_one({"$or": [{"files.id": fid}, {"messages.files.id": fid}]}, {"_id": 1}):
+        raise HTTPException(404, "Not found")
+    from files import file_response
+    return await file_response(fid)

@@ -37,7 +37,7 @@ async def ring_settings() -> dict:
 
 
 # Which page a live message belongs to: colleagues who can't open that page don't receive it.
-_MSG_PAGE = (("ticket.", "tickets"), ("chat.", "live"), ("call.", "live"), ("agent.", "agent"), ("flow.run", "flows"), ("flow.approval", "flows"))
+_MSG_PAGE = (("ticket.", "tickets"), ("chat.", "live"), ("call.", "live"), ("agent.", "agent"), ("flow.run", "flows"), ("flow.approval", "flows"), ("quote.", "customers"))
 
 
 def for_staff(msg: dict, s: dict) -> Optional[dict]:

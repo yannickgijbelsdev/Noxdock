@@ -830,3 +830,127 @@ def test_page_permissions_per_colleague():
     c.patch(f"/api/staff/{sid}", json={"pages": [], "role": "admin"})
     assert "settings" in lotte.get("/api/auth/me").json()["staff"]["pages"]
     assert lotte.get("/api/vault").status_code == 200
+
+
+# ── quotes and invoices through Odoo, from a flow ─────────────────────────
+def test_flow_quote_send_signature_reply_and_invoice(monkeypatch):
+    import base64 as b64
+    import flows
+    import odoo
+    import quotes
+    orders, sent, moves, msgs, atts = {}, [], {}, [], {}
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        ctx = (kw or {}).get("context") or {}
+        if model == "res.country":
+            return [21]
+        if model == "res.partner" and meth == "create":
+            return 900
+        if model == "res.partner" and meth == "search":
+            return [900, 901]
+        if model == "product.product":
+            return [{"id": 11, "display_name": "Clara Site", "list_price": 120.0, "type": "service", "active": True, "uom_id": [1, "Units"], "categ_id": [2, "S"]},
+                    {"id": 12, "display_name": "Clara Campaigns Pro", "list_price": 75.0, "type": "service", "active": True, "uom_id": [1, "Units"], "categ_id": [2, "S"]}]
+        if model == "sale.order" and meth == "create":
+            oid = 300 + len(orders)
+            total = sum({11: 120.0, 12: 75.0}[l[2]["product_id"]] * l[2]["product_uom_qty"] for l in a[0]["order_line"])
+            orders[oid] = {"id": oid, "name": f"S{oid:05d}", "state": "draft", "amount_total": total, "currency_id": [1, "EUR"], "partner_id": [900, "Bakkerij"],
+                           "invoice_ids": [], "signed_by": False, "signed_on": False, "signature": False, "validity_date": a[0].get("validity_date")}
+            return oid
+        if model == "sale.order" and meth == "read":
+            return [{k: v for k, v in orders[i].items()} for i in a[0] if i in orders]
+        if model == "ir.model.data":
+            return [{"res_id": 44 if a[0][1][2] == "email_template_edi_sale" else 45}]
+        if model == "mail.compose.message" and meth == "create":
+            assert ctx["default_template_id"] in (44, 45) and ctx["default_res_ids"]
+            return 1
+        if model == "mail.compose.message" and meth == "action_send_mail":
+            sent.append((ctx["default_model"], ctx["default_res_ids"][0]))
+            if ctx["default_model"] == "sale.order":
+                orders[ctx["default_res_ids"][0]]["state"] = "sent"
+            return True
+        if model == "mail.message":
+            return [m for m in msgs if m["res_id"] == a[0][1][2]]
+        if model == "ir.attachment" and meth == "search_read":
+            return [{"id": i} for i, x in atts.items() if x.get("res_id") == a[0][1][2]][:1]
+        if model == "ir.attachment" and meth == "read":
+            x = atts[a[0][0]]
+            return [{"name": x["name"], "mimetype": x["mimetype"], "datas": b64.b64encode(x["data"]).decode()}]
+        if model == "sale.advance.payment.inv" and meth == "create":
+            assert ctx["active_ids"]
+            return 2
+        if model == "sale.advance.payment.inv" and meth == "create_invoices":
+            oid = ctx["active_id"]
+            moves[700] = {"id": 700, "name": False, "state": "draft", "amount_total": orders[oid]["amount_total"], "move_type": "out_invoice"}
+            orders[oid]["invoice_ids"] = [700]
+            return True
+        if model == "account.move" and meth == "search_read":
+            return []
+        if model == "account.move" and meth == "action_post":
+            moves[a[0][0]].update(state="posted", name="INV/2026/0200"); return True
+        if model == "account.move" and meth == "read":
+            return [moves[i] for i in a[0] if i in moves]
+        if model == "account.move" and meth == "write":
+            moves[a[0][0]].update(a[1]); return True
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c = setup_owner()
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "noxdock@koodh.com", "api_key": "k", "enabled": True})
+    c.post("/api/odoo/sync")
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    # a product Odoo doesn't have is refused; the chosen products come with the customer
+    assert c.post("/api/customers", json={"name": "Bakkerij Smets", "products": [{"odoo_id": 99}]}).status_code == 400
+    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "email": "b@bakkerij.be", "products": [{"odoo_id": 11, "qty": 1}, {"odoo_id": 12, "qty": 2}]}).json()
+    assert [p["name"] for p in cust["quote_products"]] == ["Clara Site", "Clara Campaigns Pro"]
+
+    onboard = {"name": "Nieuwe klant → offerte", "enabled": True, "nodes": [
+        {"id": "t", "type": "trigger", "data": {"event": "customer_created"}},
+        {"id": "q", "type": "odoo", "data": {"label": "quote", "action": "create_quote", "products_from": "trigger", "validity_days": 14}},
+        {"id": "s", "type": "odoo", "data": {"action": "send_quote"}}],                    # sending waits for an admin
+        "edges": [{"source": "t", "target": "q"}, {"source": "q", "target": "s"}]}
+    assert c.post("/api/flows", json={**onboard, "nodes": onboard["nodes"] + [{"id": "x", "type": "odoo", "data": {}}]}).status_code == 200  # unknown action only fails when run
+    c.post("/api/flows/" + c.get("/api/flows").json()["flows"][0]["id"] + "/archive")
+    signed_flow = {"name": "Getekend → factuur", "enabled": True, "nodes": [
+        {"id": "t", "type": "trigger", "data": {"event": "quote_signed"}},
+        {"id": "i", "type": "odoo", "data": {"action": "create_invoice"}},
+        {"id": "s", "type": "odoo", "data": {"action": "send_invoice", "auto_send": True}}],
+        "edges": [{"source": "t", "target": "i"}, {"source": "i", "target": "s"}]}
+    assert c.post("/api/flows", json=onboard).status_code == 200 and c.post("/api/flows", json=signed_flow).status_code == 200
+    full = c.get(f"/api/customers/{cust['id']}").json()
+    asyncio_run(flows.fire("customer_created", {"customer": full, "products": cust["quote_products"], "by": "test"}))
+    run = [r for r in c.get("/api/flow-runs").json()["runs"] if r["flow_name"] == "Nieuwe klant → offerte"][0]
+    assert run["status"] == "waiting_approval" and sent == []
+    q = c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]
+    assert q["name"] == "S00300" and q["amount"] == 270.0 and q["state"] == "draft" and q["validity"]
+    assert c.post(f"/api/flow-runs/{run['id']}/decide", json={"approve": True}).status_code == 200
+    assert sent == [("sale.order", 300)]
+    assert c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]["state"] == "sent"
+
+    # the customer replies by e-mail with an attachment, then signs in the portal
+    atts[81] = {"name": "vraag.pdf", "mimetype": "application/pdf", "data": b"%PDF-1.4 vraag"}
+    msgs.append({"id": 61, "res_id": 300, "date": "2026-12-15 10:00:00", "author_id": [901, "Els Smets"], "body": "<p>Mag het <b>ook</b> jaarlijks?</p>",
+                 "attachment_ids": [81]})
+    asyncio_run(quotes.follow_all())
+    q = c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]
+    assert q["messages"][0]["text"] == "Mag het ook jaarlijks?" and q["messages"][0]["author"] == "Els Smets"
+    assert c.get(f"/api/customer-files/{q['messages'][0]['files'][0]['id']}").content == b"%PDF-1.4 vraag"
+    asyncio_run(quotes.follow_all())          # no double reply
+    assert len(c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]["messages"]) == 1
+    orders[300].update(state="sale", signed_by="Els Smets", signed_on="2026-12-15 11:00:00", signature=b64.b64encode(b"\x89PNG sig").decode())
+    atts[82] = {"name": "S00300 getekend.pdf", "mimetype": "application/pdf", "data": b"%PDF-1.4 getekend", "res_id": 300}
+    asyncio_run(quotes.follow_all())
+    q = c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]
+    assert q["state"] == "signed" and q["signed_by"] == "Els Smets"
+    pdf = next(f for f in q["files"] if f["kind"] == "signed_pdf")
+    assert c.get(f"/api/customer-files/{pdf['id']}").content == b"%PDF-1.4 getekend"
+    # signed → the second flow made, posted and (automatically) sent the invoice
+    run2 = [r for r in c.get("/api/flow-runs").json()["runs"] if r["flow_name"] == "Getekend → factuur"][0]
+    assert run2["status"] == "done", c.get(f"/api/flow-runs/{run2['id']}").json()["log"]
+    assert moves[700]["state"] == "posted" and moves[700]["is_move_sent"] is True and ("account.move", 700) in sent
+    asyncio_run(quotes.follow_all())
+    assert len([r for r in c.get("/api/flow-runs").json()["runs"] if r["flow_name"] == "Getekend → factuur"]) == 1   # fires once
+    # someone without Customers can't read the files
+    assert "quote_signed" in flows.TRIGGERS

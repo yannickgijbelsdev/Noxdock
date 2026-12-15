@@ -9,15 +9,17 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { Plus, Search, Users, Check, Ticket, X, ExternalLink } from '../lib/icons';
+import { useLive } from '../lib/live';
+import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Paperclip } from '../lib/icons';
 import BrandMark from '../components/BrandMark';
+import ProductPicker from '../components/ProductPicker';
 
 /* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
 export const eur = (n) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(n || 0);
 export const PAY = { paid: ['Paid', 'green'], open: ['Open', 'blue'], late: ['Late', 'red'] };
 const SVC = { active: ['Active', 'green'], paused: ['Paused', 'amber'], stopped: ['Stopped', 'zinc'] };
 const PERIOD = { monthly: 'per month', quarterly: 'per quarter', yearly: 'per year', once: 'once' };
-const blank = { name: '', company: true, email: '', phone: '', vat: '', street: '', zip: '', city: '', country: 'BE', platforms: [], no_auto_actions: false };
+const blank = { name: '', company: true, email: '', phone: '', vat: '', street: '', zip: '', city: '', country: 'BE', platforms: [], no_auto_actions: false, products: [] };
 
 function CustomerForm({ value, onClose, onSaved }) {
   const [f, setF] = useState(null);
@@ -27,7 +29,7 @@ function CustomerForm({ value, onClose, onSaved }) {
   const save = async (e) => {
     e.preventDefault();
     try {
-      const body = { ...f, odoo_partner_id: link.picked?.id || null };
+      const body = { ...f, odoo_partner_id: link.picked?.id || null, products: f.id ? [] : (f.products || []).map((p) => ({ odoo_id: p.odoo_id, qty: Number(p.qty) || 1 })) };
       const { data } = f.id ? await api.put(`/customers/${f.id}`, body) : await api.post('/customers', body);
       toast[data.odoo_error ? 'warning' : 'success'](data.odoo_error ? `Saved in Noxdock — Odoo said: ${data.odoo_error}` : data.odoo_partner_id ? 'Saved — also in Odoo' : 'Saved');
       onSaved(data); onClose();
@@ -70,6 +72,13 @@ function CustomerForm({ value, onClose, onSaved }) {
             <input className={field} value={f.city} onChange={set('city')} placeholder="City" />
             <input className={field} value={f.country} onChange={(e) => setF({ ...f, country: e.target.value.toUpperCase().slice(0, 2) })} placeholder="BE" />
           </div>
+          {!f.id && (
+            <div>
+              <p className="text-[12px] font-medium text-zinc-500 mb-1 px-1">Products for the quote</p>
+              <ProductPicker value={f.products || []} onChange={(v) => setF({ ...f, products: v })} testid="customer-products" />
+              <p className="text-[11.5px] text-zinc-400 mt-1 px-1">A flow that starts on <b className="font-medium text-zinc-500">New customer</b> turns these into an Odoo quote and can send it.</p>
+            </div>
+          )}
           <div>
             <p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Platforms</p>
             {f.platforms.map((p, i) => (
@@ -191,6 +200,7 @@ function Detail({ id }) {
           </ul>
         )}
       </div>
+      <Quotes customerId={c.id} />
       <div className="grid lg:grid-cols-2 gap-5">
         <div className={card}>
           <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 mb-2">Invoices<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
@@ -208,6 +218,64 @@ function Detail({ id }) {
       <CustomerForm value={edit} onClose={() => setEdit(null)} onSaved={load} />
       <AddService customer={svcFor} onClose={() => setSvcFor(null)} onDone={load} />
       <button type="button" className="hidden" onClick={() => navigate('/customers')} />
+    </div>
+  );
+}
+
+const QSTATE = { draft: ['Draft', 'zinc'], sent: ['Sent — waiting for the customer', 'blue'], signed: ['Signed', 'green'], cancelled: ['Cancelled', 'zinc'] };
+const dt = (v) => (v ? new Date(v.includes('T') ? v : v.replace(' ', 'T') + 'Z').toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+
+function FileChip({ f, signed }) {
+  return (
+    <a href={`/api/customer-files/${f.id}`} target="_blank" rel="noopener noreferrer" data-testid={`qfile-${f.kind || 'att'}`}
+      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12px] ${signed ? 'bg-emerald-500/12 text-emerald-800 hover:bg-emerald-500/20' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}>
+      {signed ? <Download className="w-3.5 h-3.5" /> : <Paperclip className="w-3.5 h-3.5" />}<span className="max-w-[220px] truncate">{f.name}</span>
+    </a>
+  );
+}
+
+/* Quotes made in Odoo by Noxdock (flows): state, the customer's replies, the signed PDF. */
+function Quotes({ customerId }) {
+  const [rows, setRows] = useState(null);
+  const load = useCallback(() => api.get(`/customers/${customerId}/quotes`).then(({ data }) => setRows(data.quotes)).catch(() => setRows([])), [customerId]);
+  useEffect(() => { load(); }, [load]);
+  useLive(useCallback((m) => { if (m.t?.startsWith('quote.') && m.customer_id === customerId) load(); }, [load, customerId]));
+  if (!rows || rows.length === 0) return null;
+  return (
+    <div className={card} data-testid="quotes">
+      <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 mb-2">Quotes<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
+      <ul className="divide-y divide-zinc-100">
+        {rows.map((q) => {
+          const st = QSTATE[q.state] || QSTATE.draft;
+          return (
+            <li key={q.id} className="py-3">
+              <div className="flex items-center gap-3 flex-wrap">
+                <span className="font-mono text-[12.5px] text-zinc-700">{q.name}</span>
+                <span className="flex-1 min-w-[160px] text-[12.5px] text-zinc-500 truncate">{q.lines.map((l) => `${l.qty} × ${l.name}`).join(', ')}</span>
+                <span className="text-[13px] tabular-nums text-zinc-900">{eur(q.amount)}</span>
+                <Pill tone={st[1]}>{st[0]}</Pill>
+                <a href={`https://koodh.odoo.com/odoo/sales/${q.odoo_id}`} target="_blank" rel="noopener noreferrer" className="text-[12px] text-[#5f6ca3] hover:underline inline-flex items-center gap-1">Odoo<ExternalLink className="w-3 h-3" /></a>
+              </div>
+              <p className="text-[11.5px] text-zinc-400 mt-0.5">
+                Made {ago(q.created_at)} by {q.created_by}{q.sent_at ? ` · sent ${ago(q.sent_at)}` : ''}{q.validity ? ` · valid until ${q.validity}` : ''}
+                {q.signed_by ? ` · signed by ${q.signed_by} on ${dt(q.signed_on)}` : ''}
+              </p>
+              {(q.files || []).length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{q.files.map((f) => <FileChip key={f.id} f={f} signed={f.kind === 'signed_pdf'} />)}</div>}
+              {(q.messages || []).length > 0 && (
+                <ul className="mt-2 space-y-1.5">
+                  {q.messages.map((m) => (
+                    <li key={m.odoo_id} className="rounded-2xl bg-zinc-50 vdc-soft-panel px-3.5 py-2.5">
+                      <p className="text-[11.5px] text-zinc-400">{m.author} · {dt(m.at)}</p>
+                      <p className="text-[13px] text-zinc-800 whitespace-pre-wrap">{m.text}</p>
+                      {(m.files || []).length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{m.files.map((f) => <FileChip key={f.id} f={f} />)}</div>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

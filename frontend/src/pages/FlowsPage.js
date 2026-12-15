@@ -12,7 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
-import { ClaudeIcon } from '../components/BrandMark';
+import { ClaudeIcon, OdooIcon } from '../components/BrandMark';
+import ProductPicker from '../components/ProductPicker';
 import {
   Plus, Play, Check, X, Plug, Clock, ListChecks, NotePencil, Megaphone, Lightning, GitBranch, Trash2, History,
 } from '../lib/icons';
@@ -27,14 +28,22 @@ export const BLOCKS = {
   task: { label: 'Task', icon: ListChecks, color: '#10b981', hint: 'For a colleague' },
   note: { label: 'Ticket note', icon: NotePencil, color: '#14b8a6', hint: 'Internal, on the ticket' },
   notify: { label: 'Message', icon: Megaphone, color: '#ec4899', hint: 'To a colleague in Noxdock' },
+  odoo: { label: 'Odoo', icon: OdooIcon, color: '#f3edf1', hint: 'Quote or invoice' },
 };
-const EVENTS = { manual: 'By hand (Run)', schedule: 'On a schedule', ticket_created: 'A new ticket', customer_created: 'A new customer', invoice_late: 'An invoice is late' };
+const ODOO_ACTIONS = { create_quote: 'Make a quote', send_quote: 'Send the quote to the customer', create_invoice: 'Make an invoice', send_invoice: 'Send the invoice to the customer' };
+const EVENTS = { manual: 'By hand (Run)', schedule: 'On a schedule', ticket_created: 'A new ticket', customer_created: 'A new customer', invoice_late: 'An invoice is late',
+  quote_signed: 'A quote is signed', quote_replied: 'The customer replies to a quote', quote_cancelled: 'A quote is cancelled', invoice_paid: 'An invoice is paid' };
+const QUOTE_VARS = ['trigger.quote.name', 'trigger.quote.amount', 'trigger.customer.name', 'trigger.customer.email'];
 const OPS = { equals: 'equals', not_equals: 'is not', contains: 'contains', greater: 'is more than', less: 'is less than', empty: 'is empty', not_empty: 'is not empty' };
 const EVENT_VARS = {
   manual: ['trigger.by', 'trigger.input'],
   schedule: ['trigger.at'],
   ticket_created: ['trigger.ticket.number', 'trigger.ticket.subject', 'trigger.text', 'trigger.ticket.customer_name', 'trigger.ticket.customer_email', 'trigger.ticket.tenant_id', 'trigger.ticket.tenant_name', 'trigger.ticket.platform', 'trigger.ticket.category_name'],
-  customer_created: ['trigger.customer.name', 'trigger.customer.email', 'trigger.customer.vat', 'trigger.customer.odoo_partner_id', 'trigger.by'],
+  customer_created: ['trigger.customer.name', 'trigger.customer.email', 'trigger.customer.vat', 'trigger.customer.odoo_partner_id', 'trigger.products', 'trigger.by'],
+  quote_signed: [...QUOTE_VARS, 'trigger.quote.signed_by', 'trigger.signed_pdf.name'],
+  quote_replied: [...QUOTE_VARS, 'trigger.message.author', 'trigger.message.text'],
+  quote_cancelled: QUOTE_VARS,
+  invoice_paid: ['trigger.invoice.number', 'trigger.invoice.total', 'trigger.customer.name', 'trigger.customer.email'],
   invoice_late: ['trigger.customer.name', 'trigger.customer.email', 'trigger.invoice.number', 'trigger.invoice.due', 'trigger.invoice.open', 'trigger.days_late', 'trigger.late_total'],
 };
 const keyOf = (n) => String(n.data?.label || n.id).trim().toLowerCase().replace(/[^\w-]/g, '_').slice(0, 40) || n.id;
@@ -50,6 +59,7 @@ function summary(n) {
     case 'task': return d.title || 'Title of the task';
     case 'note': return d.text ? d.text.slice(0, 60) : 'Text of the note';
     case 'notify': return d.text ? d.text.slice(0, 60) : 'The message';
+    case 'odoo': return d.action ? ODOO_ACTIONS[d.action] + (['send_quote', 'send_invoice'].includes(d.action) ? (d.auto_send ? ' · automatic' : ' · after an OK') : '') : 'Pick what Odoo does';
     default: return '';
   }
 }
@@ -57,7 +67,7 @@ function summary(n) {
 function Block({ id, type, data, selected }) {
   const b = BLOCKS[type] || BLOCKS.task;
   const Icon = b.icon;
-  const outs = type === 'condition' ? [['yes', 'Yes', '#10b981'], ['no', 'No', '#ef4444']] : ['mcp_tool', 'ai'].includes(type) ? [['out', 'Next', '#7380b6'], ['error', 'On error', '#ef4444']] : null;
+  const outs = type === 'condition' ? [['yes', 'Yes', '#10b981'], ['no', 'No', '#ef4444']] : ['mcp_tool', 'ai', 'odoo'].includes(type) ? [['out', 'Next', '#7380b6'], ['error', 'On error', '#ef4444']] : null;
   return (
     <div className={`relative w-[230px] rounded-[20px] bg-white shadow-[0_10px_30px_-12px_rgba(15,23,42,0.35)] border ${selected ? 'border-[#7380b6] ring-2 ring-[#7380b6]/30' : 'border-zinc-200'}`} data-testid={`block-${id}`}>
       {type !== 'trigger' && <Handle type="target" position={Position.Left} style={{ top: 28 }} className="!w-3.5 !h-3.5 !bg-white !border-2 !border-zinc-400" />}
@@ -100,6 +110,7 @@ function Vars({ nodes, edges, selectedId, onPick }) {
     else if (n.type === 'ai') list.push(`steps.${k}.text`);
     else if (n.type === 'condition') list.push(`steps.${k}.result`);
     else if (n.type === 'task') list.push(`steps.${k}.task_id`);
+    else if (n.type === 'odoo') list.push(`steps.${k}.text`, `steps.${k}.data.name`, `steps.${k}.data.number`, 'odoo.quote_id', 'odoo.invoice_id');
   });
   if (!list.length) return null;
   return (
@@ -110,6 +121,52 @@ function Vars({ nodes, edges, selectedId, onPick }) {
       </div>
     </div>
   );
+}
+
+function OdooFields({ d, set, lbl, event }) {
+  const a = d.action;
+  const sel = 'h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]';
+  const fromTrigger = (d.products_from || 'trigger') === 'trigger';
+  return <>
+    {lbl('What Odoo does')}
+    <Select value={a || ''} onValueChange={(v) => set({ action: v })}>
+      <SelectTrigger className={sel} data-testid="odoo-action"><SelectValue placeholder="Pick an action" /></SelectTrigger>
+      <SelectContent>{Object.entries(ODOO_ACTIONS).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+    </Select>
+    {(a === 'create_quote' || (a === 'create_invoice' && d.source === 'products')) && <>
+      {lbl('Customer')}<input className={field} value={d.customer || ''} onChange={(e) => set({ customer: e.target.value })} placeholder="{{trigger.customer.id}}" />
+      {lbl('Products')}
+      {a === 'create_quote' && <Select value={d.products_from || 'trigger'} onValueChange={(v) => set({ products_from: v })}>
+        <SelectTrigger className={sel}><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="trigger">The ones chosen when the customer was made</SelectItem><SelectItem value="fixed">These products</SelectItem></SelectContent>
+      </Select>}
+      {(!fromTrigger || a === 'create_invoice') && <div className="mt-2"><ProductPicker value={d.products || []} onChange={(v) => set({ products: v })} testid="flow-products" /></div>}
+      {a === 'create_quote' && fromTrigger && event !== 'customer_created' && <p className="mt-1.5 text-[11.5px] text-amber-700">Only a flow that starts on “A new customer” has chosen products.</p>}
+    </>}
+    {a === 'create_quote' && <>
+      {lbl('Valid for (days)')}<input type="number" min={1} max={365} className={field} value={d.validity_days || 30} onChange={(e) => set({ validity_days: Number(e.target.value) })} />
+      {lbl('Note on the quote (optional)')}<textarea className="w-full rounded-2xl bg-zinc-100 px-3 py-2 text-[13px]" rows={3} value={d.note || ''} onChange={(e) => set({ note: e.target.value })} />
+    </>}
+    {a === 'create_invoice' && <>
+      {lbl('From')}
+      <Select value={d.source || 'quote'} onValueChange={(v) => set({ source: v })}>
+        <SelectTrigger className={sel}><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="quote">A signed quote</SelectItem><SelectItem value="products">Products, for a customer</SelectItem></SelectContent>
+      </Select>
+      {(d.source || 'quote') === 'quote' && <>{lbl('Quote')}<input className={field} value={d.quote || ''} onChange={(e) => set({ quote: e.target.value })} placeholder="The flow's quote, or the signed one that started it" /></>}
+      <label className="mt-3 flex items-center justify-between text-[12.5px] text-zinc-700">Post it (final number)<Switch checked={d.post !== false} onCheckedChange={(v) => set({ post: v })} /></label>
+    </>}
+    {a === 'send_quote' && <>{lbl('Quote')}<input className={field} value={d.quote || ''} onChange={(e) => set({ quote: e.target.value })} placeholder="The quote made earlier in this flow" /></>}
+    {a === 'send_invoice' && <>{lbl('Invoice')}<input className={field} value={d.invoice || ''} onChange={(e) => set({ invoice: e.target.value })} placeholder="The invoice made earlier in this flow" /></>}
+    {['send_quote', 'send_invoice'].includes(a) && <>
+      <label className="mt-3 flex items-start gap-3 rounded-2xl bg-zinc-50 vdc-soft-panel px-3 py-2.5 cursor-pointer">
+        <span className="flex-1"><span className="block text-[12.5px] font-medium text-zinc-800">Send automatically</span>
+          <span className="block text-[11.5px] text-zinc-500">Off: an admin approves every e-mail to a customer first.</span></span>
+        <Switch checked={!!d.auto_send} onCheckedChange={(v) => set({ auto_send: v })} data-testid="odoo-auto-send" />
+      </label>
+      <p className="mt-1.5 text-[11.5px] text-zinc-500">Odoo sends it with its own e-mail template and PDF{a === 'send_quote' ? ', with a link to sign online' : ''}.</p>
+    </>}
+  </>;
 }
 
 function Inspector({ node, setData, connectors, staff, categories, nodes, edges, onRemove }) {
@@ -195,6 +252,7 @@ function Inspector({ node, setData, connectors, staff, categories, nodes, edges,
           <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="none">None</SelectItem>{categories.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select>
       </>}
+      {node.type === 'odoo' && <OdooFields d={d} set={set} lbl={lbl} event={nodes.find((n) => n.type === 'trigger')?.data?.event} />}
       {node.type === 'note' && <>{lbl('Internal note (on the ticket that started the flow)')}<textarea className="w-full rounded-2xl bg-zinc-100 px-3 py-2 text-[13px]" rows={4} value={d.text || ''} onChange={(e) => set({ text: e.target.value })} /></>}
       {node.type === 'notify' && <>
         {lbl('To')}<Select value={d.staff_id || 'all'} onValueChange={(v) => set({ staff_id: v === 'all' ? null : v })}>

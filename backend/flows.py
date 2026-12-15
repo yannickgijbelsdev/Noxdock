@@ -12,6 +12,10 @@ Blocks
   task         make a task (title, notes, for whom, category)
   note         internal note on the ticket the flow is about
   notify       a message to a colleague (or everyone) in Noxdock
+  odoo         make a quote · send it · make an invoice (from a signed quote, or from products) · send it — see quotes.py.
+               Sending waits for an admin's OK unless the block is set to send automatically.
+               The latest quote / invoice of the run is {{odoo.quote_id}} / {{odoo.invoice_id}}.
+Triggers from Odoo: quote signed (with the signed PDF), customer replied to a quote, quote cancelled, invoice paid.
 
 Only admins make or change flows. The agent switch in Settings also stops all flows; a run has at most 60 steps.
 Flows must have no loops (checked when saved). Every step of every run is kept.
@@ -31,8 +35,11 @@ import core as C
 
 router = APIRouter(prefix="/api", tags=["flows"])
 logger = logging.getLogger("noxdock.flows")
-TRIGGERS = ("manual", "schedule", "ticket_created", "customer_created", "invoice_late")
-BLOCKS = ("trigger", "mcp_tool", "ai", "condition", "wait", "task", "note", "notify")
+TRIGGERS = ("manual", "schedule", "ticket_created", "customer_created", "invoice_late",
+            "quote_signed", "quote_replied", "quote_cancelled", "invoice_paid")
+BLOCKS = ("trigger", "mcp_tool", "ai", "condition", "wait", "task", "note", "notify", "odoo")
+ODOO_ACTIONS = ("create_quote", "send_quote", "create_invoice", "send_invoice")
+SENDS = ("send_quote", "send_invoice")   # these reach the customer: an admin approves them unless the block says "automatic"
 OPS = ("equals", "not_equals", "contains", "greater", "less", "empty", "not_empty")
 MAX_STEPS = 60
 ACTIVE = ("running", "waiting_approval", "waiting")
@@ -295,7 +302,10 @@ async def advance(run_id: str, decision: Optional[dict] = None):
         node = nodes.get(nid)
         if decision and decision.get("approve") and node:
             await _log(run_id, {"node": nid, "kind": "approved", "by": decision.get("by")})
-            out = await _mcp_call(run_id, node, run["pending"]["args"])
+            if node["type"] == "odoo":
+                out = await _odoo(run_id, node, run["pending"]["args"], ctx)
+            else:
+                out = await _mcp_call(run_id, node, run["pending"]["args"])
         else:
             await _log(run_id, {"node": nid, "kind": "denied", "by": (decision or {}).get("by")})
             out = {"ok": False, "text": "Refused", "refused": True}
@@ -353,6 +363,19 @@ async def advance(run_id: str, decision: Optional[dict] = None):
                 out = await _mcp_call(run_id, node, args)
                 ctx["steps"][_key(node)] = out
                 nxt_handle = "out" if out.get("ok") else "error"
+        elif kind == "odoo":
+            args = _odoo_args(d, ctx)
+            if d.get("action") in SENDS and not d.get("auto_send"):
+                await C.db().flow_runs.update_one({"id": run_id}, {"$set": {"status": "waiting_approval", "pending": {"node": nid, "args": args, "asked_at": C.iso()},
+                                                                        "ctx": ctx, "queue": queue, "done": done, "steps": steps}})
+                what = "Send quote " + str(args.get("quote_id")) if d["action"] == "send_quote" else "Send invoice " + str(args.get("invoice_id"))
+                await _log(run_id, {"node": nid, "kind": "ask", "text": f"Waiting for approval: Odoo · {what} to the customer", "input": json.dumps(args)[:3000]})
+                from realtime import hub
+                await hub.to_all_staff({"t": "flow.approval", "run_id": run_id, "flow": f["name"], "tool": "Odoo · " + what})
+                return
+            out = await _odoo(run_id, node, args, ctx)
+            ctx["steps"][_key(node)] = out
+            nxt_handle = "out" if out.get("ok") else "error"
         elif kind == "ai":
             out = await _ai(d, ctx)
             ctx["steps"][_key(node)] = out
@@ -412,6 +435,64 @@ async def _mcp_call(run_id: str, node: dict, args: dict) -> dict:
     await _log(run_id, {"node": node["id"], "kind": "tool", "text": f"{d.get('connector_name', '')} · {d.get('tool')}: {text[:3000]}",
                         "input": json.dumps(args)[:3000], "is_error": err})
     return {"ok": not err, "text": text, "data": parsed}
+
+
+def _odoo_args(d: dict, ctx: dict) -> dict:
+    """What an Odoo block works on, with {{…}} filled in. Defaults: the customer of the trigger, the run's latest quote/invoice."""
+    a = d.get("action")
+    cust = _text(render(d.get("customer") or "{{trigger.customer.id}}", ctx))
+    if a == "create_quote" or (a == "create_invoice" and d.get("source") == "products"):
+        if d.get("products_from", "trigger") == "trigger" and a == "create_quote":
+            products = _get(ctx, "trigger.products") or (_get(ctx, "trigger.customer.quote_products")) or []
+        else:
+            products = d.get("products") or []
+        out = {"customer_id": cust, "products": [{"odoo_id": p.get("odoo_id"), "qty": _num(render(p.get("qty", 1), ctx)) or 1} for p in products]}
+        if a == "create_quote":
+            out.update(validity_days=int(_num(d.get("validity_days")) or 30), note=_text(render(d.get("note", ""), ctx))[:4000])
+        else:
+            out["post"] = d.get("post", True) is not False
+        return out
+    if a in ("send_quote", "create_invoice"):
+        out = {"quote_id": _text(render(d.get("quote") or "{{odoo.quote_id}}", ctx)) or _text(_get(ctx, "trigger.quote.id"))}
+        if a == "create_invoice":
+            out["post"] = d.get("post", True) is not False
+        return out
+    if a == "send_invoice":
+        return {"invoice_id": _text(render(d.get("invoice") or "{{odoo.invoice_id}}", ctx)) or _text(_get(ctx, "trigger.invoice.odoo_id"))}
+    return {}
+
+
+async def _odoo(run_id: str, node: dict, args: dict, ctx: dict) -> dict:
+    import quotes as Q
+    d = node.get("data") or {}
+    a, by = d.get("action"), "Flow"
+    run = await C.db().flow_runs.find_one({"id": run_id}, {"_id": 0, "flow_name": 1})
+    by = f"Flow · {(run or {}).get('flow_name', '')}"
+    try:
+        if a == "create_quote":
+            q = await Q.create_quote(args["customer_id"], args["products"], by, args.get("validity_days", 30), args.get("note", ""))
+            ctx.setdefault("odoo", {})["quote_id"] = q["id"]
+            out = {"ok": True, "text": f"Quote {q['name']} for {q['customer_name']}: {q['amount']:.2f} {q['currency']}", "data": q}
+        elif a == "send_quote":
+            q = await Q.send_quote(args["quote_id"], by)
+            ctx.setdefault("odoo", {})["quote_id"] = q["id"]
+            out = {"ok": True, "text": f"Quote {q['name']} sent to {q['customer_name']}", "data": q}
+        elif a == "create_invoice":
+            if args.get("quote_id") is not None and "products" not in args:
+                inv = await Q.create_invoice(by=by, quote_id=args["quote_id"], post=args.get("post", True))
+            else:
+                inv = await Q.create_invoice(by=by, customer_id=args["customer_id"], products=args["products"], post=args.get("post", True))
+            ctx.setdefault("odoo", {})["invoice_id"] = inv["invoice_id"]
+            out = {"ok": True, "text": f"Invoice {inv['number'] or '(draft)'} for {inv['customer_name']}: {inv['amount']}", "data": inv}
+        elif a == "send_invoice":
+            inv = await Q.send_invoice(args["invoice_id"], by)
+            out = {"ok": True, "text": f"Invoice {inv['number']} sent", "data": inv}
+        else:
+            out = {"ok": False, "text": "Unknown Odoo action"}
+    except (Q.QuoteError, KeyError, ValueError, TypeError) as e:
+        out = {"ok": False, "text": f"Odoo: {str(e)[:300]}"}
+    await _log(run_id, {"node": node["id"], "kind": "odoo", "text": out["text"], "input": json.dumps(args, default=str)[:3000], "is_error": not out["ok"]})
+    return out
 
 
 async def _ai(d: dict, ctx: dict) -> dict:
