@@ -287,6 +287,8 @@ async def get_customer(cid: str, request: Request):
     if not c:
         raise HTTPException(404, "Not found")
     inv = await C.db().invoices.find({"customer_id": cid}, {"_id": 0}).sort("date", -1).to_list(200)
+    for i in inv:
+        i["days_late"] = _days_late(i)
     tickets = await C.db().tickets.find({"$or": [{"tenant_id": {"$in": [p["tenant_id"] for p in c.get("platforms") or [] if p.get("tenant_id")] or ["-"]}},
                                                  {"customer_email": c.get("email") or "-"}]},
                                         {"_id": 0, "id": 1, "number": 1, "subject": 1, "status": 1, "updated_at": 1}).sort("updated_at", -1).to_list(20)

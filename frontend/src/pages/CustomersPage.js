@@ -215,12 +215,12 @@ export function InvoiceList({ rows, showCustomer = false }) {
   return (
     <ul className="divide-y divide-zinc-100">
       {rows.map((i) => (
-        <li key={i.odoo_id} className="py-2.5 flex items-center gap-3 text-[13px]" data-testid={`invoice-${i.odoo_id}`}>
+        <li key={i.odoo_id} className="py-2.5 flex items-center gap-x-3 gap-y-1 text-[13px] flex-wrap" data-testid={`invoice-${i.odoo_id}`}>
           <span className="font-mono text-[12px] text-zinc-500 w-[120px] shrink-0">{i.number}</span>
-          {showCustomer && (i.customer_id ? <Link to={`/customers/${i.customer_id}`} className="flex-1 min-w-0 truncate text-zinc-900 hover:text-[#5f6ca3]">{i.partner_name}</Link> : <span className="flex-1 min-w-0 truncate text-zinc-700">{i.partner_name}</span>)}
-          <span className="text-zinc-500 w-[90px] shrink-0">{i.date || ''}</span>
-          <span className="w-[110px] shrink-0 text-right tabular-nums">{eur(i.total)}</span>
-          <span className="w-[150px] shrink-0 text-right">
+          {showCustomer && (i.customer_id ? <Link to={`/customers/${i.customer_id}`} className="flex-1 min-w-[120px] truncate text-zinc-900 hover:text-[#5f6ca3]">{i.partner_name}</Link> : <span className="flex-1 min-w-[120px] truncate text-zinc-700">{i.partner_name}</span>)}
+          <span className="text-zinc-500 shrink-0">{i.date || ''}</span>
+          <span className={`${showCustomer ? 'w-[110px]' : 'flex-1'} shrink-0 text-right tabular-nums`}>{eur(i.total)}</span>
+          <span className={`${showCustomer ? 'w-[160px]' : ''} shrink-0 text-right ml-auto`}>
             {i.kind === 'refund' ? <Pill>Credit note</Pill> : i.open <= 0 ? <Pill tone="green">Paid</Pill> : (i.days_late || 0) > 0 ? <Pill tone="red">{eur(i.open)} · {i.days_late} d late</Pill> : <Pill tone="blue">{eur(i.open)} due {i.due}</Pill>}
           </span>
         </li>

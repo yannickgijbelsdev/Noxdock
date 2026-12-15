@@ -509,7 +509,7 @@ function OdooCard() {
         <ul className="divide-y divide-zinc-100">
           {(o.rules || []).map((r, i) => (
             <li key={r.id} className={`py-2.5 flex items-center gap-3 flex-wrap ${r.enabled ? '' : 'opacity-50'}`}>
-              <input type="number" min={1} max={365} defaultValue={r.days} onBlur={(e) => Number(e.target.value) !== r.days && setRule(i, { days: Number(e.target.value) })} className={`${field} w-[80px]`} />
+              <input type="number" min={1} max={365} defaultValue={r.days} onBlur={(e) => Number(e.target.value) !== r.days && setRule(i, { days: Number(e.target.value) })} className="h-10 w-[80px] rounded-2xl bg-zinc-100 px-3 text-[13px] text-zinc-800 outline-none focus:ring-1 focus:ring-[#7380b6]" />
               <span className="text-[13px] text-zinc-600">days late →</span>
               <span className="flex-1 text-[13.5px] font-medium text-zinc-900">{RULE_ACTION[r.action]}</span>
               <div className="inline-flex p-0.5 rounded-full bg-zinc-100">
