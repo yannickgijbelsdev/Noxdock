@@ -32,11 +32,20 @@ def set_db(database):  # tests
     _state["db"] = database
 
 
-JWT_SECRET = os.environ.get("JWT_SECRET") or ""
+def env(name: str, default: str = "") -> str:
+    """Noxdock's own settings are all called NOXDOCK_<name>. VDC injects its global secrets into every app
+    (Clara's JWT_SECRET among them), so Noxdock never reads an unprefixed name."""
+    return (os.environ.get(f"NOXDOCK_{name}") or default).strip()
+
+
+JWT_SECRET = env("JWT_SECRET")
 if len(JWT_SECRET) < 32:
-    raise RuntimeError("JWT_SECRET must be set (at least 32 characters)")
-_fernet = Fernet(os.environ["ENCRYPTION_KEY"].encode())
-GATEWAY_SECRET = os.environ.get("GATEWAY_SECRET", "")      # set by Traefik on VPN requests
+    raise RuntimeError("NOXDOCK_JWT_SECRET must be set (at least 32 characters)")
+try:
+    _fernet = Fernet(env("ENCRYPTION_KEY").encode())
+except ValueError:
+    raise RuntimeError("NOXDOCK_ENCRYPTION_KEY must be set to a Fernet key (Fernet.generate_key())")
+GATEWAY_SECRET = env("GATEWAY_SECRET")      # set by Traefik on VPN requests
 # Without GATEWAY_SECRET nothing for staff is reachable (fail closed). Only a local preview may switch the VPN check
 # off, explicitly, with NOXDOCK_NO_VPN=1 — never set that on a server.
 NO_VPN = os.environ.get("NOXDOCK_NO_VPN") == "1"
@@ -46,7 +55,7 @@ def through_vpn(headers) -> bool:
     if NO_VPN:
         return True
     return bool(GATEWAY_SECRET) and same(headers.get("x-noxdock-gateway", ""), GATEWAY_SECRET)
-PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://noxdock.com").rstrip("/")
+PUBLIC_URL = env("PUBLIC_URL", "https://noxdock.com").rstrip("/")
 SESSION_HOURS = 12
 COOKIE = "nx_session"
 
@@ -122,7 +131,7 @@ async def current_staff(request: Request) -> dict:
 
 
 # The Manager account: always owner, can always do everything, and nobody else can demote, block or reset it.
-MANAGER_EMAIL = os.environ.get("MANAGER_EMAIL", "yannick.gijbels@koodh.com").strip().lower()
+MANAGER_EMAIL = env("MANAGER_EMAIL", "yannick.gijbels@koodh.com").lower()
 
 
 def is_manager(s: dict) -> bool:

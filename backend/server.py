@@ -44,7 +44,7 @@ app = FastAPI(title="Noxdock", docs_url=None, redoc_url=None, openapi_url=None)
 PUBLIC = re.compile(r"^/api/(widget(/.*)?|integrations/.*|health)$")
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 # Platforms that show the widget (their pages call the widget API from the browser)
-WIDGET_ORIGINS = os.environ.get("WIDGET_ORIGIN_REGEX", r"^https://([a-z0-9-]+\.)*(koodh\.com|noxdock\.com)$")
+WIDGET_ORIGINS = C.env("WIDGET_ORIGIN_REGEX", r"^https://([a-z0-9-]+\.)*(koodh\.com|noxdock\.com)$")
 
 
 @app.middleware("http")

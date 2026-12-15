@@ -28,7 +28,7 @@ _tries: dict = {}
 
 
 def _fernet() -> Fernet:
-    key = os.environ.get("VAULT_KEY", "")
+    key = C.env("VAULT_KEY")
     if not key:
         raise HTTPException(503, "The password manager is not set up (VAULT_KEY)")
     try:

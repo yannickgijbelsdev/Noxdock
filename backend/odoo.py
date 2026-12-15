@@ -532,7 +532,7 @@ async def tell_platform(c: dict, svc: dict, status: str, reason: str) -> str:
                        "service": svc["product_name"], "customer": c["name"], "reason": reason}).encode()
     path = "/api/noxdock/service"
     ts = int(time.time())
-    base = (os.environ.get(f"SYNC_URL_{pid.upper()}") or p.get("base_url") or "").rstrip("/")
+    base = (C.env(f"SYNC_URL_{pid.upper()}") or p.get("base_url") or "").rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=20) as cl:
             r = await cl.post(base + path, content=body, headers={"Content-Type": "application/json",

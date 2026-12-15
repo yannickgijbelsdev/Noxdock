@@ -8,15 +8,21 @@ Clara Campaigns and VDC, plus per-ticket support rights on those platforms.
 
 ## Environment (backend)
 
+Every Noxdock setting is called `NOXDOCK_<name>`. VDC injects its global secrets into every app (Clara's
+`JWT_SECRET` among them); Noxdock never reads an unprefixed name, so they can't mix.
+
 | Variable | |
 |---|---|
-| `MONGO_URL`, `DB_NAME` | database |
-| `JWT_SECRET` | ≥ 32 random characters |
-| `ENCRYPTION_KEY` | Fernet key (platform secrets, 2FA secrets) |
-| `SETUP_TOKEN` | needed once, to make the first owner account |
-| `GATEWAY_SECRET` | Traefik adds `X-Noxdock-Gateway` with this on the KOODH AUTH VPN route; requests without it answer 403. Not set: everything for staff stays closed (503). `NOXDOCK_NO_VPN=1` switches the check off for a local preview only — never on a server |
-| `PUBLIC_URL` | `https://noxdock.com` |
-| `TURN_URL`, `TURN_USER`, `TURN_PASSWORD` | optional TURN relay for calls behind strict firewalls |
+| `MONGO_URL`, `DB_NAME` | database — VDC sets these itself to the app's own MongoDB |
+| `NOXDOCK_JWT_SECRET` | ≥ 32 random characters, Noxdock's own |
+| `NOXDOCK_ENCRYPTION_KEY` | Fernet key (platform secrets, 2FA secrets) |
+| `NOXDOCK_VAULT_KEY` | a second, separate Fernet key (password manager) |
+| `NOXDOCK_SETUP_TOKEN` | needed once, to make the first owner account |
+| `NOXDOCK_GATEWAY_SECRET` | Traefik adds `X-Noxdock-Gateway` with this on the KOODH AUTH VPN route; requests without it answer 403. Not set: everything for staff stays closed (503). `NOXDOCK_NO_VPN=1` switches the check off for a local preview only — never on a server |
+| `NOXDOCK_PUBLIC_URL` | `https://noxdock.com` |
+| `NOXDOCK_MANAGER_EMAIL` | the Manager account (default `yannick.gijbels@koodh.com`) |
+| `NOXDOCK_SYNC_URL_<PLATFORM>` | optional server-to-server address of a platform (e.g. `NOXDOCK_SYNC_URL_VDC`) |
+| `NOXDOCK_TURN_URL`, `NOXDOCK_TURN_USER`, `NOXDOCK_TURN_PASSWORD` | optional TURN relay for calls behind strict firewalls |
 
 ## Reachability
 

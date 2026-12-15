@@ -47,7 +47,7 @@ async def _post(p: dict, payload: dict) -> Optional[str]:
     from integrations import sign
     # Server-to-server address: SYNC_URL_<PLATFORM> (e.g. SYNC_URL_VDC=http://vdc-backend:8001 — a container on the
     # same Docker host, for platforms behind the VPN/Cloudflare Access), else the platform's public web address.
-    base = (os.environ.get(f"SYNC_URL_{p['id'].upper()}") or p.get("base_url") or "").rstrip("/")
+    base = (C.env(f"SYNC_URL_{p['id'].upper()}") or p.get("base_url") or "").rstrip("/")
     host = (re.match(r"^https?://([^/:]+)", base) or [None, ""])[1]
     if not (base.startswith("https://") or (base.startswith("http://") and (host in ("localhost", "127.0.0.1") or "." not in host))):
         return "This platform has no web address"

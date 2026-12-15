@@ -9,17 +9,18 @@ from cryptography.fernet import Fernet
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("MONGO_URL", "mongodb://unused")
 os.environ.setdefault("DB_NAME", "noxdock_test")
-os.environ.setdefault("JWT_SECRET", "test-" + "x" * 40)
-os.environ.setdefault("ENCRYPTION_KEY", Fernet.generate_key().decode())
-os.environ.setdefault("SETUP_TOKEN", "setup-token-for-tests")
-os.environ.setdefault("GATEWAY_SECRET", "gw-secret")
+os.environ.setdefault("NOXDOCK_JWT_SECRET", "test-" + "x" * 40)
+os.environ.setdefault("NOXDOCK_ENCRYPTION_KEY", Fernet.generate_key().decode())
+os.environ.setdefault("NOXDOCK_SETUP_TOKEN", "setup-token-for-tests")
+os.environ.setdefault("NOXDOCK_GATEWAY_SECRET", "gw-secret")
+os.environ["JWT_SECRET"] = "clara-secret-that-noxdock-must-ignore-" + "y" * 10
 os.environ["NOXDOCK_SYNC_LOOP"] = "0"
 os.environ["NOXDOCK_MAIL_LOOP"] = "0"
 os.environ["NOXDOCK_AGENT_LOOP"] = "0"
 os.environ["NOXDOCK_ODOO_LOOP"] = "0"
 os.environ["NOXDOCK_AGENT_INLINE"] = "1"
-os.environ.setdefault("VAULT_KEY", Fernet.generate_key().decode())
-os.environ["MANAGER_EMAIL"] = "yannick@koodh.com"
+os.environ.setdefault("NOXDOCK_VAULT_KEY", Fernet.generate_key().decode())
+os.environ["NOXDOCK_MANAGER_EMAIL"] = "yannick@koodh.com"
 
 import motor.motor_asyncio  # noqa: E402
 from mongomock_motor import AsyncMongoMockClient  # noqa: E402

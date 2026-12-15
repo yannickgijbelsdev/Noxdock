@@ -27,7 +27,7 @@ import mcp_client as M
 
 router = APIRouter(prefix="/api", tags=["agent"])
 logger = logging.getLogger("noxdock.agent")
-API_URL = os.environ.get("ANTHROPIC_API_URL", "https://api.anthropic.com/v1/messages")
+API_URL = C.env("ANTHROPIC_API_URL", "https://api.anthropic.com/v1/messages")
 DEFAULT_MODEL = "claude-sonnet-5-5"
 POLICIES = ("off", "ask", "auto")
 READ_ONLY = re.compile(r"^(get|list|search|read|find|fetch|show|check|status|describe|count|view|query)[_\-]|_(status|info|list)$", re.I)
@@ -54,7 +54,7 @@ async def agent_settings() -> dict:
 def _api_key(s: dict) -> str:
     if s.get("api_key"):
         return C.decrypt(s["api_key"])
-    return os.environ.get("ANTHROPIC_API_KEY", "")
+    return C.env("ANTHROPIC_API_KEY")
 
 
 class AgentSettingsIn(BaseModel):

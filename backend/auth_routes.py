@@ -76,7 +76,7 @@ async def setup_first_owner(body: SetupIn, request: Request):
         raise HTTPException(409, "Noxdock is already set up")
     key = ("setup", _ip(request))
     _throttle(key)
-    if not C.same(body.token, os.environ.get("SETUP_TOKEN", "")):
+    if not C.env("SETUP_TOKEN") or not C.same(body.token, C.env("SETUP_TOKEN")):
         _fail(key)
         raise HTTPException(403, "Wrong setup token")
     if C.MANAGER_EMAIL and body.email.strip().lower() != C.MANAGER_EMAIL:

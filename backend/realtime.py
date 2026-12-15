@@ -29,8 +29,8 @@ async def ring_settings() -> dict:
     s = await C.db().settings.find_one({"_id": "settings"}, {"_id": 0}) or {}
     import os
     ice = list(ICE_SERVERS)
-    if os.environ.get("TURN_URL"):
-        ice.append({"urls": [os.environ["TURN_URL"]], "username": os.environ.get("TURN_USER", ""), "credential": os.environ.get("TURN_PASSWORD", "")})
+    if C.env("TURN_URL"):
+        ice.append({"urls": [C.env("TURN_URL")], "username": C.env("TURN_USER"), "credential": C.env("TURN_PASSWORD")})
     return {"chat_ring_seconds": int(s.get("chat_ring_seconds", 120)), "call_ring_seconds": int(s.get("call_ring_seconds", 60)),
             "offline_message": s.get("offline_message") or "Nobody from Koodh Support is available right now. We turned your question into a ticket and will answer as soon as possible.",
             "ice_servers": ice}

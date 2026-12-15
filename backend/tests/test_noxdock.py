@@ -1305,3 +1305,10 @@ def test_vpn_gate_fails_closed(monkeypatch):
     monkeypatch.setattr(core, "GATEWAY_SECRET", "")
     assert "GATEWAY_SECRET is missing" in c.get("/api/auth/me").json()["detail"]   # forgotten secret: closed, not open
     assert c.get("/api/health").status_code == 200                       # the public part still answers
+
+
+def test_global_vdc_secrets_are_ignored():
+    """VDC injects its global secrets (Clara's JWT_SECRET among them) into every app: Noxdock only reads NOXDOCK_*."""
+    import os
+    assert core.JWT_SECRET == os.environ["NOXDOCK_JWT_SECRET"] != os.environ["JWT_SECRET"]
+    assert core.env("JWT_SECRET") == os.environ["NOXDOCK_JWT_SECRET"]
