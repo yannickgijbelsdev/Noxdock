@@ -39,9 +39,7 @@ export function AuthFrame({ children }) {
       <div className="w-full grid lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] gap-3 sm:gap-4">
         <div className="relative hidden lg:flex flex-col justify-between overflow-hidden rounded-[32px] clara-aurora p-10 xl:p-14">
           <div className="flex items-center gap-3">
-            <img src="/koodh-beak.png" alt="" className="h-7 w-auto object-contain" draggable="false" />
-            <span className="h-6 w-px bg-zinc-900/15" />
-            <span className="font-display text-lg font-bold text-zinc-900 tracking-tight">Noxdock</span>
+            <img src="/brand/noxdock.png" alt="Noxdock" className="h-7 w-auto object-contain nx-logo" draggable="false" />
           </div>
           <div className="max-w-md">
             <AnimatePresence mode="wait">
@@ -66,8 +64,7 @@ export function AuthFrame({ children }) {
         <div className="flex items-center justify-center rounded-[32px] bg-white/70 backdrop-blur-xl lg:bg-white px-6 py-12 sm:px-12">
           <div className="w-full max-w-[380px]">
             <div className="lg:hidden mb-10 flex items-center gap-3">
-              <img src="/koodh-beak.png" alt="" className="h-7 w-auto object-contain" draggable="false" />
-              <span className="font-display text-lg font-bold text-zinc-900 tracking-tight">Noxdock</span>
+              <img src="/brand/noxdock.png" alt="Noxdock" className="h-6 w-auto object-contain nx-logo" draggable="false" />
             </div>
             <AnimatePresence mode="wait" initial={false}>{children}</AnimatePresence>
           </div>

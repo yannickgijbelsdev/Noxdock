@@ -279,3 +279,6 @@ button:not(:disabled):active { transform: scale(0.97); }
 .nx-flow .react-flow__node { cursor: grab; }
 .nx-flow .react-flow__handle { transition: transform .12s; }
 .nx-flow .react-flow__handle:hover { transform: scale(1.35); }
+
+/* Noxdock logo: black on light, white in dark mode */
+.theme-dark .nx-logo { filter: invert(1); }

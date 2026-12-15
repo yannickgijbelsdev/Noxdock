@@ -56,7 +56,7 @@ function LogoTile() {
   const dot = shownStatus(p.status, auto).dot;
   return (
     <div className="relative w-[46px] h-[46px] rounded-[15px] flex items-center justify-center bg-white clara-logo-tile" data-testid="rail-logo">
-      <img src="/koodh-beak.png" alt="" className="w-7 h-7 object-contain" draggable="false" />
+      <img src="/brand/noxdock-mark.png" alt="Noxdock" className="w-[22px] h-[22px] object-contain nx-logo" draggable="false" />
       <span className={`absolute -right-1 -bottom-1 w-4 h-4 rounded-full ${dot} ring-2 ring-white`} />
     </div>
   );
@@ -115,9 +115,7 @@ export default function Layout() {
               <Menu className="w-5 h-5" />
             </button>
             <button onClick={() => navigate('/')} className="flex items-center gap-3 hover:opacity-80 transition-opacity shrink-0" aria-label="Noxdock — queue">
-              <img src="/koodh-beak.png" alt="" className="h-7 w-auto object-contain" draggable="false" />
-              <span className="h-6 w-px bg-zinc-200" />
-              <span className="font-display font-bold text-zinc-900 text-[20px] leading-none whitespace-nowrap tracking-tight">Noxdock</span>
+              <img src="/brand/noxdock.png" alt="Noxdock" className="h-[22px] w-auto object-contain nx-logo" draggable="false" />
             </button>
             {current && (
               <span className="hidden sm:flex items-center gap-3 ml-3 min-w-0" data-queue-hide>
@@ -142,8 +140,7 @@ export default function Layout() {
           <div className="p-5 h-full flex flex-col">
             <div className="flex justify-between items-center mb-6">
               <div className="flex items-center gap-3">
-                <img src="/koodh-beak.png" alt="" className="h-7 w-auto" />
-                <span className="font-display font-bold text-zinc-900 text-lg">Noxdock</span>
+                <img src="/brand/noxdock.png" alt="Noxdock" className="h-5 w-auto nx-logo" draggable="false" />
               </div>
               <button onClick={() => setMobileOpen(false)} className="text-zinc-400 hover:text-zinc-700" aria-label="Close menu"><X className="w-5 h-5" /></button>
             </div>
