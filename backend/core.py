@@ -134,7 +134,8 @@ def public_staff(s: dict) -> dict:
             "avatar_color": s.get("avatar_color", "#7380b6"), "presence": presence_of(s), "disabled": bool(s.get("disabled")),
             "totp_enabled": bool(s.get("totp_enabled")), "created_at": s.get("created_at"),
             "platforms": s.get("platforms") or [], "links": s.get("links") or {}, "dev_mode": bool(s.get("dev_mode")),
-            "manager": is_manager(s), "calendar_email": s.get("calendar_email") or "", "calendar_off": bool(s.get("calendar_off"))}
+            "manager": is_manager(s),
+            "avatar": f"/api/avatar/{s['id']}?v={s['avatar_hash']}" if s.get("avatar_file") and s.get("avatar_hash") else None, "calendar_email": s.get("calendar_email") or "", "calendar_off": bool(s.get("calendar_off"))}
 
 
 # Same statuses as Clara: what you choose. "In a call" and "Signed in, not active" go on top automatically,

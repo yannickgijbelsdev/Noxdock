@@ -55,7 +55,8 @@ function useSince(iso) {
   return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
 }
 
-function Avatar({ p, size = 'w-7 h-7' }) {
+function Avatar({ p, size = 'w-7 h-7', photos }) {
+  if (photos && p.avatar) return <img src={p.avatar} alt="" className={`${size} rounded-full object-cover`} />;
   return (
     <span className={`${size} rounded-full inline-flex items-center justify-center text-white text-[11px] font-semibold`} style={{ background: p.avatar_color || '#7380b6' }}>
       {(p.name || '?').charAt(0).toUpperCase()}
@@ -63,7 +64,7 @@ function Avatar({ p, size = 'w-7 h-7' }) {
   );
 }
 
-export default function KoodhQueueBar({ load, open }) {
+export default function KoodhQueueBar({ load, open, photos = false }) {
   const [data, setData] = useState(null);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return false; } });
   const [list, setList] = useState(false);
@@ -132,7 +133,7 @@ export default function KoodhQueueBar({ load, open }) {
             <div className="min-w-0 flex-1 hidden lg:flex items-center justify-end">
               {on.length > 0 ? (
                 <div className="flex items-center -space-x-1.5" data-testid="support-queue-bar-colleagues">
-                  {on.slice(0, 5).map((p) => <span key={p.id} title={`${p.name} · ${LABEL[p.status]}`} className="ring-2 ring-white rounded-full"><Avatar p={p} /></span>)}
+                  {on.slice(0, 5).map((p) => <span key={p.id} title={`${p.name} · ${LABEL[p.status]}`} className="ring-2 ring-white rounded-full"><Avatar p={p} photos={photos} /></span>)}
                   {on.length > 5 && <span className="ml-2 text-[11px] text-zinc-400">+{on.length - 5}</span>}
                 </div>
               ) : <span className="text-[11px] text-zinc-400 truncate">No colleagues on</span>}
@@ -171,7 +172,7 @@ export default function KoodhQueueBar({ load, open }) {
                 <ul className="px-3 pb-1 divide-y divide-zinc-100">
                   {colleagues.map((p) => (
                     <li key={p.id} className="flex items-center gap-3 py-2">
-                      <span className="relative"><Avatar p={p} size="w-8 h-8" /><span className={`absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${p.connected ? DOT[p.status] : 'bg-zinc-300'}`} /></span>
+                      <span className="relative"><Avatar p={p} size="w-8 h-8" photos={photos} /><span className={`absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${p.connected ? DOT[p.status] : 'bg-zinc-300'}`} /></span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-[13px] text-zinc-900 truncate">{p.name}</span>
                         <span className="block text-[11px] text-zinc-400">{p.connected ? LABEL[p.status] : 'Offline'}</span>

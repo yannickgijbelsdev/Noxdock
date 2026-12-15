@@ -86,7 +86,7 @@ export default function QueuePage() {
                 const pr = teamStatus(s);
                 return (
                   <li key={s.id} className={`flex items-center gap-3 rounded-2xl px-2 py-1.5 ${s.connected ? '' : 'opacity-60'}`}>
-                    <span className="relative"><Avatar name={s.name} color={s.avatar_color} /><span className={`absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full ring-2 ring-white ${pr.dot}`} /></span>
+                    <span className="relative"><Avatar name={s.name} color={s.avatar_color} src={s.avatar} /><span className={`absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full ring-2 ring-white ${pr.dot}`} /></span>
                     <span className="flex-1 min-w-0 text-[13px] text-zinc-800 truncate">{s.name}{s.id === staff?.id ? ' (you)' : ''}</span>
                     <span className="text-[11.5px] text-zinc-400">{pr.label}</span>
                   </li>

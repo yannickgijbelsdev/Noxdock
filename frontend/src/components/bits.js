@@ -22,7 +22,8 @@ export function PlatformPill({ platform, name }) {
   return <Pill tone={PLATFORM_TONE[platform] || 'zinc'}>{PLATFORM_LABEL[platform] || name || platform}</Pill>;
 }
 
-export function Avatar({ name, color, size = 'w-8 h-8 text-[12px]' }) {
+export function Avatar({ name, color, size = 'w-8 h-8 text-[12px]', src }) {
+  if (src) return <img src={src} alt="" className={`${size} shrink-0 rounded-full object-cover bg-zinc-100`} />;
   return (
     <span className={`${size} shrink-0 rounded-full flex items-center justify-center text-white font-semibold`} style={{ background: color || '#7380b6' }}>
       {(name || '?').trim().charAt(0).toUpperCase()}

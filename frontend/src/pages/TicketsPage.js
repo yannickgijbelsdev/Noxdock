@@ -204,7 +204,7 @@ export function TicketDetail({ id, onChanged }) {
             if (m.by_kind === 'system') return <p key={m.id} className="text-center text-[11.5px] text-zinc-400">{m.text}</p>;
             return (
               <div key={m.id} className={`flex gap-2.5 ${mineSide ? 'flex-row-reverse' : ''}`}>
-                <Avatar name={m.by_name} color={mineSide ? '#7380b6' : '#94a3b8'} />
+                <Avatar name={m.by_name} color={mineSide ? '#7380b6' : '#94a3b8'} src={mineSide ? colleagues.find((x) => x.id === m.by_id)?.avatar : undefined} />
                 <div className={`max-w-[78%] ${mineSide ? 'items-end' : 'items-start'} flex flex-col`}>
                   <p className="text-[11px] text-zinc-400 mb-1">{m.by_name}{m.internal ? ' · internal note' : ''} · {ago(m.at)}</p>
                   <div className={`rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap break-words ${m.internal ? 'bg-amber-100 text-amber-900 border border-amber-200' : mineSide ? 'bg-[#7380b6] text-white' : 'bg-white text-zinc-800 border border-zinc-100'}`}>

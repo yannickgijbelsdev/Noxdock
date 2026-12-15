@@ -462,3 +462,38 @@ def test_outlook_meeting_means_in_a_meeting_and_nothing_rings(monkeypatch):
     cal = c.get("/api/me/calendar").json()
     assert len(cal["events"]) == 2 and cal["now"]["subject"] == "Overleg"
     assert me["id"] in asyncio.run(mail.in_meeting_ids())
+
+
+def test_profile_photo_is_kept_in_noxdock_and_handed_to_linked_platforms(monkeypatch):
+    import io
+    import sync
+    from PIL import Image
+    sent = []
+
+    async def fake_post(p, payload):
+        sent.append((p["id"], payload))
+        return None
+    monkeypatch.setattr(sync, "_post", fake_post)
+    c = setup_owner()
+    secret = add_platform(c)
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 800), (115, 128, 182)).save(buf, format="PNG")
+    assert c.post("/api/me/avatar", files={"file": ("x.txt", b"not a picture", "text/plain")}).status_code == 415
+    r = c.post("/api/me/avatar", files={"file": ("me.png", buf.getvalue(), "image/png")})
+    assert r.status_code == 200 and r.json()["avatar"].startswith(f"/api/avatar/{me['id']}?v=")
+    img = c.get(f"/api/avatar/{me['id']}")
+    assert img.status_code == 200 and Image.open(io.BytesIO(img.content)).size == (512, 512)   # square, 512 px
+    c.patch(f"/api/staff/{me['id']}", json={"links": {"clara": "yannick@koodh.com"}})
+    import asyncio
+    asyncio.run(sync.push([me["id"]]))
+    row = dict(sent)["clara"]["staff"][0]
+    assert row["avatar_hash"] and len(row["avatar_hash"]) == 16
+    got = signed(c, secret, "POST", "/api/integrations/avatar", body=json.dumps({"email": "yannick@koodh.com", "size": 128}).encode()).json()["avatar"]
+    import base64
+    assert got["hash"] == row["avatar_hash"] and Image.open(io.BytesIO(base64.b64decode(got["data"]))).size == (128, 128)
+    assert signed(c, secret, "POST", "/api/integrations/avatar", body=json.dumps({"email": "x@y.be"}).encode()).json() == {"avatar": None}
+    c.delete("/api/me/avatar")
+    me2 = c.get("/api/auth/me").json()
+    assert me2.get("staff", me2)["avatar"] is None

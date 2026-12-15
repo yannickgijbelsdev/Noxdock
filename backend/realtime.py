@@ -74,13 +74,14 @@ class Hub:
     async def queue_snapshot(self) -> dict:
         chats = await C.db().chats.find({"status": "waiting"}, {"_id": 0, "messages": 0}).sort("created_at", 1).to_list(50)
         calls = await C.db().calls.find({"status": "ringing"}, {"_id": 0}).sort("created_at", 1).to_list(50)
-        staff = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "presence": 1, "avatar_color": 1}).to_list(200)
+        staff = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "presence": 1, "avatar_color": 1, "avatar_file": 1, "avatar_hash": 1}).to_list(200)
         in_call = {c["agent_id"] for c in await C.db().calls.find({"status": "active"}, {"_id": 0, "agent_id": 1}).to_list(200) if c.get("agent_id")}
         from mail import in_meeting_ids
         meeting = await in_meeting_ids()
         for s in staff:
             s["presence"] = C.presence_of(s)
             s["connected"] = bool(self.staff.get(s["id"]))
+            s["avatar"] = f"/api/avatar/{s['id']}?v={s['avatar_hash']}" if s.pop("avatar_file", None) and s.get("avatar_hash") else None
             # automatic, on top of the chosen status — the same as in Clara
             s["auto"] = ("in_call" if s["id"] in in_call else "in_meeting" if s["id"] in meeting
                          else "idle" if s["connected"] and s["id"] in self.idle else None)

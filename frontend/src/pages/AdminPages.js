@@ -57,7 +57,7 @@ export function StaffPage() {
               const pr = PRESENCE[s.presence?.status] || PRESENCE.offline;
               return (
                 <li key={s.id} className={`py-3 flex items-center gap-3 flex-wrap ${s.disabled ? 'opacity-50' : ''}`}>
-                  <span className="relative"><Avatar name={s.name} color={s.avatar_color} size="w-10 h-10 text-[14px]" /><span className={`absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full ring-2 ring-white ${pr.dot}`} /></span>
+                  <span className="relative"><Avatar name={s.name} color={s.avatar_color} size="w-10 h-10 text-[14px]" src={s.avatar} /><span className={`absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full ring-2 ring-white ${pr.dot}`} /></span>
                   <div className="flex-1 min-w-[200px]">
                     <p className="text-[14px] font-medium text-zinc-900">{s.name}{s.id === me?.id ? ' (you)' : ''}</p>
                     <p className="text-[12px] text-zinc-500">{s.email} · {pr.label}{!s.totp_enabled ? ' · 2FA not set up yet' : ''}</p>
@@ -66,6 +66,17 @@ export function StaffPage() {
                       {s.dev_mode && <Pill tone="violet"><Code className="w-3 h-3" />Dev mode</Pill>}
                     </div>
                   </div>
+                  {(!s.manager || me?.manager) && s.id !== me?.id && (
+                    <label className={`${softBtn} cursor-pointer`} title="Profile photo — the same on Clara, Campaigns and VDC">
+                      Photo
+                      <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
+                        const f = e.target.files?.[0]; e.target.value = '';
+                        if (!f) return;
+                        const fd = new FormData(); fd.append('file', f);
+                        try { await api.post(`/staff/${s.id}/avatar`, fd); toast.success(`Photo of ${s.name} changed everywhere`); load(); } catch (err) { toast.error(errText(err)); }
+                      }} />
+                    </label>
+                  )}
                   {(!s.manager || me?.manager) && <button type="button" className={softBtn} onClick={() => setAcc({ ...s, links: { ...(s.links || {}) } })} data-testid={`accounts-${s.id}`}><Link2 className="w-4 h-4" />Accounts</button>}
                   {s.manager ? <Pill tone="violet" className="h-9 px-4 text-[12.5px]">Manager · can do everything</Pill> : (
                   <Select value={s.role} onValueChange={(v) => patch(s.id, { role: v }, 'Role changed')} disabled={s.id === me?.id}>

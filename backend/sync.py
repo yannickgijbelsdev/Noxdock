@@ -38,7 +38,8 @@ def entry(s: dict, pid: str) -> dict:
     p = C.presence_of(s)
     return {"email": (s.get("links") or {}).get(pid, ""), "name": s.get("name", ""), "linked": not s.get("disabled"),
             "status": p["status"], "since": p.get("since"), "focus_until": p["focus"].get("until") if p["status"] == "focus" else None,
-            "dev_mode": bool(s.get("dev_mode")) and not s.get("disabled")}
+            "dev_mode": bool(s.get("dev_mode")) and not s.get("disabled"),
+            "avatar_hash": s.get("avatar_hash") if s.get("avatar_file") else None}
 
 
 async def _post(p: dict, payload: dict) -> Optional[str]:
@@ -192,9 +193,11 @@ async def queue_bar(staff: dict) -> dict:
     d = C.db()
     tickets = await d.tickets.find({"status": {"$in": ACTIVE}}, TICKET_FIELDS).sort([("unread_staff", -1), ("updated_at", -1)]).to_list(30)
     colleagues = []
-    for s in await d.staff.find({"disabled": {"$ne": True}, "id": {"$ne": staff["id"]}}, {"_id": 0, "id": 1, "name": 1, "avatar_color": 1, "presence": 1}).to_list(100):
+    for s in await d.staff.find({"disabled": {"$ne": True}, "id": {"$ne": staff["id"]}}, {"_id": 0, "id": 1, "name": 1, "avatar_color": 1, "presence": 1,
+                                                                                         "avatar_file": 1, "avatar_hash": 1}).to_list(100):
         sp = C.presence_of(s)
         colleagues.append({"id": s["id"], "name": s.get("name", ""), "avatar_color": s.get("avatar_color"), "status": sp["status"],
+                           "avatar": f"/api/avatar/{s['id']}?v={s['avatar_hash']}" if s.get("avatar_file") and s.get("avatar_hash") else None,
                            "since": sp.get("since"), "connected": bool(hub.staff.get(s["id"]))})
     return {
         "me": {"id": staff["id"], "name": staff.get("name", ""), "status": p["status"], "since": p.get("since"),

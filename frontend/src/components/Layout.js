@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { api, errText } from '../lib/api';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks,
+  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -51,13 +52,17 @@ function LogoTile() {
 }
 
 export default function Layout() {
-  const { staff, logout } = useAuth();
+  const { staff, setStaff, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [theme, , themeMode] = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const photoInput = useRef(null);
+  const removePhoto = async () => {
+    try { await api.delete('/me/avatar'); setStaff((x) => ({ ...x, avatar: null })); toast.success('Photo removed everywhere'); } catch (err) { toast.error(errText(err)); }
+  };
   const [presence, , auto] = usePresence();
   const shown = shownStatus(presence.status, auto);
   const [routeLoading, setRouteLoading] = useState(false);
@@ -149,15 +154,25 @@ export default function Layout() {
           <PresenceMenu closeMenu={() => setMenuOpen(false)} />
           <DropdownMenuSeparator className="bg-zinc-100" />
           <div className="px-3 py-2.5 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold" style={{ background: staff?.avatar_color || '#0f172a' }}>
-              {(staff?.name || 'N').charAt(0).toUpperCase()}
-            </div>
+            {staff?.avatar ? <img src={staff.avatar} alt="" className="w-10 h-10 rounded-full object-cover" /> : (
+              <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold" style={{ background: staff?.avatar_color || '#0f172a' }}>
+                {(staff?.name || 'N').charAt(0).toUpperCase()}
+              </div>
+            )}
             <div className="min-w-0">
               <p className="text-sm font-medium text-zinc-900 truncate">{staff?.name}</p>
               <p className="text-xs text-zinc-400 truncate">{staff?.email} · {staff?.role}</p>
             </div>
           </div>
           <DropdownMenuSeparator className="bg-zinc-100" />
+          <DropdownMenuItem onSelect={(e) => { e.preventDefault(); photoInput.current?.click(); }} className="cursor-pointer rounded-xl text-zinc-600 focus:text-zinc-900 focus:bg-zinc-100" data-testid="change-photo">
+            <Camera className="w-4 h-4 mr-2" /><span className="flex-1">Profile photo</span><span className="text-xs text-zinc-400 ml-3">Clara · Campaigns · VDC</span>
+          </DropdownMenuItem>
+          {staff?.avatar && (
+            <DropdownMenuItem onClick={removePhoto} className="cursor-pointer rounded-xl text-zinc-600 focus:text-zinc-900 focus:bg-zinc-100">
+              <X className="w-4 h-4 mr-2" /> Remove photo
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={() => setPwOpen(true)} className="cursor-pointer rounded-xl text-zinc-600 focus:text-zinc-900 focus:bg-zinc-100">
             <KeyRound className="w-4 h-4 mr-2" /> Change password
           </DropdownMenuItem>
@@ -172,7 +187,14 @@ export default function Layout() {
         </ProfileDock>
         <PasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
         <PresenceHost />
-        <KoodhQueueBar load={loadBar} open={(path) => navigate(path === '/' ? '/' : path)} />
+        <input ref={photoInput} type="file" accept="image/*" className="hidden" data-testid="photo-input" onChange={async (e) => {
+          const f = e.target.files?.[0]; e.target.value = '';
+          if (!f) return;
+          const fd = new FormData(); fd.append('file', f);
+          try { const { data } = await api.post('/me/avatar', fd); setStaff((x) => ({ ...x, avatar: data.avatar })); toast.success('Photo changed — Clara, Campaigns and VDC follow'); }
+          catch (err) { toast.error(errText(err)); }
+        }} />
+        <KoodhQueueBar photos load={loadBar} open={(path) => navigate(path === '/' ? '/' : path)} />
       </div>
     </TooltipProvider>
   );
