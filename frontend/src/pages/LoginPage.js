@@ -10,7 +10,7 @@ import { api, errText } from '../lib/api';
 
 // Same layout as the Clara and VDC login: rotating brand panel left, form right.
 const HIGHLIGHTS = [
-  { title: 'One queue for Koodh Support.', text: 'Tickets from Clara, Clara Campaigns and VDC land in one place.' },
+  { title: 'One queue for every platform.', text: 'Tickets from Clara, Clara Campaigns and VDC land in one place.' },
   { title: 'Pick up, live.', text: 'Customers chat or call you straight from Clara — in the browser.' },
   { title: 'Rights only when needed.', text: 'Admin rights on a customer for as long as their ticket is open. Logged, every step.' },
   { title: 'Locked down.', text: 'Only over KOODH AUTH VPN, with your own account and mandatory 2FA.' },
