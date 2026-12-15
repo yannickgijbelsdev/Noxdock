@@ -316,6 +316,8 @@ async def add_customer(body: CustomerIn, request: Request):
             c["odoo_error"] = str(e)       # the customer is kept; "Send to Odoo" tries again
     await C.db().customers.insert_one(dict(c))
     await C.audit(staff, "customer.added", c["name"], odoo_partner_id=c["odoo_partner_id"])
+    import flows
+    flows.fire_later("customer_created", {"customer": _public_customer(c), "by": staff["name"]})
     return _public_customer(c)
 
 
@@ -557,6 +559,12 @@ async def apply_rules() -> dict:
                     await _mark(c["id"], svc["id"], paused_by_rule=False)
                     made["resumed"] += 1
             continue
+        oldest = min(late, key=lambda i: i.get("due") or "")
+        if not await C.db().flow_events.find_one({"_id": f"late:{c['id']}:{oldest['odoo_id']}"}):
+            await C.db().flow_events.insert_one({"_id": f"late:{c['id']}:{oldest['odoo_id']}", "at": C.iso()})
+            import flows
+            flows.fire_later("invoice_late", {"customer": _public_customer(c), "invoice": {k: oldest.get(k) for k in ("number", "date", "due", "total", "open")},
+                                              "days_late": worst, "late_total": payment["late"]})
         for rule in [r for r in rules if worst >= r["days"]]:
             key = f"{c['id']}:{rule['id']}:{min(i['odoo_id'] for i in late)}"
             if await C.db().billing_actions.find_one({"key": key}):

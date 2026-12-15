@@ -271,3 +271,11 @@ button:not(:disabled):active { transform: scale(0.97); }
 
 /* Koodh Support Queue bar on top: make room in the header */
 .clara-queue-on [data-queue-hide] { opacity: 0; pointer-events: none; }
+
+/* Flows canvas */
+.nx-flow .react-flow__controls { border-radius: 14px; overflow: hidden; box-shadow: 0 8px 24px -12px rgba(15,23,42,.35); }
+.nx-flow .react-flow__minimap { border-radius: 14px; overflow: hidden; }
+.nx-flow .react-flow__edge.selected .react-flow__edge-path { stroke-width: 3.2 !important; }
+.nx-flow .react-flow__node { cursor: grab; }
+.nx-flow .react-flow__handle { transition: transform .12s; }
+.nx-flow .react-flow__handle:hover { transform: scale(1.35); }

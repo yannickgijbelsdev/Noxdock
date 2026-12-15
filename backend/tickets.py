@@ -79,6 +79,11 @@ async def create_ticket(*, subject: str, text: str, by: dict, customer: dict, ch
     t.pop("_id", None)
     from realtime import hub
     await hub.ticket_changed(t, "ticket.new")
+    import flows
+    flows.fire_later("ticket_created", {"ticket": {k: t.get(k) for k in ("id", "number", "subject", "status", "priority", "channel", "platform", "platform_name",
+                                                                         "tenant_id", "tenant_name", "customer_id", "customer_name", "customer_email",
+                                                                         "category_id", "category_name", "assigned_to", "assigned_name", "queue")},
+                                         "text": (t["messages"][0]["text"] if t.get("messages") else "")[:4000]})
     return t
 
 

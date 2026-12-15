@@ -725,3 +725,60 @@ def test_odoo_customers_products_invoices_and_payment_rules(monkeypatch):
     assert c.post("/api/odoo/sync").json()["actions"]["resumed"] == 1 and sent[-1] == ("site-bs", "active")
     full = c.get(f"/api/customers/{cust['id']}").json()
     assert full["payment"]["state"] == "paid" and full["services"][0]["status"] == "active" and full["invoices"][0]["number"] == "INV/2026/0118"
+
+
+# ── flows ─────────────────────────────────────────────────────────────────
+def test_flows_wires_conditions_tools_and_approval(monkeypatch):
+    import mcp_client as M
+    import flows
+    calls = []
+
+    async def fake_open(self):
+        return {}
+
+    async def fake_tools(self):
+        return [{"name": "get_backup_status", "description": "Backups"}, {"name": "start_maintenance", "description": "Maintenance on"}]
+
+    async def fake_call(self, name, args):
+        calls.append((name, args))
+        return {"content": [{"type": "text", "text": json.dumps({"ok": False, "last": "2 days ago"}) if name == "get_backup_status" else "maintenance on"}]}
+    monkeypatch.setattr(M.Session, "open", fake_open)
+    monkeypatch.setattr(M.Session, "tools", fake_tools)
+    monkeypatch.setattr(M.Session, "call", fake_call)
+    c = setup_owner()
+    secret = add_platform(c)
+    con = c.post("/api/connectors", json={"name": "VDC", "url": "http://vdc-backend:8001/api/mcp", "token": "t"}).json()
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    # a loop is refused
+    loop = {"name": "Kapot", "nodes": [{"id": "t", "type": "trigger", "data": {"event": "manual"}}, {"id": "a", "type": "wait"}, {"id": "b", "type": "wait"}],
+            "edges": [{"source": "t", "target": "a"}, {"source": "a", "target": "b"}, {"source": "b", "target": "a"}]}
+    assert c.post("/api/flows", json=loop).status_code == 400
+    flow = {"name": "Backups bewaken", "enabled": True, "nodes": [
+        {"id": "t", "type": "trigger", "position": {"x": 0, "y": 0}, "data": {"event": "ticket_created"}},
+        {"id": "b", "type": "mcp_tool", "data": {"label": "backup", "connector_id": con["id"], "connector_name": "VDC", "tool": "get_backup_status", "args": {"app": "{{trigger.ticket.tenant_id}}"}}},
+        {"id": "if", "type": "condition", "data": {"left": "{{steps.backup.data.ok}}", "op": "equals", "right": "false"}},
+        {"id": "task", "type": "task", "data": {"title": "Back-up van {{trigger.ticket.tenant_name}} mislukt", "notes": "Laatste: {{steps.backup.data.last}}"}},
+        {"id": "m", "type": "mcp_tool", "data": {"connector_id": con["id"], "connector_name": "VDC", "tool": "start_maintenance", "args": {"app": "{{trigger.ticket.tenant_id}}"}}},
+        {"id": "note", "type": "note", "data": {"text": "Alles in orde"}}],
+        "edges": [{"source": "t", "target": "b"}, {"source": "b", "target": "if"}, {"source": "if", "sourceHandle": "yes", "target": "task"},
+                  {"source": "task", "target": "m"}, {"source": "if", "sourceHandle": "no", "target": "note"}]}
+    f = c.post("/api/flows", json=flow).json()
+    assert f["trigger"]["event"] == "ticket_created"
+    # a new ticket starts it
+    w = widget(cust_token(secret))
+    w.post("/api/widget/tickets", json={"subject": "Site traag", "text": "help"})
+    import time as _t
+    for _ in range(50):
+        runs = c.get("/api/flow-runs", params={"flow": f["id"]}).json()["runs"]
+        if runs and runs[0]["status"] == "waiting_approval":
+            break
+        _t.sleep(0.05)
+    run = runs[0]
+    assert run["status"] == "waiting_approval"                              # start_maintenance is "ask"
+    assert calls == [("get_backup_status", {"app": "site1"})]
+    assert asyncio_run(core.db().tasks.find_one({"title": "Back-up van Radio X mislukt"}))["notes"] == "Laatste: 2 days ago"
+    assert c.post(f"/api/flow-runs/{run['id']}/decide", json={"approve": True}).status_code == 200
+    run = c.get(f"/api/flow-runs/{run['id']}").json()
+    assert run["status"] == "done" and calls[-1] == ("start_maintenance", {"app": "site1"})
+    assert not any(e.get("kind") == "note" for e in run["log"])              # the "no" branch did not run
+    assert flows.render("{{a.b}} en {{a.c}}", {"a": {"b": 1, "c": "x"}}) == "1 en x"

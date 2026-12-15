@@ -10,6 +10,7 @@ import VaultPage from './pages/VaultPage';
 import AgentPage from './pages/AgentPage';
 import CustomersPage from './pages/CustomersPage';
 import BillingPage from './pages/BillingPage';
+import FlowsPage from './pages/FlowsPage';
 import QueuePage from './pages/QueuePage';
 import TicketsPage from './pages/TicketsPage';
 import LivePage from './pages/LivePage';
@@ -52,6 +53,8 @@ export default function App() {
               <Route path="/customers" element={<CustomersPage />} />
               <Route path="/customers/:id" element={<CustomersPage />} />
               <Route path="/billing" element={<BillingPage />} />
+              <Route path="/flows" element={<FlowsPage />} />
+              <Route path="/flows/:id" element={<FlowsPage />} />
               <Route path="/announcements" element={<AnnouncementsPage />} />
               <Route path="/staff" element={<AdminOnly><StaffPage /></AdminOnly>} />
               <Route path="/platforms" element={<AdminOnly><PlatformsPage /></AdminOnly>} />

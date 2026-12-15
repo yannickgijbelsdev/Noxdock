@@ -56,6 +56,8 @@ import { ArrowsIn as PhArrowsInX } from '@phosphor-icons/react/dist/csr/ArrowsIn
 import { Password as PhPasswordX } from '@phosphor-icons/react/dist/csr/Password';
 import { Receipt as PhReceiptX } from '@phosphor-icons/react/dist/csr/Receipt';
 import { AddressBook as PhAddressBookX } from '@phosphor-icons/react/dist/csr/AddressBook';
+import { Lightning as PhLightningX } from '@phosphor-icons/react/dist/csr/Lightning';
+import { TreeStructure as PhTreeStructureX } from '@phosphor-icons/react/dist/csr/TreeStructure';
 import { Clock as PhClock } from '@phosphor-icons/react/dist/csr/Clock';
 import { CalendarBlank as PhCalendarBlank } from '@phosphor-icons/react/dist/csr/CalendarBlank';
 import { ClockCounterClockwise as PhClockCounterClockwise } from '@phosphor-icons/react/dist/csr/ClockCounterClockwise';
@@ -296,3 +298,5 @@ export const ArrowsIn = wrap(PhArrowsInX, 'ArrowsIn');
 export const Password = wrap(PhPasswordX, 'Password');
 export const Receipt = wrap(PhReceiptX, 'Receipt');
 export const AddressBook = wrap(PhAddressBookX, 'AddressBook');
+export const Lightning = wrap(PhLightningX, 'Lightning');
+export const FlowIcon = wrap(PhTreeStructureX, 'FlowIcon');
