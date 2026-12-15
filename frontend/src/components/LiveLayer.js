@@ -44,6 +44,10 @@ export default function LiveLayer() {
     }
     if (m.t === 'flow.notice') toast(`Flow · ${m.flow}`, { description: m.text, duration: 12000 });
     if (m.t === 'flow.approval') toast('A flow asks an admin’s OK', { description: `${m.flow} — ${m.tool}`, duration: 20000 });
+    if (m.t === 'quote.approval') {
+      const why = { new: 'waits for your approval', changed: 'changed in Odoo — approve again', sent_unapproved: 'was sent from Odoo WITHOUT your approval' }[m.why];
+      toast(`Quote ${m.quote} for ${m.customer} ${why}`, { description: m.by ? `Made by ${m.by}` : undefined, duration: 20000, action: { label: 'Review', onClick: () => navigate('/customers') } });
+    }
     if (m.t === 'customer.message') {
       toast(`${m.customer} replied (${m.thread})`, { description: m.text || undefined, duration: 15000, action: { label: 'Answer', onClick: () => navigate(`/customers/${m.customer_id}`) } });
     }

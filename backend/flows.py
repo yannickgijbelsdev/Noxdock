@@ -365,6 +365,25 @@ async def advance(run_id: str, decision: Optional[dict] = None):
                 nxt_handle = "out" if out.get("ok") else "error"
         elif kind == "odoo":
             args = _odoo_args(d, ctx)
+            if d.get("action") == "send_quote":
+                # every quote needs the Manager's approval; that approval is also the OK to send it
+                import quotes as Q
+                try:
+                    q = await Q._quote(args.get("quote_id") or "-")
+                except Q.QuoteError:
+                    q = None
+                if q and not Q.approved(q):
+                    await C.db().flow_runs.update_one({"id": run_id}, {"$set": {"status": "waiting_approval", "ctx": ctx, "queue": queue, "done": done, "steps": steps,
+                                                                            "pending": {"node": nid, "args": args, "kind": "manager_quote", "quote_id": q["id"], "asked_at": C.iso()}}})
+                    await _log(run_id, {"node": nid, "kind": "ask", "text": f"Waiting for the Manager to approve quote {q['name']} ({q.get('amount')} {q.get('currency', 'EUR')})"})
+                    return
+                if q:
+                    out = await _odoo(run_id, node, args, ctx)
+                    ctx["steps"][_key(node)] = out
+                    done.append(nid)
+                    queue = _after(f, nid, "out" if out.get("ok") else "error") + queue
+                    await C.db().flow_runs.update_one({"id": run_id}, {"$set": {"ctx": ctx, "queue": queue, "done": done, "steps": steps}})
+                    continue
             if d.get("action") in SENDS and not d.get("auto_send"):
                 await C.db().flow_runs.update_one({"id": run_id}, {"$set": {"status": "waiting_approval", "pending": {"node": nid, "args": args, "asked_at": C.iso()},
                                                                         "ctx": ctx, "queue": queue, "done": done, "steps": steps}})
@@ -570,9 +589,24 @@ class DecisionIn(BaseModel):
     approve: bool
 
 
+async def resume_after_manager(run_id: str, approve: bool, by: str):
+    """The Manager decided on the quote this run waits for."""
+    r = await C.db().flow_runs.update_one({"id": run_id, "status": "waiting_approval", "pending.decided": {"$ne": True}}, {"$set": {"pending.decided": True}})
+    if not r.modified_count:
+        return
+    decision = {"approve": approve, "by": f"{by} (Manager)"}
+    if os.environ.get("NOXDOCK_AGENT_INLINE") == "1":
+        await advance(run_id, decision)
+    else:
+        asyncio.get_event_loop().create_task(_safe(run_id, decision))
+
+
 @router.post("/flow-runs/{run_id}/decide")
 async def decide(run_id: str, body: DecisionIn, request: Request):
     admin = await C.require_admin(request)
+    run = await C.db().flow_runs.find_one({"id": run_id}, {"_id": 0, "pending": 1})
+    if ((run or {}).get("pending") or {}).get("kind") == "manager_quote":
+        raise HTTPException(409, "This waits for the Manager to approve the quote (on the customer)")
     r = await C.db().flow_runs.update_one({"id": run_id, "status": "waiting_approval", "pending.decided": {"$ne": True}}, {"$set": {"pending.decided": True}})
     if not r.modified_count:
         raise HTTPException(409, "Nothing to decide (anymore)")

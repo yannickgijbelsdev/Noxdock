@@ -203,7 +203,9 @@ async def nav_counts(request: Request):
             "/tasks": {"count": await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": "todo"}),
                        "tone": "danger" if await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": {"$in": ["todo", "doing"]},
                                                                                "due_at": {"$ne": None, "$lt": C.iso()}}) else None},
-            "/customers": {"count": await C.db().customer_messages.count_documents({"unread": True}), "tone": "warn"}}
+            "/customers": {"count": await C.db().customer_messages.count_documents({"unread": True})
+                           + (await C.db().quotes.count_documents({"approval.state": "pending", "state": {"$in": ["draft", "sent"]}}) if C.is_manager(staff) else 0),
+                           "tone": "warn"}}
     return {k: v for k, v in out.items() if C.can(staff, k.strip("/"))}
 
 

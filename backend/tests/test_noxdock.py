@@ -926,25 +926,48 @@ def test_flow_quote_send_signature_reply_and_invoice(monkeypatch):
     run = [r for r in c.get("/api/flow-runs").json()["runs"] if r["flow_name"] == "Nieuwe klant → offerte"][0]
     assert run["status"] == "waiting_approval" and sent == []
     q = c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]
-    assert q["name"] == "S00300" and q["amount"] == 270.0 and q["state"] == "draft" and q["validity"]
-    assert c.post(f"/api/flow-runs/{run['id']}/decide", json={"approve": True}).status_code == 200
-    assert sent == [("sale.order", 300)]
+    assert q["name"] == "S00300" and q["amount"] == 270.0 and q["state"] == "draft" and q["validity"] and q["approval"]["state"] == "pending"
+    # every quote waits for the Manager — not an admin's OK, not a send button
+    assert c.post(f"/api/flow-runs/{run['id']}/decide", json={"approve": True}).status_code == 409
+    assert "Manager" in c.post(f"/api/quotes/{q['id']}/send").json()["detail"] and sent == []
+    assert c.get("/api/nav").json()["/customers"]["count"] == 1
+    assert c.get("/api/quotes", params={"approval": "pending"}).json()["quotes"][0]["id"] == q["id"]
+    sid = core.new_id()
+    asyncio_run(core.db().staff.insert_one({"id": sid, "name": "Chiel", "email": "chiel@koodh.com", "role": "admin", "totp_enabled": True, "created_at": core.iso()}))
+    asyncio_run(core.db().sessions.insert_one({"sid": "s-" + sid, "staff_id": sid, "active": True, "created_at": core.iso(), "seen_at": core.iso()}))
+    chiel = staff_client()
+    chiel.cookies.set(core.COOKIE, core.make_jwt({"typ": "session", "sub": sid, "sid": "s-" + sid}, 600))
+    assert chiel.post(f"/api/quotes/{q['id']}/approve", json={"approve": True}).status_code == 403      # an admin is not the Manager
+    r = c.post(f"/api/quotes/{q['id']}/approve", json={"approve": True, "comment": "OK"}).json()
+    assert r["flows"] == 1 and r["quote"]["approval"]["by"] == "Yannick Gijbels"
+    assert sent == [("sale.order", 300)]      # the waiting flow sent it right after the approval
     assert c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]["state"] == "sent"
 
+    # changed in Odoo after the approval: the Manager has to approve again
+    orders[300]["amount_total"] = 300.0
+    asyncio_run(quotes.follow_all())
+    q = c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]
+    assert q["approval"]["state"] == "pending" and "Changed in Odoo" in q["approval"]["reason"]
+    c.post(f"/api/quotes/{q['id']}/approve", json={"approve": True})
+    # a quote made by hand in Noxdock waits too
+    q2 = c.post(f"/api/customers/{cust['id']}/quotes", json={"products": [{"odoo_id": 11, "qty": 1}]}).json()
+    assert q2["approval"]["state"] == "pending"
+    assert c.post(f"/api/quotes/{q2['id']}/approve", json={"approve": False, "comment": "Te goedkoop"}).json()["quote"]["approval"]["state"] == "refused"
+    assert c.post(f"/api/quotes/{q2['id']}/send").status_code == 409
     # the customer replies by e-mail with an attachment, then signs in the portal
     atts[81] = {"name": "vraag.pdf", "mimetype": "application/pdf", "data": b"%PDF-1.4 vraag"}
     msgs.append({"id": 61, "res_id": 300, "date": "2026-12-15 10:00:00", "author_id": [901, "Els Smets"], "body": "<p>Mag het <b>ook</b> jaarlijks?</p>",
                  "attachment_ids": [81]})
     asyncio_run(quotes.follow_all())
-    q = c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]
+    q = next(x for x in c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"] if x["name"] == "S00300")
     assert q["messages"][0]["text"] == "Mag het ook jaarlijks?" and q["messages"][0]["author"] == "Els Smets"
     assert c.get(f"/api/customer-files/{q['messages'][0]['files'][0]['id']}").content == b"%PDF-1.4 vraag"
     asyncio_run(quotes.follow_all())          # no double reply
-    assert len(c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]["messages"]) == 1
+    assert len(next(x for x in c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"] if x["name"] == "S00300")["messages"]) == 1
     orders[300].update(state="sale", signed_by="Els Smets", signed_on="2026-12-15 11:00:00", signature=b64.b64encode(b"\x89PNG sig").decode())
     atts[82] = {"name": "S00300 getekend.pdf", "mimetype": "application/pdf", "data": b"%PDF-1.4 getekend", "res_id": 300}
     asyncio_run(quotes.follow_all())
-    q = c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"][0]
+    q = next(x for x in c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"] if x["name"] == "S00300")
     assert q["state"] == "signed" and q["signed_by"] == "Els Smets"
     pdf = next(f for f in q["files"] if f["kind"] == "signed_pdf")
     assert c.get(f"/api/customer-files/{pdf['id']}").content == b"%PDF-1.4 getekend"

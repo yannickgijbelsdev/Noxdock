@@ -64,7 +64,7 @@ function CustomerForm({ value, onClose, onSaved }) {
               <div className="flex gap-2">
                 <input className={`${field} bg-white`} value={f.vat} onChange={(e) => { setF({ ...f, vat: e.target.value }); setLook(null); }} onBlur={lookup}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); lookup(); } }} placeholder="BE0123456789" data-testid="customer-vat" />
-                <button type="button" className={`${softBtn} bg-white`} onClick={lookup} disabled={look?.busy}>{look?.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}Look up</button>
+                <button type="button" className={`${softBtn} bg-white whitespace-nowrap shrink-0`} onClick={lookup} disabled={look?.busy}>{look?.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}Look up</button>
               </div>
               {look?.error && <p className="mt-1.5 text-[12px] text-red-600">{look.error}</p>}
               {look && !look.busy && !look.error && (
@@ -238,7 +238,7 @@ function Detail({ id }) {
           </ul>
         )}
       </div>
-      <Quotes customerId={c.id} />
+      <Quotes customerId={c.id} customer={c} />
       <Conversation customer={c} />
       <div className="grid lg:grid-cols-2 gap-5">
         <div className={card}>
@@ -357,15 +357,89 @@ function Conversation({ customer }) {
 }
 
 /* Quotes made in Odoo by Noxdock (flows): state, the customer's replies, the signed PDF. */
-function Quotes({ customerId }) {
+export function ApprovalPill({ q }) {
+  const a = q.approval || {};
+  if (q.state === 'signed' || q.state === 'cancelled') return null;
+  if (a.state === 'approved') return <Pill tone="green">Approved by {a.by}</Pill>;
+  if (a.state === 'refused') return <Pill tone="red">Refused by {a.by}{a.comment ? `: ${a.comment}` : ''}</Pill>;
+  return <Pill tone="amber">Waiting for the Manager{a.reason ? ' — changed in Odoo' : ''}</Pill>;
+}
+
+/* The Manager's buttons — and Send for everyone once a quote is approved. */
+export function QuoteActions({ q, onDone }) {
+  const { staff } = useAuth();
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  if (q.state === 'signed' || q.state === 'cancelled') return null;
+  const decide = async (approve, send = false) => {
+    let comment = '';
+    if (!approve) { comment = window.prompt(`Why is ${q.name} refused? (the colleague sees this)`) ?? null; if (comment === null) return; }
+    else if (!(await confirm({ title: `Approve ${q.name}?`, description: `${q.customer_name} · ${eur(q.amount)} incl. VAT${send ? ' — and send it to the customer now' : ''}.`, confirmLabel: send ? 'Approve and send' : 'Approve' }))) return;
+    setBusy(true);
+    try { const { data } = await api.post(`/quotes/${q.id}/approve`, { approve, comment, send }); toast.success(approve ? (data.flows ? 'Approved — the flow sends it' : data.sent ? 'Approved and sent' : 'Approved') : 'Refused'); onDone?.(); }
+    catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
+  };
+  const send = async () => {
+    if (!(await confirm({ title: `Send ${q.name} to ${q.customer_name}?`, description: 'Odoo e-mails the quote with the PDF and a link to sign online.', confirmLabel: 'Send' }))) return;
+    setBusy(true);
+    try { await api.post(`/quotes/${q.id}/send`); toast.success('Sent'); onDone?.(); } catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
+  };
+  const a = q.approval || {};
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {staff?.manager && a.state !== 'approved' && <>
+        <button type="button" disabled={busy} onClick={() => decide(true)} className="h-8 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[12px]" data-testid={`approve-${q.id}`}>Approve</button>
+        {q.state === 'draft' && <button type="button" disabled={busy} onClick={() => decide(true, true)} className="h-8 px-3 rounded-full bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-[12px]">Approve & send</button>}
+        {a.state !== 'refused' && <button type="button" disabled={busy} onClick={() => decide(false)} className="h-8 px-3 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-600 text-[12px]">Refuse</button>}
+      </>}
+      {a.state === 'approved' && q.state === 'draft' && <button type="button" disabled={busy} onClick={send} className="h-8 px-3 rounded-full bg-[#7380b6] hover:bg-[#5f6ca3] text-white text-[12px] inline-flex items-center gap-1"><Send className="w-3.5 h-3.5" />Send</button>}
+    </span>
+  );
+}
+
+function NewQuote({ customer, open, onClose, onDone }) {
+  const [f, setF] = useState({ products: [], validity_days: 30, note: '' });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) setF({ products: (customer.quote_products || []).map((p) => ({ ...p })), validity_days: 30, note: '' }); }, [open, customer]);
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const { data } = await api.post(`/customers/${customer.id}/quotes`, { products: f.products.map((p) => ({ odoo_id: p.odoo_id, qty: Number(p.qty) || 1 })), validity_days: f.validity_days, note: f.note });
+      toast.success(`${data.name} made in Odoo — waiting for the Manager's approval`); onDone(); onClose();
+    } catch (err) { toast.error(errText(err)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
+        <DialogHeader><DialogTitle className="font-display text-xl">Quote for {customer.name}</DialogTitle>
+          <DialogDescription className="text-zinc-500">Made in Odoo. The Manager approves it before it can go to the customer.</DialogDescription></DialogHeader>
+        <form onSubmit={save} className="space-y-3 mt-2">
+          <ProductPicker value={f.products} onChange={(v) => setF({ ...f, products: v })} testid="quote-products" />
+          <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Valid for (days)</span>
+            <input type="number" min={1} max={365} className={field} value={f.validity_days} onChange={(e) => setF({ ...f, validity_days: Number(e.target.value) })} /></label>
+          <textarea className="w-full rounded-2xl bg-zinc-100 px-3 py-2 text-[13px]" rows={3} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="Note on the quote (optional)" />
+          <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={onClose}>Cancel</button>
+            <button type="submit" className={primary} disabled={busy || !f.products.length} data-testid="quote-save"><Check className="w-4 h-4" />Make quote</button></div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Quotes({ customerId, customer }) {
   const [rows, setRows] = useState(null);
+  const [make, setMake] = useState(false);
   const load = useCallback(() => api.get(`/customers/${customerId}/quotes`).then(({ data }) => setRows(data.quotes)).catch(() => setRows([])), [customerId]);
   useEffect(() => { load(); }, [load]);
   useLive(useCallback((m) => { if (m.t?.startsWith('quote.') && m.customer_id === customerId) load(); }, [load, customerId]));
-  if (!rows || rows.length === 0) return null;
+  if (!rows) return null;
   return (
     <div className={card} data-testid="quotes">
-      <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 mb-2">Quotes<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
+      <div className="flex items-center mb-2"><p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 flex-1">Quotes<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
+        {customer?.odoo_partner_id && <button type="button" className={softBtn} onClick={() => setMake(true)} data-testid="quote-new"><Plus className="w-4 h-4" />Quote</button>}</div>
+      {customer && <NewQuote customer={customer} open={make} onClose={() => setMake(false)} onDone={load} />}
+      {rows.length === 0 && <p className="text-[13px] text-zinc-400 py-2">No quotes yet.</p>}
       <ul className="divide-y divide-zinc-100">
         {rows.map((q) => {
           const st = QSTATE[q.state] || QSTATE.draft;
@@ -376,12 +450,16 @@ function Quotes({ customerId }) {
                 <span className="flex-1 min-w-[160px] text-[12.5px] text-zinc-500 truncate">{q.lines.map((l) => `${l.qty} × ${l.name}`).join(', ')}</span>
                 <span className="text-[13px] tabular-nums text-zinc-900">{eur(q.amount)}</span>
                 <Pill tone={st[1]}>{st[0]}</Pill>
+                <ApprovalPill q={q} />
+                <QuoteActions q={q} onDone={load} />
                 <a href={`https://koodh.odoo.com/odoo/sales/${q.odoo_id}`} target="_blank" rel="noopener noreferrer" className="text-[12px] text-[#5f6ca3] hover:underline inline-flex items-center gap-1">Odoo<ExternalLink className="w-3 h-3" /></a>
               </div>
               <p className="text-[11.5px] text-zinc-400 mt-0.5">
                 Made {ago(q.created_at)} by {q.created_by}{q.sent_at ? ` · sent ${ago(q.sent_at)}` : ''}{q.validity ? ` · valid until ${q.validity}` : ''}
                 {q.signed_by ? ` · signed by ${q.signed_by} on ${dt(q.signed_on)}` : ''}
               </p>
+              {q.sent_unapproved && <p className="mt-1 text-[12px] text-red-600">Sent from Odoo without the Manager's approval.</p>}
+              {q.approval?.reason && q.approval.state === 'pending' && <p className="mt-1 text-[12px] text-amber-700">{q.approval.reason}</p>}
               {(q.files || []).length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{q.files.map((f) => <FileChip key={f.id} f={f} signed={f.kind === 'signed_pdf'} />)}</div>}
               {(q.messages || []).length > 0 && <p className="mt-1.5 text-[12px] text-zinc-500">{q.messages.length} {q.messages.length === 1 ? 'reply' : 'replies'} from the customer — in the conversation below.</p>}
             </li>
@@ -410,6 +488,32 @@ export function InvoiceList({ rows, showCustomer = false }) {
   );
 }
 
+function ToApprove() {
+  const { staff } = useAuth();
+  const [rows, setRows] = useState([]);
+  const load = useCallback(() => (staff?.manager ? api.get('/quotes', { params: { approval: 'pending' } }).then(({ data }) => setRows(data.quotes)).catch(() => {}) : Promise.resolve()), [staff?.manager]);
+  useEffect(() => { load(); }, [load]);
+  useLive(useCallback((m) => { if (m.t?.startsWith('quote.')) load(); }, [load]));
+  if (!staff?.manager || rows.length === 0) return null;
+  return (
+    <div className={`${card} mb-5 ring-1 ring-amber-200`} data-testid="to-approve">
+      <p className="text-[14px] font-semibold text-zinc-900 mb-1">Waiting for your approval</p>
+      <p className="text-[12px] text-zinc-500 mb-2">Every quote needs the Manager's OK before it can go to a customer.</p>
+      <ul className="divide-y divide-zinc-100">
+        {rows.map((q) => (
+          <li key={q.id} className="py-2.5 flex items-center gap-3 flex-wrap">
+            <span className="font-mono text-[12.5px] text-zinc-700">{q.name}</span>
+            <Link to={`/customers/${q.customer_id}`} className="text-[13px] font-medium text-zinc-900 hover:text-[#5f6ca3]">{q.customer_name}</Link>
+            <span className="flex-1 min-w-[160px] text-[12px] text-zinc-500 truncate">{q.lines.map((l) => `${l.qty} × ${l.name}`).join(', ')} · by {q.created_by}{q.approval?.reason ? ` · ${q.approval.reason}` : ''}</span>
+            <span className="text-[13px] tabular-nums">{eur(q.amount)}</span>
+            <QuoteActions q={q} onDone={load} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export default function CustomersPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -422,6 +526,7 @@ export default function CustomersPage() {
     <div data-testid="customers-page">
       <PageHeader title="Customers" subtitle="Koodh's customers — also in Odoo — with their platforms, services and invoices."
         actions={<button type="button" className={primary} onClick={() => setNewOpen({ ...blank })} data-testid="customer-new"><Plus className="w-4 h-4" />Customer</button>} />
+      <ToApprove />
       <div className="grid xl:grid-cols-[340px_minmax(0,1fr)] gap-5 items-start">
         <div className={`${card} p-3`}>
           <div className="relative px-1.5 pt-1.5 pb-2"><Search className="absolute left-5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />

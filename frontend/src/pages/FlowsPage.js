@@ -60,7 +60,7 @@ function summary(n) {
     case 'task': return d.title || 'Title of the task';
     case 'note': return d.text ? d.text.slice(0, 60) : 'Text of the note';
     case 'notify': return d.text ? d.text.slice(0, 60) : 'The message';
-    case 'odoo': return d.action ? ODOO_ACTIONS[d.action] + (['send_quote', 'send_invoice', 'message'].includes(d.action) ? (d.auto_send ? ' · automatic' : ' · after an OK') : '') : 'Pick what Odoo does';
+    case 'odoo': return d.action ? ODOO_ACTIONS[d.action] + (d.action === 'send_quote' ? " · after the Manager's OK" : ['send_invoice', 'message'].includes(d.action) ? (d.auto_send ? ' · automatic' : ' · after an OK') : '') : 'Pick what Odoo does';
     default: return '';
   }
 }
@@ -157,7 +157,8 @@ function OdooFields({ d, set, lbl, event }) {
       {(d.source || 'quote') === 'quote' && <>{lbl('Quote')}<input className={field} value={d.quote || ''} onChange={(e) => set({ quote: e.target.value })} placeholder="The flow's quote, or the signed one that started it" /></>}
       <label className="mt-3 flex items-center justify-between text-[12.5px] text-zinc-700">Post it (final number)<Switch checked={d.post !== false} onCheckedChange={(v) => set({ post: v })} /></label>
     </>}
-    {a === 'send_quote' && <>{lbl('Quote')}<input className={field} value={d.quote || ''} onChange={(e) => set({ quote: e.target.value })} placeholder="The quote made earlier in this flow" /></>}
+    {a === 'send_quote' && <>{lbl('Quote')}<input className={field} value={d.quote || ''} onChange={(e) => set({ quote: e.target.value })} placeholder="The quote made earlier in this flow" />
+      <p className="mt-1.5 text-[11.5px] text-amber-700">Every quote waits for the Manager's approval; the flow goes on by itself once approved (refused: the red wire).</p></>}
     {a === 'send_invoice' && <>{lbl('Invoice')}<input className={field} value={d.invoice || ''} onChange={(e) => set({ invoice: e.target.value })} placeholder="The invoice made earlier in this flow" /></>}
     {a === 'message' && <>
       {lbl('Customer')}<input className={field} value={d.customer || ''} onChange={(e) => set({ customer: e.target.value })} placeholder="{{trigger.customer.id}}" />
@@ -166,7 +167,7 @@ function OdooFields({ d, set, lbl, event }) {
         placeholder="Dear {{trigger.customer.name}}, …" />
       <p className="mt-1.5 text-[11.5px] text-zinc-500">Posted in Odoo's chatter and e-mailed by Odoo; the answer comes back to the customer in Noxdock.</p>
     </>}
-    {['send_quote', 'send_invoice', 'message'].includes(a) && <>
+    {['send_invoice', 'message'].includes(a) && <>
       <label className="mt-3 flex items-start gap-3 rounded-2xl bg-zinc-50 vdc-soft-panel px-3 py-2.5 cursor-pointer">
         <span className="flex-1"><span className="block text-[12.5px] font-medium text-zinc-800">Send automatically</span>
           <span className="block text-[11.5px] text-zinc-500">Off: an admin approves every e-mail to a customer first.</span></span>

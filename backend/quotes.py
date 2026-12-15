@@ -10,6 +10,10 @@
 
 Sending anything to a customer is, in a flow, an "ask" step by default: an admin approves it unless the block was
 set to send automatically.
+
+Every quote needs the Manager's approval before it can be sent — whoever or whatever made it. Sending checks it at
+that moment; a flow waits for it and goes on by itself once the Manager approved. When the amount changes in Odoo
+after the approval, it has to be approved again. A quote sent from Odoo itself without approval is flagged.
 """
 import base64
 import html
@@ -101,8 +105,10 @@ async def create_quote(cid: str, products: list, by: str, validity_days: int = 3
          "lines": [{"odoo_id": pid, "name": names.get(pid, {}).get("name", str(pid)), "qty": qty, "price": names.get(pid, {}).get("price")} for pid, qty in lines],
          "amount": o.get("amount_total") or 0, "currency": (o.get("currency_id") or [None, "EUR"])[1], "state": STATE.get(o.get("state"), "draft"),
          "validity": o.get("validity_date") or None, "signed_by": None, "signed_on": None, "sent_at": None, "messages": [], "files": [],
-         "seen_message_ids": [], "invoice_ids": [], "created_by": by, "created_at": C.iso(), "updated_at": C.iso()}
+         "seen_message_ids": [], "invoice_ids": [], "created_by": by, "created_at": C.iso(), "updated_at": C.iso(),
+         "approval": {"state": "pending", "amount": o.get("amount_total") or 0, "asked_at": C.iso()}}
     await C.db().quotes.insert_one(dict(q))
+    await ask_manager(q, "new")
     import conversations
     await conversations.track(cid, "sale.order", oid, q["name"])
     return public(q)
@@ -125,10 +131,26 @@ async def _send(model: str, rid: int):
     await _call("mail.compose.message", "action_send_mail", [[wid]], {"context": ctx})
 
 
+async def ask_manager(q: dict, why: str):
+    """Tell the Manager a quote waits for them (new, changed after approval, or sent without approval)."""
+    from realtime import hub
+    m = await C.db().staff.find_one({"email": C.MANAGER_EMAIL, "disabled": {"$ne": True}}, {"_id": 0, "id": 1})
+    if m:
+        await hub.to_staff(m["id"], {"t": "quote.approval", "why": why, "quote": q["name"], "quote_id": q["id"], "customer": q["customer_name"],
+                                     "customer_id": q["customer_id"], "amount": q.get("amount"), "by": q.get("created_by")})
+
+
+def approved(q: dict) -> bool:
+    a = q.get("approval") or {}
+    return a.get("state") == "approved"
+
+
 async def send_quote(qid: str, by: str) -> dict:
     q = await _quote(qid)
     if q["state"] in ("signed", "cancelled"):
         raise QuoteError(f"{q['name']} is {q['state']} — not sent again")
+    if not approved(q):
+        raise QuoteError(f"{q['name']} waits for the Manager's approval — it can't be sent yet")
     await _send("sale.order", q["odoo_id"])
     o = (await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": ["state"]}))[0]
     await C.db().quotes.update_one({"id": qid}, {"$set": {"state": STATE.get(o.get("state"), "sent"), "sent_at": C.iso(), "sent_by": by, "updated_at": C.iso()}})
@@ -245,6 +267,13 @@ async def follow(q: dict) -> list:
             except (HTTPException, ValueError):
                 pass
     upd["state"], upd["seen_message_ids"] = state, list(seen)
+    a = q.get("approval") or {}
+    if state in ("draft", "sent") and a.get("state") == "approved" and abs(float(upd["amount"] or 0) - float(a.get("amount") or 0)) > 0.005:
+        upd["approval"] = {"state": "pending", "amount": upd["amount"], "asked_at": C.iso(), "reason": f"Changed in Odoo after approval ({a.get('amount')} → {upd['amount']})"}
+        await ask_manager({**q, "amount": upd["amount"]}, "changed")
+    if state in ("sent", "signed") and q["state"] == "draft" and a.get("state") != "approved" and not q.get("sent_unapproved"):
+        upd["sent_unapproved"] = True
+        await ask_manager(q, "sent_unapproved")
     if new_msgs or new_files or state != q["state"]:
         upd["updated_at"] = C.iso()
     await C.db().quotes.update_one({"id": q["id"]}, {"$set": upd, "$push": {"messages": {"$each": new_msgs}, "files": {"$each": new_files}}})
@@ -289,6 +318,82 @@ async def follow_all() -> int:
 
 
 # ── routes ────────────────────────────────────────────────────────────────
+from pydantic import BaseModel, Field  # noqa: E402
+from typing import List  # noqa: E402
+
+
+class NewQuoteIn(BaseModel):
+    products: List[dict] = Field(min_length=1, max_length=50)
+    validity_days: int = Field(30, ge=1, le=365)
+    note: str = Field("", max_length=4000)
+
+
+@router.post("/customers/{cid}/quotes")
+async def new_quote(cid: str, body: NewQuoteIn, request: Request):
+    """A colleague makes a quote in Odoo from Noxdock. It waits for the Manager before it can be sent."""
+    staff = await C.require_page(request, "customers")
+    try:
+        q = await create_quote(cid, body.products, staff["name"], body.validity_days, body.note)
+    except QuoteError as e:
+        raise HTTPException(400, str(e))
+    await C.audit(staff, "quote.made", q["name"], customer=q["customer_name"], amount=q["amount"])
+    return q
+
+
+@router.get("/quotes")
+async def list_quotes(request: Request, approval: str = ""):
+    await C.require_page(request, "customers")
+    f = {"approval.state": approval} if approval in ("pending", "approved", "refused") else {}
+    if approval == "pending":
+        f["state"] = {"$in": ["draft", "sent"]}
+    rows = await C.db().quotes.find(f, {"_id": 0, "seen_message_ids": 0}).sort("created_at", -1).to_list(200)
+    return {"quotes": rows}
+
+
+class ApproveIn(BaseModel):
+    approve: bool
+    comment: str = Field("", max_length=1000)
+    send: bool = False
+
+
+@router.post("/quotes/{qid}/approve")
+async def approve_quote(qid: str, body: ApproveIn, request: Request):
+    """Only the Manager approves quotes."""
+    staff = await C.current_staff(request)
+    if not C.is_manager(staff):
+        raise HTTPException(403, "Only the Manager approves quotes")
+    q = await _quote(qid)
+    if q["state"] in ("signed", "cancelled"):
+        raise HTTPException(409, f"{q['name']} is already {q['state']}")
+    a = {"state": "approved" if body.approve else "refused", "by": staff["name"], "at": C.iso(), "comment": body.comment.strip(), "amount": q.get("amount")}
+    await C.db().quotes.update_one({"id": q["id"]}, {"$set": {"approval": a, "updated_at": C.iso()}})
+    await C.audit(staff, "quote.approved" if body.approve else "quote.refused", q["name"], amount=q.get("amount"), comment=a["comment"])
+    # flows waiting for this approval go on (or take their error wire)
+    import flows
+    waiting = await C.db().flow_runs.find({"status": "waiting_approval", "pending.kind": "manager_quote", "pending.quote_id": q["id"]}, {"_id": 0, "id": 1}).to_list(20)
+    for r in waiting:
+        await flows.resume_after_manager(r["id"], body.approve, staff["name"])
+    sent = None
+    if body.approve and body.send and not waiting:
+        try:
+            sent = await send_quote(q["id"], staff["name"])
+        except QuoteError as e:
+            raise HTTPException(502, f"Approved, but Odoo didn't send it: {e}")
+    from realtime import hub
+    await hub.to_all_staff({"t": "quote.decided", "quote": q["name"], "customer_id": q["customer_id"], "approve": body.approve})
+    return {"quote": public(await _quote(q["id"])), "sent": bool(sent), "flows": len(waiting)}
+
+
+@router.post("/quotes/{qid}/send")
+async def send_now(qid: str, request: Request):
+    staff = await C.require_page(request, "customers")
+    try:
+        q = await send_quote(qid, staff["name"])
+    except QuoteError as e:
+        raise HTTPException(409, str(e))
+    await C.audit(staff, "quote.sent", q["name"], customer=q["customer_name"])
+    return q
+
 @router.get("/customers/{cid}/quotes")
 async def customer_quotes(cid: str, request: Request):
     await C.require_page(request, "customers")
