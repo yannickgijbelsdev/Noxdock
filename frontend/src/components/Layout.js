@@ -5,6 +5,7 @@ import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
+  Package,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -21,6 +22,7 @@ import PasswordDialog from './PasswordDialog';
 import { ClaudeIcon, withBrandBadge } from './BrandMark';
 import { connect, disconnect, useQueue, useLive } from '../lib/live';
 import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
+import OrderBubble from './OrderBubble';
 
 /*
  * App shell — exactly VDC's (and Clara's): floating rail on the left, transparent top bar with the
@@ -29,6 +31,7 @@ import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
 const mainNav = [
   { to: '/', label: 'Queue', icon: Home, end: true },
   { to: '/tickets', page: 'tickets', label: 'Tickets', icon: Ticket },
+  { to: '/orders', page: 'orders', label: 'Orders', icon: Package },
   { to: '/live', page: 'live', label: 'Live chats & calls', icon: MessageCircle },
   { to: '/tasks', page: 'tasks', label: 'Tasks', icon: ListChecks },
   { to: '/agent', page: 'agent', label: 'Agent', icon: ClaudeIcon },
@@ -197,7 +200,8 @@ export default function Layout() {
         </ProfileDock>
         <PasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
         <PresenceHost />
-        <TeamCallLayer />
+        <OrderBubble />
+      <TeamCallLayer />
         <input ref={photoInput} type="file" accept="image/*" className="hidden" data-testid="photo-input" onChange={async (e) => {
           const f = e.target.files?.[0]; e.target.value = '';
           if (!f) return;

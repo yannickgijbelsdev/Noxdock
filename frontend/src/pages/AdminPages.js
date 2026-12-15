@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { UserPlus, Users, Plug, Copy, RotateCcw, Megaphone, Plus, History, Search, ShieldOff, Loader2, Check, Link2, Code, Ticket, MessageCircle, ListChecks, Robot, FlowIcon, Vault, AddressBook, Receipt, Eye } from '../lib/icons';
+import { UserPlus, Users, Plug, Copy, RotateCcw, Megaphone, Plus, History, Search, ShieldOff, Loader2, Check, Link2, Code, Ticket, MessageCircle, ListChecks, Robot, FlowIcon, Vault, AddressBook, Receipt, Eye, ClipboardText, Package } from '../lib/icons';
 import BrandMark from '../components/BrandMark';
 
 function OnceSecret({ title, value, text, onClose }) {
@@ -213,6 +213,7 @@ export function StaffPage() {
 /* Pages a colleague can be given (the same list as the server's). */
 const PAGE_LIST = [
   ['tickets', 'Tickets', 'Customer tickets and the Payments mailbox', Ticket],
+  ['orders', 'Orders', 'Signed quotes to set up and deliver', Package],
   ['live', 'Live chats & calls', 'Answer chats and calls from the platforms', MessageCircle],
   ['tasks', 'Tasks', 'Their own tasks and tasks on tickets', ListChecks],
   ['agent', 'Agent', 'Runs of the Claude agent', Robot, 'claude'],
@@ -224,7 +225,7 @@ const PAGE_LIST = [
 ];
 const PAGE_PRESETS = [
   ['Everything', PAGE_LIST.map(([k]) => k)],
-  ['Support', ['tickets', 'live', 'tasks', 'vault']],
+  ['Support', ['tickets', 'orders', 'live', 'tasks', 'vault']],
   ['Accounting', ['tickets', 'tasks', 'customers', 'billing']],
   ['Tasks only', ['tasks']],
 ];
@@ -403,6 +404,7 @@ export function SettingsPage() {
         <p className="text-[12px] text-zinc-500">Calls: {s.ice_servers?.length > 1 ? 'STUN + TURN relay configured.' : 'STUN only — behind strict company firewalls a TURN relay (TURN_URL) is needed.'}</p>
       </div>
       <CategoriesCard />
+      <TemplatesCard />
       <MicrosoftCard />
       <OdooCard />
     </div>
@@ -527,9 +529,90 @@ function MicrosoftCard() {
 }
 
 
+/* ── Templates: ready-made answers with variables ──────────────────── */
+const USE_LABEL = { ticket: 'Tickets', customer: 'Customer messages', order: 'Orders', quote: 'Quotes', payment: 'Payment reminders' };
+
+function TemplatesCard() {
+  const [data, setData] = useState(null);
+  const [edit, setEdit] = useState(null);
+  const [archived, setArchived] = useState(false);
+  const load = useCallback(() => api.get('/templates', { params: { archived } }).then(({ data: d }) => setData(d)).catch(() => {}), [archived]);
+  useEffect(() => { load(); }, [load]);
+  const save = async (e) => {
+    e.preventDefault();
+    const body = { name: edit.name, uses: edit.uses, subject: edit.subject || '', body: edit.body };
+    try { if (edit.id) await api.put(`/templates/${edit.id}`, body); else await api.post('/templates', body); toast.success('Template saved'); setEdit(null); load(); }
+    catch (err) { toast.error(errText(err)); }
+  };
+  const insert = (v) => {
+    const el = document.getElementById('template-body');
+    const at = el ? el.selectionStart : (edit.body || '').length;
+    const token = `{{${v}}}`;
+    setEdit((x) => ({ ...x, body: (x.body || '').slice(0, at) + token + (x.body || '').slice(at) }));
+    setTimeout(() => { if (el) { el.focus(); el.selectionStart = el.selectionEnd = at + token.length; } }, 0);
+  };
+  return (
+    <div className={card} data-testid="templates-card">
+      <div className="flex items-center gap-2 mb-1"><ClipboardText className="w-4 h-4 text-zinc-500" /><p className="text-[15px] font-semibold text-zinc-900 flex-1">Templates</p>
+        <button type="button" className={softBtn} onClick={() => setArchived(!archived)}>{archived ? 'Active' : 'Archived'}</button>
+        <button type="button" className={primary} onClick={() => setEdit({ name: '', uses: ['customer'], subject: '', body: '' })} data-testid="template-new"><Plus className="w-4 h-4" />Template</button></div>
+      <p className="text-[12.5px] text-zinc-500 mb-3">Ready-made answers. <span className="font-mono text-[11.5px]">{'{{variables}}'}</span> are filled in from the ticket, customer, order, quote or invoice you are working on. Payment rules can send one by themselves.</p>
+      {!data ? <div className="h-24 rounded-2xl clara-skel" /> : (
+        <ul className="divide-y divide-zinc-100">
+          {data.templates.map((x) => (
+            <li key={x.id} className="py-2.5 flex items-center gap-3">
+              <div className="flex-1 min-w-0"><p className="text-[13.5px] font-medium text-zinc-900">{x.name}</p>
+                <p className="text-[12px] text-zinc-500 truncate">{x.body.split('\n').find((l) => l.trim() && !l.startsWith('Beste') && !l.startsWith('Dag')) || x.body}</p></div>
+              <div className="hidden md:flex gap-1">{x.uses.map((u) => <Pill key={u} tone={u === 'payment' ? 'amber' : 'blue'}>{USE_LABEL[u]}</Pill>)}</div>
+              <button type="button" className={softBtn} onClick={() => setEdit({ ...x })}>Edit</button>
+              <button type="button" className="text-[12px] text-zinc-400 hover:text-zinc-700" onClick={async () => { await api.post(`/templates/${x.id}/archive`); load(); }}>{archived ? 'Restore' : 'Archive'}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Dialog open={!!edit} onOpenChange={(o) => !o && setEdit(null)}>
+        <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-3xl rounded-[28px] p-6 max-h-[92vh] overflow-y-auto">
+          <DialogHeader><DialogTitle className="font-display text-xl">{edit?.id ? edit.name : 'New template'}</DialogTitle>
+            <DialogDescription className="text-zinc-500">Click a variable to put it where your cursor is.</DialogDescription></DialogHeader>
+          {edit && data && (
+            <form onSubmit={save} className="grid md:grid-cols-[minmax(0,1fr)_230px] gap-4 mt-2">
+              <div className="space-y-3">
+                <input className={field} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="Name (e.g. Betalingsherinnering)" required minLength={2} data-testid="template-name" />
+                <div className="flex flex-wrap gap-1.5">{data.uses.map((u) => {
+                  const on = edit.uses.includes(u);
+                  return <button key={u} type="button" onClick={() => setEdit({ ...edit, uses: on ? edit.uses.filter((x) => x !== u) : [...edit.uses, u] })}
+                    className={`h-8 px-3 rounded-full text-[12px] ${on ? 'bg-[#7380b6] text-white' : 'bg-zinc-100 text-zinc-500 hover:bg-zinc-200'}`}>{USE_LABEL[u]}</button>;
+                })}</div>
+                <input className={field} value={edit.subject || ''} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} placeholder="E-mail subject (optional)" />
+                <textarea id="template-body" className="w-full rounded-2xl bg-zinc-100 px-3 py-2.5 text-[13px] min-h-[300px] font-[inherit]" value={edit.body}
+                  onChange={(e) => setEdit({ ...edit, body: e.target.value })} required data-testid="template-body" placeholder={'Beste {{customer.name}},\n\n…'} />
+                <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={() => setEdit(null)}>Cancel</button>
+                  <button type="submit" className={primary} disabled={!edit.uses.length} data-testid="template-save"><Check className="w-4 h-4" />Save</button></div>
+              </div>
+              <div className="rounded-2xl bg-zinc-50 vdc-soft-panel p-3 max-h-[520px] overflow-y-auto">
+                {data.variables.map((g) => (
+                  <div key={g.group} className="mb-3">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-400 mb-1">{g.group}</p>
+                    {g.items.map((v) => (
+                      <button key={v.name} type="button" onClick={() => insert(v.name)} className="w-full text-left rounded-lg px-2 py-1 hover:bg-white">
+                        <span className="block font-mono text-[11px] text-[#5f6ca3]">{`{{${v.name}}}`}</span><span className="block text-[11px] text-zinc-500">{v.label}</span></button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
 /* ── Odoo: connection and payment rules ─────────────────────────────── */
 const RULE_ACTION = { remind: 'Reminder task', pause: 'Pause services', stop: 'Stop services' };
 function OdooCard() {
+  const [payTemplates, setPayTemplates] = useState([]);
+  useEffect(() => { api.get('/templates', { params: { use: 'payment' } }).then(({ data }) => setPayTemplates(data.templates)).catch(() => {}); }, []);
   const confirm = useConfirm();
   const [o, setO] = useState(null);
   const [key, setKey] = useState('');
@@ -578,6 +661,11 @@ function OdooCard() {
               <input type="number" min={1} max={365} defaultValue={r.days} onBlur={(e) => Number(e.target.value) !== r.days && setRule(i, { days: Number(e.target.value) })} className="h-10 w-[80px] rounded-2xl bg-zinc-100 px-3 text-[13px] text-zinc-800 outline-none focus:ring-1 focus:ring-[#7380b6]" />
               <span className="text-[13px] text-zinc-600">days late →</span>
               <span className="flex-1 text-[13.5px] font-medium text-zinc-900">{RULE_ACTION[r.action]}</span>
+              <Select value={r.template_id || 'none'} onValueChange={(v) => setRule(i, { template_id: v === 'none' ? null : v })}>
+                <SelectTrigger className="h-9 w-[210px] rounded-full bg-zinc-100 border-0 text-[12px]" data-testid={`rule-${r.action}-template`}><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="none">{r.action === 'remind' ? 'No e-mail — a task for Payments' : 'Tell the customer: no'}</SelectItem>
+                  {payTemplates.map((x) => <SelectItem key={x.id} value={x.id}>E-mail: {x.name}</SelectItem>)}</SelectContent>
+              </Select>
               <div className="inline-flex p-0.5 rounded-full bg-zinc-100">
                 {[['propose', 'Propose'], ['auto', 'Automatic']].map(([k, l]) => (
                   <button key={k} type="button" onClick={() => setRule(i, { mode: k })} data-testid={`rule-${r.action}-${k}`}

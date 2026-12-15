@@ -307,6 +307,9 @@ async def follow_all() -> int:
             continue
         for kind, data in events:
             n += 1
+            if kind == "quote_signed":        # a signed quote becomes an order to set up and deliver
+                import orders
+                await orders.create_from_quote(data["quote"], data.get("signed_pdf"))
             await flows.fire(kind, data)
             if kind == "quote_replied":   # shown like every other reply of the customer
                 import conversations

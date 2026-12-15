@@ -13,6 +13,7 @@ import { useLive } from '../lib/live';
 import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Paperclip, Send, NotePencil, Lock, Loader2 } from '../lib/icons';
 import BrandMark from '../components/BrandMark';
 import ProductPicker from '../components/ProductPicker';
+import TemplatePicker from '../components/TemplatePicker';
 
 /* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
 export const eur = (n) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(n || 0);
@@ -338,6 +339,8 @@ function Conversation({ customer }) {
               <button type="button" onClick={() => setF({ ...f, note: false })} className={`h-8 px-3 rounded-full ${!f.note ? 'bg-[#7380b6] text-white' : 'text-zinc-500'}`}>E-mail to customer</button>
               <button type="button" onClick={() => setF({ ...f, note: true })} className={`h-8 px-3 rounded-full flex items-center gap-1 ${f.note ? 'bg-amber-500 text-white' : 'text-zinc-500'}`} data-testid="compose-note"><NotePencil className="w-3.5 h-3.5" />Internal note</button>
             </div>
+            {!f.note && <TemplatePicker use="customer" context={{ customer_id: customer.id, quote_id: f.thread !== 'customer' && !f.thread.startsWith('invoice:') ? f.thread : '', invoice_id: f.thread.startsWith('invoice:') ? Number(f.thread.split(':')[1]) : null }}
+              onPick={(x) => setF((cur) => ({ ...cur, text: cur.text.trim() ? `${cur.text}\n\n${x}` : x }))} />}
             {!f.note && <span className="text-[11.5px] text-zinc-400">to {customer.email || 'the e-mail in Odoo'}</span>}
           </div>
           <textarea id={`compose-${customer.id}`} className="w-full rounded-2xl bg-white px-3 py-2 text-[13px] min-h-[90px]" value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })}

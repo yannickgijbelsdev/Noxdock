@@ -48,6 +48,9 @@ import { CircleNotch as PhCircleNotch } from '@phosphor-icons/react/dist/csr/Cir
 import { ClipboardText as PhClipboardText } from '@phosphor-icons/react/dist/csr/ClipboardText';
 import { Screencast as PhScreencastX } from '@phosphor-icons/react/dist/csr/Screencast';
 import { Vault as PhVaultX } from '@phosphor-icons/react/dist/csr/Vault';
+import { Package as PhPackageX } from '@phosphor-icons/react/dist/csr/Package';
+import { Truck as PhTruckX } from '@phosphor-icons/react/dist/csr/Truck';
+import { ClipboardText as PhClipboardTextX } from '@phosphor-icons/react/dist/csr/ClipboardText';
 import { Robot as PhRobotX } from '@phosphor-icons/react/dist/csr/Robot';
 import { EyeSlash as PhEyeSlashX } from '@phosphor-icons/react/dist/csr/EyeSlash';
 import { LockKey as PhLockKeyX } from '@phosphor-icons/react/dist/csr/LockKey';
@@ -300,3 +303,6 @@ export const Receipt = wrap(PhReceiptX, 'Receipt');
 export const AddressBook = wrap(PhAddressBookX, 'AddressBook');
 export const Lightning = wrap(PhLightningX, 'Lightning');
 export const FlowIcon = wrap(PhTreeStructureX, 'FlowIcon');
+export const Package = wrap(PhPackageX, 'Package');
+export const Truck = wrap(PhTruckX, 'Truck');
+export const ClipboardText = wrap(PhClipboardTextX, 'ClipboardText');

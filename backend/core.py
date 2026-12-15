@@ -131,7 +131,7 @@ async def require_admin(request: Request) -> dict:
 
 # Pages a colleague can be given or refused. Queue (the dashboard) is always there; the admin pages
 # (staff, platforms, audit, settings) stay with admins. Admins and the Manager always see everything.
-PAGES = ("tickets", "live", "tasks", "agent", "flows", "vault", "customers", "billing", "announcements")
+PAGES = ("tickets", "orders", "live", "tasks", "agent", "flows", "vault", "customers", "billing", "announcements")
 ADMIN_PAGES = ("staff", "platforms", "audit", "settings")
 
 

@@ -600,7 +600,10 @@ async def put_rules(body: RulesIn, request: Request):
         days, action, mode = int(r.get("days", 0)), r.get("action"), r.get("mode", "propose")
         if not 1 <= days <= 365 or action not in RULE_ACTIONS or mode not in ("propose", "auto"):
             raise HTTPException(400, "A rule needs 1–365 days, an action (remind/pause/stop) and a mode (propose/auto)")
-        rules.append({"id": r.get("id") or C.new_id(8), "days": days, "action": action, "mode": mode, "enabled": bool(r.get("enabled", True))})
+        tpl = r.get("template_id") or None
+        if tpl and not await C.db().templates.find_one({"id": tpl, "active": True}):
+            raise HTTPException(400, "Unknown template")
+        rules.append({"id": r.get("id") or C.new_id(8), "days": days, "action": action, "mode": mode, "enabled": bool(r.get("enabled", True)), "template_id": tpl})
     await C.db().settings.update_one({"_id": "odoo"}, {"$set": {"rules": sorted(rules, key=lambda x: x["days"])}}, upsert=True)
     await C.audit(admin, "odoo.rules", "", rules=rules)
     return {"rules": rules}
@@ -630,7 +633,7 @@ async def apply_rules() -> dict:
         if not await C.db().flow_events.find_one({"_id": f"late:{c['id']}:{oldest['odoo_id']}"}):
             await C.db().flow_events.insert_one({"_id": f"late:{c['id']}:{oldest['odoo_id']}", "at": C.iso()})
             import flows
-            flows.fire_later("invoice_late", {"customer": _public_customer(c), "invoice": {k: oldest.get(k) for k in ("number", "date", "due", "total", "open")},
+            flows.fire_later("invoice_late", {"customer": _public_customer(c), "invoice": {k: oldest.get(k) for k in ("odoo_id", "number", "date", "due", "total", "open")},
                                               "days_late": worst, "late_total": payment["late"]})
         for rule in [r for r in rules if worst >= r["days"]]:
             key = f"{c['id']}:{rule['id']}:{min(i['odoo_id'] for i in late)}"
@@ -641,7 +644,7 @@ async def apply_rules() -> dict:
             if rule["action"] != "remind" and not targets:
                 continue
             act = {"id": C.new_id(), "key": key, "customer_id": c["id"], "customer_name": c["name"], "action": rule["action"], "days_late": worst,
-                   "amount": payment["late"], "invoices": [i["number"] for i in late], "services": [x["id"] for x in targets],
+                   "amount": payment["late"], "invoices": [i["number"] for i in late], "oldest_invoice": oldest["odoo_id"], "services": [x["id"] for x in targets],
                    "service_names": [x["product_name"] for x in targets], "rule": rule, "created_at": C.iso(), "status": "proposed"}
             auto = rule["mode"] == "auto" and (rule["action"] == "remind" or not c.get("no_auto_actions"))
             await C.db().billing_actions.insert_one(dict(act))
@@ -659,7 +662,11 @@ async def carry_out(aid: str, by: str) -> dict:
     if not act or not r.modified_count:
         raise HTTPException(409, "Already handled")
     results = []
-    if act["action"] == "remind":
+    tpl = (act.get("rule") or {}).get("template_id")
+    if tpl:
+        # the customer gets the template, through Odoo, on the oldest late invoice (so it is in Odoo's chatter too)
+        results.append(await _send_template(act, tpl))
+    if act["action"] == "remind" and not tpl:
         await _task(f"Payment reminder: {act['customer_name']} ({act['days_late']} days late)",
                     f"Open: € {act['amount']:.2f} — invoices {', '.join(act['invoices'])}")
         results.append("reminder task made")
@@ -673,6 +680,26 @@ async def carry_out(aid: str, by: str) -> dict:
     await C.db().billing_actions.update_one({"id": aid}, {"$set": {"status": "done", "results": results}})
     await C.audit({"name": by}, f"billing.{act['action']}", act["customer_name"], results=results)
     return {"ok": True, "results": results}
+
+
+async def _send_template(act: dict, tpl_id: str) -> str:
+    import conversations
+    import templates
+    t = await C.db().templates.find_one({"id": tpl_id}, {"_id": 0})
+    c = await C.db().customers.find_one({"id": act["customer_id"]}, {"_id": 0})
+    if not t or not c:
+        await _task(f"Payment reminder: {act['customer_name']}", "The template of the payment rule is gone — send the reminder by hand.")
+        return "template missing — task made"
+    ctx = await templates.context({"name": "Koodh"}, customer_id=c["id"], invoice_id=act.get("oldest_invoice"))
+    text, _ = templates.fill(t["body"], ctx)
+    subject, _ = templates.fill(t.get("subject") or "", ctx)
+    thread = f"invoice:{act['oldest_invoice']}" if act.get("oldest_invoice") else "customer"
+    try:
+        await conversations.post(c, thread=thread, text=text, by={"name": "Koodh", "email": ""}, subject=subject)
+        return f"“{t['name']}” sent to {c.get('email') or c['name']}"
+    except Exception as e:  # noqa: BLE001
+        await _task(f"Payment reminder for {c['name']} not sent", f"Noxdock could not send “{t['name']}”: {getattr(e, 'detail', e)}")
+        return "not sent — task made"
 
 
 class DecideIn(BaseModel):

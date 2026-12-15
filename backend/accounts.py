@@ -121,6 +121,9 @@ async def summary(cid: str, request: Request):
         out["quotes"] = await C.db().quotes.find({"customer_id": cid, "state": {"$in": ["draft", "sent"]}},
                                                  {"_id": 0, "id": 1, "name": 1, "state": 1, "amount": 1}).sort("created_at", -1).to_list(5)
         out["unread"] = await C.db().customer_messages.count_documents({"customer_id": cid, "unread": True})
+    if C.can(staff, "orders"):
+        out["orders"] = await C.db().orders.find({"customer_id": cid, "status": {"$in": ["new", "assigned", "in_progress", "ready"]}},
+                                                 {"_id": 0, "id": 1, "number": 1, "title": 1, "status": 1, "assignee_name": 1}).to_list(10)
     if C.can(staff, "tickets"):
         out["tickets"] = await C.db().tickets.find({"account.id": cid}, {"_id": 0, "id": 1, "number": 1, "subject": 1, "status": 1, "created_at": 1}
                                                    ).sort("created_at", -1).to_list(8)

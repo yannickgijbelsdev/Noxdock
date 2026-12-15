@@ -110,6 +110,8 @@ export default function AccountCard({ ticket, onChanged }) {
                   <Pill tone={SVC[x.status]}>{x.status}</Pill></li>))}</ul>
             )}
             {(s.quotes || []).length > 0 && <p className="mt-1.5 text-[12px] text-zinc-500">Open quote{s.quotes.length > 1 ? 's' : ''}: {s.quotes.map((q) => `${q.name} (${eur(q.amount)}, ${q.state})`).join(', ')}</p>}
+            {(s.orders || []).length > 0 && <div className="mt-1.5 space-y-0.5">{s.orders.map((x) => <Link key={x.id} to={`/orders/${x.id}`} className="flex items-center gap-1.5 text-[12px] text-zinc-700 hover:text-[#5f6ca3]">
+              <span className="font-mono text-zinc-400">#{x.number}</span><span className="truncate">{x.title.split(' — ')[1] || x.title}</span><span className="ml-auto text-[11px] text-zinc-400">{x.assignee_name || 'to assign'}</span></Link>)}</div>}
             {s.unread > 0 && <Link to={`/customers/${acc.id}`} className="mt-1.5 inline-flex items-center gap-1 text-[12px] text-orange-700 hover:underline"><MessageCircle className="w-3.5 h-3.5" />{s.unread} unanswered message{s.unread > 1 ? 's' : ''}</Link>}
           </div>
         )}

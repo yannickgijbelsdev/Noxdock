@@ -36,7 +36,7 @@ import core as C
 router = APIRouter(prefix="/api", tags=["flows"])
 logger = logging.getLogger("noxdock.flows")
 TRIGGERS = ("manual", "schedule", "ticket_created", "customer_created", "invoice_late",
-            "quote_signed", "quote_replied", "quote_cancelled", "invoice_paid", "customer_replied")
+            "quote_signed", "quote_replied", "quote_cancelled", "invoice_paid", "customer_replied", "order_delivered")
 BLOCKS = ("trigger", "mcp_tool", "ai", "condition", "wait", "task", "note", "notify", "odoo")
 ODOO_ACTIONS = ("create_quote", "send_quote", "create_invoice", "send_invoice", "message")
 SENDS = ("send_quote", "send_invoice", "message")   # these reach the customer: an admin approves them unless the block says "automatic"
@@ -478,7 +478,9 @@ def _odoo_args(d: dict, ctx: dict) -> dict:
             out["post"] = d.get("post", True) is not False
         return out
     if a == "message":
-        return {"customer_id": cust, "thread": _text(render(d.get("thread") or "customer", ctx)) or "customer", "text": _text(render(d.get("text", ""), ctx))[:8000]}
+        return {"customer_id": cust, "thread": _text(render(d.get("thread") or "customer", ctx)) or "customer", "text": _text(render(d.get("text", ""), ctx))[:8000],
+                "template_id": d.get("template_id") or "", "order_id": _text(_get(ctx, "trigger.order.id")), "quote_id": _text(_get(ctx, "trigger.quote.id")),
+                "ticket_id": _text(_get(ctx, "trigger.ticket.id")), "invoice_id": _get(ctx, "trigger.invoice.odoo_id")}
     if a == "send_invoice":
         return {"invoice_id": _text(render(d.get("invoice") or "{{odoo.invoice_id}}", ctx)) or _text(_get(ctx, "trigger.invoice.odoo_id"))}
     return {}
@@ -511,9 +513,19 @@ async def _odoo(run_id: str, node: dict, args: dict, ctx: dict) -> dict:
             c = await C.db().customers.find_one({"id": args["customer_id"]}, {"_id": 0})
             if not c:
                 raise Q.QuoteError("Unknown customer")
+            subject = ""
+            if args.get("template_id"):
+                import templates
+                t = await C.db().templates.find_one({"id": args["template_id"]}, {"_id": 0})
+                if not t:
+                    raise Q.QuoteError("The template of this block is gone")
+                tctx = await templates.context({"name": "Koodh"}, customer_id=c["id"], order_id=args.get("order_id") or "", quote_id=args.get("quote_id") or "",
+                                               ticket_id=args.get("ticket_id") or "", invoice_id=args.get("invoice_id"))
+                args["text"], _ = templates.fill(t["body"], tctx)
+                subject, _ = templates.fill(t.get("subject") or "", tctx)
             if not args.get("text"):
                 raise Q.QuoteError("The message is empty")
-            m = await conversations.post(c, thread=args["thread"], text=args["text"], by={"name": by, "email": ""})
+            m = await conversations.post(c, thread=args["thread"], text=args["text"], by={"name": by, "email": ""}, subject=subject)
             out = {"ok": True, "text": f"Message to {c['name']} ({m['thread']})", "data": m}
         elif a == "send_invoice":
             inv = await Q.send_invoice(args["invoice_id"], by)

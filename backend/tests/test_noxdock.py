@@ -1165,3 +1165,109 @@ def test_company_data_from_vat_and_no_duplicates(monkeypatch):
     assert c.get("/api/company-lookup", params={"vat": "BE0123456789"}).json()["noxdock"]["name"] == "Bakkerij Smets"
     # an unknown VAT: a new Odoo contact as before
     assert c.post("/api/customers", json={"name": "Frituur", "vat": "BE0999999999"}).json()["odoo_partner_id"] == 901
+
+
+# ── orders: signed quote → assign → work log → deliver ────────────────────
+def test_signed_quote_becomes_an_order_to_deliver(monkeypatch):
+    import flows
+    import mail
+    import orders
+    events = []
+
+    async def fake_graph(s, method, path, json_body=None, params=None, text_body=False):
+        events.append((path, json_body["subject"], json_body["start"]["dateTime"]))
+        return {"id": "ev1"}
+    monkeypatch.setattr(mail, "graph", fake_graph)
+    monkeypatch.setattr(mail, "ready", lambda s: True)
+    c = setup_owner()
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    asyncio_run(core.db().customers.insert_one({"id": "c2", "name": "Bakkerij Smets", "odoo_partner_id": 902, "services": [], "platforms": []}))
+    q = {"id": "q1", "odoo_id": 312, "name": "S00312", "customer_id": "c2", "customer_name": "Bakkerij Smets", "amount": 127.05, "signed_by": "Els Smets",
+         "lines": [{"name": "Clara Campaigns Pro", "qty": 1}, {"name": "Domeinnaam .be", "qty": 2}]}
+    o = asyncio_run(orders.create_from_quote(q, {"id": "fx2", "name": "S00312 getekend.pdf", "kind": "signed_pdf"}))
+    assert asyncio_run(orders.create_from_quote(q)) is None                     # once per quote
+    assert [i["name"] for i in o["items"]] == ["Clara Campaigns Pro", "2 × Domeinnaam .be"] and o["status"] == "new"
+    assert events[0][0] == "/users/yannick@koodh.com/events" and "assign it" in events[0][1] and events[0][2].endswith("09:00:00")
+    # the Manager sees it in the bubble / pop-up and in the menu
+    b = c.get("/api/order-bubble").json()
+    assert b["new"][0]["number"] == o["number"] and b["manager"] is True
+    assert c.get("/api/nav").json()["/orders"] == {"count": 1, "tone": "danger"}
+    # nobody can start or deliver before it is assigned
+    assert c.post(f"/api/orders/{o['id']}/deliver", json={"note": "klaar"}).status_code == 409
+    sid = core.new_id()
+    asyncio_run(core.db().staff.insert_one({"id": sid, "name": "Lotte Peeters", "email": "lotte@koodh.com", "role": "agent", "totp_enabled": True, "created_at": core.iso()}))
+    asyncio_run(core.db().sessions.insert_one({"sid": "s-" + sid, "staff_id": sid, "active": True, "created_at": core.iso(), "seen_at": core.iso()}))
+    lotte = staff_client()
+    lotte.cookies.set(core.COOKIE, core.make_jwt({"typ": "session", "sub": sid, "sid": "s-" + sid}, 600))
+    assert lotte.put(f"/api/orders/{o['id']}/assign", json={"staff_id": sid}).status_code == 403          # only the Manager / an admin
+    r = c.put(f"/api/orders/{o['id']}/assign", json={"staff_id": sid, "due_at": "2026-12-18", "note": "Nieuwsbrief-sjabloon in huisstijl"}).json()
+    assert r["status"] == "assigned" and r["assignee_name"] == "Lotte Peeters" and r["calendar"]["assignee"] == "made"
+    assert events[1][0] == "/users/lotte@koodh.com/events" and events[1][2] == "2026-12-18T09:00:00"
+    assert lotte.get("/api/order-bubble").json()["mine"][0]["id"] == o["id"]
+    # work: tick off, write the log — only then deliver
+    for it in r["items"][:1]:
+        lotte.put(f"/api/orders/{o['id']}/items/{it['id']}", json={"done": True})
+    assert "ticked off" in lotte.post(f"/api/orders/{o['id']}/deliver", json={"note": "klaar"}).json()["detail"]
+    lotte.put(f"/api/orders/{o['id']}/items/{r['items'][1]['id']}", json={"done": True})
+    assert "work log" in lotte.post(f"/api/orders/{o['id']}/deliver", json={"note": "klaar"}).json()["detail"]
+    up = lotte.post("/api/files", files={"file": ("dns.png", b"\x89PNG dns", "image/png")}).json()
+    w = lotte.post(f"/api/orders/{o['id']}/logs", json={"text": "Werkruimte aangemaakt, DNS voor bakkerijsmets.be gezet", "minutes": 45, "files": [up["id"]]}).json()
+    assert w["status"] == "in_progress" and w["logs"][-1]["files"][0]["name"] == "dns.png"
+    # a flow invoices it once delivered
+    seen = []
+    monkeypatch.setattr(flows, "fire_later", lambda ev, data: seen.append((ev, data)))
+    d = lotte.post(f"/api/orders/{o['id']}/deliver", json={"note": "Werkruimte en domein live"}).json()
+    assert d["status"] == "delivered" and d["minutes_total"] == 45 and d["delivered_by"] == "Lotte Peeters"
+    assert seen[0][0] == "order_delivered" and seen[0][1]["quote"]["name"] == "S00312"
+    assert lotte.post(f"/api/orders/{o['id']}/logs", json={"text": "nog iets"}).status_code == 409
+    assert c.get("/api/order-bubble").json()["new"] == [] and c.get("/api/nav").json()["/orders"]["count"] == 0
+
+
+# ── templates ─────────────────────────────────────────────────────────────
+def test_templates_with_variables_and_payment_reminders(monkeypatch):
+    import datetime as dt
+    import conversations
+    import odoo
+    import orders
+    posted = []
+
+    async def fake_post(customer, *, thread, text, by, note=False, file_ids=None, subject=""):
+        posted.append({"thread": thread, "text": text, "subject": subject, "by": by["name"]})
+        return {"thread": thread}
+    monkeypatch.setattr(conversations, "post", fake_post)
+    c = setup_owner()
+    today = dt.date.today()
+    asyncio_run(core.db().customers.insert_one({"id": "c2", "name": "Bakkerij Smets", "email": "b@bakkerij.be", "odoo_partner_id": 902, "services": [], "platforms": []}))
+    asyncio_run(core.db().invoices.insert_many([
+        {"odoo_id": 601, "number": "INV/2026/0118", "customer_id": "c2", "kind": "invoice", "total": 363.0, "open": 363.0, "due": str(today - dt.timedelta(days=12))},
+        {"odoo_id": 602, "number": "INV/2026/0130", "customer_id": "c2", "kind": "invoice", "total": 99.0, "open": 50.0, "due": str(today - dt.timedelta(days=3))}]))
+    data = c.get("/api/templates").json()
+    names = {t["name"]: t for t in data["templates"]}
+    assert "Betalingsherinnering" in names and "Order opgeleverd" in names and any(g["group"] == "invoice" for g in data["variables"])
+    assert [t["name"] for t in c.get("/api/templates", params={"use": "payment"}).json()["templates"]] == ["Betalingsherinnering", "Tweede herinnering", "Diensten gepauzeerd"]
+    # made in Noxdock by an admin; unknown variables are refused
+    assert c.post("/api/templates", json={"name": "Fout", "uses": ["ticket"], "body": "Hallo {{klant.naam}}"}).status_code == 400
+    t = c.post("/api/templates", json={"name": "Ticket opgelost", "uses": ["ticket", "customer"], "body": "Dag {{ticket.contact}}, ticket #{{ticket.number}} is opgelost.\n{{staff.first_name}}"}).json()
+    # filled in from the order (order number, items, quote, customer)
+    o = asyncio_run(orders.create_from_quote({"id": "q1", "odoo_id": 312, "name": "S00312", "customer_id": "c2", "customer_name": "Bakkerij Smets", "amount": 127.05,
+                                              "lines": [{"name": "Clara Campaigns Pro", "qty": 1}, {"name": "Domeinnaam .be", "qty": 2}]}))
+    asyncio_run(core.db().quotes.insert_one({"id": "q1", "name": "S00312", "customer_id": "c2", "amount": 127.05, "validity": "2026-12-29",
+                                             "lines": [{"name": "Clara Campaigns Pro", "qty": 1}]}))
+    r = c.post(f"/api/templates/{names['Order opgeleverd']['id']}/render", json={"order_id": o["id"]}).json()
+    assert f"order #{o['number']}" in r["text"] and "S00312" in r["text"] and "- 2 × Domeinnaam .be" in r["text"] and "Beste Bakkerij Smets" in r["text"]
+    assert r["missing"] == ["order.delivery_note"] and r["text"].rstrip().endswith("Yannick")
+    # payment: the oldest late invoice, and the list of all late ones
+    r = c.post(f"/api/templates/{names['Tweede herinnering']['id']}/render", json={"customer_id": "c2"}).json()
+    assert "- INV/2026/0118 — € 363,00" in r["text"] and "Totaal: € 413,00" in r["text"] and r["missing"] == []
+    r = c.post(f"/api/templates/{names['Betalingsherinnering']['id']}/render", json={"customer_id": "c2"}).json()
+    assert r["subject"] == "Herinnering factuur INV/2026/0118" and "12 dagen geleden" in r["text"]
+    # a payment rule sends the template itself, on the late invoice in Odoo — no task
+    s = asyncio_run(odoo.odoo_settings())
+    assert c.put("/api/odoo/rules", json={"rules": [{"days": 7, "action": "remind", "mode": "auto", "template_id": "nope"}]}).status_code == 400
+    c.put("/api/odoo/rules", json={"rules": [{"days": 7, "action": "remind", "mode": "auto", "template_id": names["Betalingsherinnering"]["id"]}]})
+    made = asyncio_run(odoo.apply_rules())
+    assert made["done"] == 1 and posted[0]["thread"] == "invoice:601" and posted[0]["subject"] == "Herinnering factuur INV/2026/0118" and posted[0]["by"] == "Koodh"
+    assert asyncio_run(odoo.apply_rules())["done"] == 0          # once
+    # archived, not deleted
+    assert c.post(f"/api/templates/{t['id']}/archive").json()["active"] is False
+    assert t["id"] not in [x["id"] for x in c.get("/api/templates").json()["templates"]]

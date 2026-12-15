@@ -11,6 +11,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
 import { CategoryPill, NewTaskDialog, TaskRow } from './TasksPage';
 import AccountCard from '../components/AccountCard';
+import TemplatePicker from '../components/TemplatePicker';
 import {
   Search, Ticket, Plus, Send, Paperclip, NotePencil, ExternalLink, ShieldCheck, ShieldOff, Globe, User, Loader2, History, X, Phone, MessageCircle, Server, Mail,
 } from '../lib/icons';
@@ -234,6 +235,7 @@ export function TicketDetail({ id, onChanged }) {
               <button type="button" onClick={() => fileInput.current?.click()} className="h-9 w-9 rounded-full bg-zinc-100 hover:bg-zinc-200 flex items-center justify-center" title="Attach"><Paperclip className="w-4 h-4" /></button>
               <button type="button" onClick={() => setInternal(!internal)} data-testid="internal-toggle"
                 className={`h-9 px-3 rounded-full text-[12.5px] inline-flex items-center gap-1.5 ${internal ? 'bg-amber-200 text-amber-900' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}><NotePencil className="w-4 h-4" />Internal note</button>
+              <TemplatePicker use="ticket" context={{ ticket_id: id }} className="bg-zinc-100" onPick={(x) => setText((cur) => (cur.trim() ? `${cur}\n\n${x}` : x))} />
               <span className="flex-1 text-[11px] text-zinc-400 hidden md:block">Ctrl + Enter sends</span>
               {!internal && t.status !== 'solved' && <button type="button" disabled={busy === 'reply'} className={softBtn}
                 onClick={async () => { await reply(); await act('status', () => api.put(`/tickets/${id}/status`, { status: 'waiting' })); }}>Send & wait on customer</button>}

@@ -32,7 +32,7 @@ export const BLOCKS = {
 };
 const ODOO_ACTIONS = { create_quote: 'Make a quote', send_quote: 'Send the quote to the customer', create_invoice: 'Make an invoice', send_invoice: 'Send the invoice to the customer', message: 'Send a message to the customer' };
 const EVENTS = { manual: 'By hand (Run)', schedule: 'On a schedule', ticket_created: 'A new ticket', customer_created: 'A new customer', invoice_late: 'An invoice is late',
-  quote_signed: 'A quote is signed', quote_replied: 'The customer replies to a quote', quote_cancelled: 'A quote is cancelled', invoice_paid: 'An invoice is paid', customer_replied: 'The customer replies to a message' };
+  quote_signed: 'A quote is signed', quote_replied: 'The customer replies to a quote', quote_cancelled: 'A quote is cancelled', invoice_paid: 'An invoice is paid', customer_replied: 'The customer replies to a message', order_delivered: 'An order is delivered' };
 const QUOTE_VARS = ['trigger.quote.name', 'trigger.quote.amount', 'trigger.customer.name', 'trigger.customer.email'];
 const OPS = { equals: 'equals', not_equals: 'is not', contains: 'contains', greater: 'is more than', less: 'is less than', empty: 'is empty', not_empty: 'is not empty' };
 const EVENT_VARS = {
@@ -43,6 +43,7 @@ const EVENT_VARS = {
   quote_signed: [...QUOTE_VARS, 'trigger.quote.signed_by', 'trigger.signed_pdf.name'],
   quote_replied: [...QUOTE_VARS, 'trigger.message.author', 'trigger.message.text'],
   quote_cancelled: QUOTE_VARS,
+  order_delivered: ['trigger.order.number', 'trigger.order.title', 'trigger.order.delivered_by', 'trigger.order.minutes_total', 'trigger.quote.name', 'trigger.customer.name'],
   customer_replied: ['trigger.customer.name', 'trigger.customer.email', 'trigger.message.thread', 'trigger.message.author', 'trigger.message.text'],
   invoice_paid: ['trigger.invoice.number', 'trigger.invoice.total', 'trigger.customer.name', 'trigger.customer.email'],
   invoice_late: ['trigger.customer.name', 'trigger.customer.email', 'trigger.invoice.number', 'trigger.invoice.due', 'trigger.invoice.open', 'trigger.days_late', 'trigger.late_total'],
@@ -124,6 +125,17 @@ function Vars({ nodes, edges, selectedId, onPick }) {
   );
 }
 
+function FlowTemplate({ value, onChange }) {
+  const [rows, setRows] = useState([]);
+  useEffect(() => { api.get('/templates').then(({ data }) => setRows(data.templates)).catch(() => {}); }, []);
+  return (
+    <Select value={value || 'none'} onValueChange={(v) => onChange(v === 'none' ? null : v)}>
+      <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue /></SelectTrigger>
+      <SelectContent><SelectItem value="none">Write it here</SelectItem>{rows.map((t) => <SelectItem key={t.id} value={t.id}>Template: {t.name}</SelectItem>)}</SelectContent>
+    </Select>
+  );
+}
+
 function OdooFields({ d, set, lbl, event }) {
   const a = d.action;
   const sel = 'h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]';
@@ -163,8 +175,9 @@ function OdooFields({ d, set, lbl, event }) {
     {a === 'message' && <>
       {lbl('Customer')}<input className={field} value={d.customer || ''} onChange={(e) => set({ customer: e.target.value })} placeholder="{{trigger.customer.id}}" />
       {lbl('On')}<input className={field} value={d.thread || ''} onChange={(e) => set({ thread: e.target.value })} placeholder="customer — or a quote: {{odoo.quote_id}}" />
-      {lbl('Message')}<textarea className="w-full rounded-2xl bg-zinc-100 px-3 py-2 text-[13px]" rows={5} value={d.text || ''} onChange={(e) => set({ text: e.target.value })}
-        placeholder="Dear {{trigger.customer.name}}, …" />
+      {lbl('Message')}<FlowTemplate value={d.template_id} onChange={(v) => set({ template_id: v })} />
+      {!d.template_id && <textarea className="w-full rounded-2xl bg-zinc-100 px-3 py-2 text-[13px] mt-2" rows={5} value={d.text || ''} onChange={(e) => set({ text: e.target.value })}
+        placeholder="Dear {{trigger.customer.name}}, …" />}
       <p className="mt-1.5 text-[11.5px] text-zinc-500">Posted in Odoo's chatter and e-mailed by Odoo; the answer comes back to the customer in Noxdock.</p>
     </>}
     {['send_invoice', 'message'].includes(a) && <>

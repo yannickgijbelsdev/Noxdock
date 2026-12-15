@@ -18,6 +18,7 @@ import WidgetPage from './pages/WidgetPage';
 import { StaffPage, PlatformsPage, AnnouncementsPage, AuditPage, SettingsPage } from './pages/AdminPages';
 import { Loader2 } from './lib/icons';
 import './App.css';
+import OrdersPage from './pages/OrdersPage';
 
 function Protected({ admin = false }) {
   const { staff, loading } = useAuth();
@@ -52,6 +53,8 @@ export default function App() {
               <Route path="/" element={<QueuePage />} />
               <Route path="/tickets" element={<PageOnly page="tickets"><TicketsPage /></PageOnly>} />
               <Route path="/tickets/:id" element={<PageOnly page="tickets"><TicketsPage /></PageOnly>} />
+              <Route path="/orders" element={<PageOnly page="orders"><OrdersPage /></PageOnly>} />
+              <Route path="/orders/:id" element={<PageOnly page="orders"><OrdersPage /></PageOnly>} />
               <Route path="/live" element={<PageOnly page="live"><LivePage /></PageOnly>} />
               <Route path="/tasks" element={<PageOnly page="tasks"><TasksPage /></PageOnly>} />
               <Route path="/vault" element={<PageOnly page="vault"><VaultPage /></PageOnly>} />

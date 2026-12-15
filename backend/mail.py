@@ -1,7 +1,8 @@
 """Microsoft 365: e-mail as a channel (payments@koodh.com, info@koodh.com become tickets) and the colleagues' Outlook calendars.
 
 Microsoft 365 through Microsoft Graph, with an app registration of its own (client credentials):
-  * application permissions Mail.ReadWrite, Mail.Send and Calendars.Read, admin consent;
+  * application permissions Mail.ReadWrite, Mail.Send and Calendars.ReadWrite (reading the calendars, and writing an
+    appointment for a new order), admin consent;
   * limited with an Exchange ApplicationAccessPolicy to a mail-enabled security group holding only the two support
     mailboxes and the Koodh Support colleagues, so the app can't reach any other mailbox or calendar.
 Calendars: today and tomorrow, every 5 minutes. In a meeting shown as Busy or Out of office you show

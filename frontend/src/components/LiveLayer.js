@@ -48,6 +48,9 @@ export default function LiveLayer() {
       const why = { new: 'waits for your approval', changed: 'changed in Odoo — approve again', sent_unapproved: 'was sent from Odoo WITHOUT your approval' }[m.why];
       toast(`Quote ${m.quote} for ${m.customer} ${why}`, { description: m.by ? `Made by ${m.by}` : undefined, duration: 20000, action: { label: 'Review', onClick: () => navigate('/customers') } });
     }
+    if (m.t === 'order.assigned') {
+      toast(`${m.by} gave you order #${m.order.number}`, { description: m.order.title, duration: 20000, action: { label: 'Open', onClick: () => navigate(`/orders/${m.order.id}`) } });
+    }
     if (m.t === 'customer.message') {
       toast(`${m.customer} replied (${m.thread})`, { description: m.text || undefined, duration: 15000, action: { label: 'Answer', onClick: () => navigate(`/customers/${m.customer_id}`) } });
     }

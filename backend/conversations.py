@@ -124,7 +124,7 @@ async def _author_partner(staff: dict) -> Optional[int]:
         return None
 
 
-async def post(customer: dict, *, thread: str, text: str, by: dict, note: bool = False, file_ids: Optional[list] = None) -> dict:
+async def post(customer: dict, *, thread: str, text: str, by: dict, note: bool = False, file_ids: Optional[list] = None, subject: str = "") -> dict:
     """Post in Odoo (e-mailed to the customer unless it is a note) and keep it in Noxdock."""
     from files import read_bytes
     if not customer.get("odoo_partner_id"):
@@ -138,11 +138,14 @@ async def post(customer: dict, *, thread: str, text: str, by: dict, note: bool =
         aid = await _call("ir.attachment", "create", [{"name": meta["name"], "datas": base64.b64encode(await read_bytes(fid)).decode(),
                                                       "res_model": model, "res_id": res_id, "mimetype": meta["type"]}])
         attachments.append(aid if isinstance(aid, int) else aid[0])
-    body = as_html(text) if note else as_html(text + f"\n\n{by['name']}\nKoodh Support")
+    # a colleague signs with their name; Noxdock itself (payment rules, flows) doesn't add a signature
+    body = as_html(text) if note or not by.get("email") else as_html(text + f"\n\n{by['name']}\nKoodh Support")
     kw = {"body": body, "message_type": "comment", "subtype_xmlid": "mail.mt_note" if note else "mail.mt_comment", "attachment_ids": attachments}
     if not note:
         kw["partner_ids"] = [customer["odoo_partner_id"]]
-    author = await _author_partner(by)
+    if subject and not note:
+        kw["subject"] = subject[:200]
+    author = await _author_partner(by) if by.get("email") else None
     if author:
         kw["author_id"] = author
     mid = await _call(model, "message_post", [[res_id]], kw)

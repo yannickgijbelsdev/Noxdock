@@ -203,6 +203,9 @@ async def nav_counts(request: Request):
             "/tasks": {"count": await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": "todo"}),
                        "tone": "danger" if await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": {"$in": ["todo", "doing"]},
                                                                                "due_at": {"$ne": None, "$lt": C.iso()}}) else None},
+            "/orders": {"count": await C.db().orders.count_documents({"status": "new"}) if (C.is_manager(staff) or C.is_admin(staff))
+                        else await C.db().orders.count_documents({"status": {"$in": ["assigned", "in_progress", "ready"]}, "assignee_id": staff["id"]}),
+                        "tone": "danger" if (C.is_manager(staff) or C.is_admin(staff)) and await C.db().orders.count_documents({"status": "new"}) else None},
             "/customers": {"count": await C.db().customer_messages.count_documents({"unread": True})
                            + (await C.db().quotes.count_documents({"approval.state": "pending", "state": {"$in": ["draft", "sent"]}}) if C.is_manager(staff) else 0),
                            "tone": "warn"}}
@@ -365,13 +368,13 @@ async def revoke_right(tid: str, grant_id: str, request: Request):
 
 @router.post("/files")
 async def staff_upload(request: Request, file: UploadFile = File(...)):
-    staff = await C.require_page(request, "tickets", "tasks", "announcements", "customers")
+    staff = await C.require_page(request, "tickets", "tasks", "announcements", "customers", "orders")
     return await save_upload(file, {**staff, "kind": "staff"})
 
 
 @router.get("/files/{fid}")
 async def staff_file(fid: str, request: Request):
-    await C.require_page(request, "tickets", "tasks", "announcements")
+    await C.require_page(request, "tickets", "tasks", "announcements", "orders", "customers")
     return await file_response(fid)
 
 
