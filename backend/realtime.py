@@ -67,7 +67,9 @@ class Hub:
     async def available(self, channel: str, platform: str) -> list:
         rows = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "platforms": 1, "presence": 1}).to_list(200)
         from mail import in_meeting_ids
+        import team_calls
         meeting = await in_meeting_ids()          # in an Outlook meeting (Busy/Out of office): nothing rings
+        meeting |= await team_calls.active_ids()  # nor while talking to a colleague
         return [r["id"] for r in rows if C.takes(C.presence_of(r), channel) and r["id"] not in meeting
                 and (not r.get("platforms") or platform in r["platforms"] or platform == "email") and self.staff.get(r["id"])]
 
@@ -77,7 +79,9 @@ class Hub:
         staff = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "presence": 1, "avatar_color": 1, "avatar_file": 1, "avatar_hash": 1}).to_list(200)
         in_call = {c["agent_id"] for c in await C.db().calls.find({"status": "active"}, {"_id": 0, "agent_id": 1}).to_list(200) if c.get("agent_id")}
         from mail import in_meeting_ids
+        import team_calls
         meeting = await in_meeting_ids()
+        in_call |= await team_calls.active_ids()
         for s in staff:
             s["presence"] = C.presence_of(s)
             s["connected"] = bool(self.staff.get(s["id"]))
@@ -349,6 +353,8 @@ async def staff_socket(ws: WebSocket):
         if not hub.staff[staff["id"]]:
             hub.staff.pop(staff["id"], None)
             hub.idle.discard(staff["id"])
+            import team_calls
+            await team_calls.drop(hub, staff["id"])
             await hub.to_all_staff(await hub.queue_snapshot())
 
 
@@ -366,6 +372,9 @@ async def _staff_message(ws: WebSocket, staff: dict, msg: dict):
                 await hub.call_signal({**staff, "kind": "staff"}, str(msg.get("call_id", "")), msg.get("data"))
             elif t == "call.end":
                 await hub.call_end({**staff, "kind": "staff"}, str(msg.get("call_id", "")))
+            elif str(t).startswith("icall."):
+                import team_calls
+                await team_calls.handle(hub, staff, msg)
             elif t == "activity":
                 was = staff["id"] in hub.idle
                 (hub.idle.add if msg.get("idle") else hub.idle.discard)(staff["id"])

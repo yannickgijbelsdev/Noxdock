@@ -15,6 +15,9 @@ os.environ.setdefault("SETUP_TOKEN", "setup-token-for-tests")
 os.environ.setdefault("GATEWAY_SECRET", "gw-secret")
 os.environ["NOXDOCK_SYNC_LOOP"] = "0"
 os.environ["NOXDOCK_MAIL_LOOP"] = "0"
+os.environ["NOXDOCK_AGENT_LOOP"] = "0"
+os.environ["NOXDOCK_AGENT_INLINE"] = "1"
+os.environ.setdefault("VAULT_KEY", Fernet.generate_key().decode())
 os.environ["MANAGER_EMAIL"] = "yannick@koodh.com"
 
 import motor.motor_asyncio  # noqa: E402

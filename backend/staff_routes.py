@@ -193,3 +193,16 @@ async def set_presence(body: PresenceIn, request: Request):
         import sync
         sync.push_later([staff["id"]])
     return {"presence": C.presence_of({**staff, "presence": cur})}
+
+
+@router.get("/audit")
+async def audit_log(request: Request, q: str = "", limit: int = 300):
+    """Everything that touched a customer, a right, a secret or a setting — newest first. Admins only."""
+    await C.require_admin(request)
+    import re as _re
+    query = {}
+    if q:
+        rx = {"$regex": _re.escape(q[:80]), "$options": "i"}
+        query["$or"] = [{"actor": rx}, {"action": rx}, {"target": rx}]
+    rows = await C.db().audit.find(query, {"_id": 0}).sort("at", -1).to_list(max(1, min(limit, 1000)))
+    return {"entries": rows}

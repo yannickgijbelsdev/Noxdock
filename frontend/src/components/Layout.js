@@ -4,7 +4,7 @@ import { api, errText } from '../lib/api';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera,
+  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Robot, Vault,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -15,6 +15,7 @@ import useNavStatus from './shell/useNavStatus';
 import PresenceMenu, { PresenceHost, usePresence } from './Presence';
 import { shownStatus } from './shell/KoodhStatus';
 import KoodhQueueBar from './shell/KoodhQueueBar';
+import TeamCallLayer from './TeamCallLayer';
 import LiveLayer from './LiveLayer';
 import PasswordDialog from './PasswordDialog';
 import { connect, disconnect, useQueue } from '../lib/live';
@@ -29,6 +30,8 @@ const mainNav = [
   { to: '/tickets', label: 'Tickets', icon: Ticket },
   { to: '/live', label: 'Live chats & calls', icon: MessageCircle },
   { to: '/tasks', label: 'Tasks', icon: ListChecks },
+  { to: '/agent', label: 'Agent', icon: Robot },
+  { to: '/vault', label: 'Passwords', icon: Vault },
   { to: '/announcements', label: 'Announcements', icon: Megaphone },
 ];
 const adminNav = [
@@ -187,6 +190,7 @@ export default function Layout() {
         </ProfileDock>
         <PasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
         <PresenceHost />
+        <TeamCallLayer />
         <input ref={photoInput} type="file" accept="image/*" className="hidden" data-testid="photo-input" onChange={async (e) => {
           const f = e.target.files?.[0]; e.target.value = '';
           if (!f) return;

@@ -497,3 +497,156 @@ def test_profile_photo_is_kept_in_noxdock_and_handed_to_linked_platforms(monkeyp
     c.delete("/api/me/avatar")
     me2 = c.get("/api/auth/me").json()
     assert me2.get("staff", me2)["avatar"] is None
+
+
+# ── the Noxdock agent ─────────────────────────────────────────────────────
+def test_agent_runs_tasks_through_connectors_with_approval(monkeypatch):
+    import agent
+    import mcp_client as M
+    executed = []
+
+    async def fake_open(self):
+        return {}
+
+    async def fake_tools(self):
+        return [{"name": "list_sites", "description": "Sites", "inputSchema": {"type": "object"}},
+                {"name": "publish_article", "description": "Publish", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}},
+                {"name": "delete_site", "description": "Delete"}]
+
+    async def fake_call(self, name, args):
+        executed.append((name, args, self.token))
+        return {"content": [{"type": "text", "text": f"ok {name}"}]}
+    monkeypatch.setattr(M.Session, "open", fake_open)
+    monkeypatch.setattr(M.Session, "tools", fake_tools)
+    monkeypatch.setattr(M.Session, "call", fake_call)
+    turns = []
+
+    async def fake_claude(s, system, tools, messages):
+        turns.append([t["name"] for t in tools])
+        if len(turns) == 1:
+            return {"content": [{"type": "text", "text": "Ik kijk de sites na en publiceer."},
+                                {"type": "tool_use", "id": "tu1", "name": "clara__list_sites", "input": {}},
+                                {"type": "tool_use", "id": "tu2", "name": "clara__publish_article", "input": {"id": "a1"}}],
+                    "usage": {"input_tokens": 10, "output_tokens": 5}}
+        assert messages[-1]["role"] == "user" and len(messages[-1]["content"]) == 2
+        return {"content": [{"type": "text", "text": "Artikel a1 gepubliceerd."}], "usage": {}}
+    monkeypatch.setattr(agent, "claude", fake_claude)
+    c = setup_owner()
+    r = c.post("/api/connectors", json={"name": "Clara", "url": "https://clr.koodh.com/api/mcp", "token": "mcp-token-van-yannick"})
+    con = r.json()
+    assert con["has_token"] and "token" not in con
+    pol = {t["name"]: t["policy"] for t in con["tools"]}
+    assert pol == {"list_sites": "auto", "publish_article": "ask", "delete_site": "ask"}
+    c.put(f"/api/connectors/{con['id']}/tools/delete_site", json={"policy": "off"})
+    task = c.post("/api/tasks", json={"title": "Publiceer artikel a1", "notes": "Op Radio X"}).json()
+    c.put(f"/api/tasks/{task['id']}/agent", json={"enabled": True, "connector_ids": [con["id"]]})
+    assert c.post(f"/api/tasks/{task['id']}/run").status_code == 409            # agent still off
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    s = c.get("/api/agent/settings").json()
+    assert s["has_api_key"] and "api_key" not in s
+    run = c.post(f"/api/tasks/{task['id']}/run").json()
+    run = c.get(f"/api/agent/runs/{run['id']}").json()
+    assert run["status"] == "waiting_approval" and turns[0] == ["clara__list_sites", "clara__publish_article"]   # delete_site invisible
+    assert [e[0] for e in executed] == ["list_sites"] and executed[0][2] == "mcp-token-van-yannick"
+    assert c.post(f"/api/agent/runs/{run['id']}/decide", json={"approve": True}).status_code == 200
+    run = c.get(f"/api/agent/runs/{run['id']}").json()
+    assert run["status"] == "done" and run["summary"] == "Artikel a1 gepubliceerd." and [e[0] for e in executed] == ["list_sites", "publish_article"]
+    assert any(e["kind"] == "approved" and e["by"] == "Yannick Gijbels" for e in run["log"])
+    t = [x for x in c.get("/api/tasks", params={"view": "done"}).json()["tasks"] if x["id"] == task["id"]][0]
+    assert t["status"] == "done" and t["agent_last"]["summary"] == "Artikel a1 gepubliceerd."
+    # a refused change is not carried out
+    executed.clear(); turns.clear()
+    task2 = c.post("/api/tasks", json={"title": "Nog eens"}).json()
+    run2 = c.post(f"/api/tasks/{task2['id']}/run").json()
+    c.post(f"/api/agent/runs/{run2['id']}/decide", json={"approve": False, "note": "Niet nu"})
+    assert [e[0] for e in executed] == ["list_sites"]
+    assert c.post(f"/api/agent/runs/{run2['id']}/decide", json={"approve": True}).status_code == 409
+    # switching the agent off stops everything
+    task3 = c.post("/api/tasks", json={"title": "Derde"}).json()
+    turns.clear()
+    run3 = c.post(f"/api/tasks/{task3['id']}/run").json()
+    c.put("/api/agent/settings", json={"enabled": False})
+    assert c.get(f"/api/agent/runs/{run3['id']}").json()["status"] == "stopped"
+
+
+# ── the password manager ──────────────────────────────────────────────────
+def test_vault_keeps_secrets_behind_2fa_and_sharing():
+    import vault
+    c = setup_owner()
+    inv = c.post("/api/staff/invite", json={"email": "lotte@koodh.com", "name": "Lotte Peeters", "role": "agent"}).json()
+    lotte = [s for s in c.get("/api/staff").json()["staff"] if s["email"] == "lotte@koodh.com"][0]
+    item = c.post("/api/vault", json={"title": "Proxmox veg-pve", "username": "root@pam", "url": "https://10.242.100.20:8006",
+                                     "password": "Geheim-123!", "totp": "JBSWY3DPEHPK3PXP", "scope": "private"}).json()
+    assert item["has"] == {"password": True, "notes": False, "totp": True}
+    listing = c.get("/api/vault").text
+    assert "Geheim-123!" not in listing and "JBSWY3DP" not in listing
+    stored = asyncio_run(core.db().vault.find_one({"id": item["id"]}))
+    assert "Geheim" not in str(stored)
+    # without the 2FA code: nothing
+    assert c.post(f"/api/vault/{item['id']}/reveal", json={}).status_code == 423
+    assert c.post("/api/vault/unlock", json={"code": "000000"}).status_code == 401
+    code = pyotp.TOTP(c._totp).at(int(time.time()) + 30)
+    assert c.post("/api/vault/unlock", json={"code": code}).status_code == 200
+    assert c.post(f"/api/vault/{item['id']}/reveal", json={}).json() == {"value": "Geheim-123!"}
+    assert len(c.post(f"/api/vault/{item['id']}/reveal", json={"field": "totp"}).json()["code"]) == 6
+    # changing keeps the old password as a version
+    c.put(f"/api/vault/{item['id']}", json={"title": "Proxmox veg-pve", "username": "root@pam", "password": "Nieuw-456!", "scope": "private"})
+    assert c.post(f"/api/vault/{item['id']}/reveal", json={"version": 0}).json() == {"value": "Geheim-123!"}
+    # a ciphertext moved to another item doesn't open
+    other = c.post("/api/vault", json={"title": "Andere", "password": "x", "scope": "private"}).json()
+    asyncio_run(core.db().vault.update_one({"id": other["id"]}, {"$set": {"password_enc": stored["password_enc"]}}))
+    assert c.post(f"/api/vault/{other['id']}/reveal", json={}).status_code == 500
+    # audit
+    assert any(a["action"] == "vault.shown" for a in c.get("/api/audit").json()["entries"])
+    # sharing: Lotte can't see a private item of someone else
+    assert vault._can_see(stored, {"id": lotte["id"], "role": "agent", "email": "lotte@koodh.com"}) is False
+    c.put(f"/api/vault/{item['id']}", json={"title": "Proxmox veg-pve", "scope": "shared", "shared_with": [lotte["id"], "nobody"]})
+    shared = asyncio_run(core.db().vault.find_one({"id": item["id"]}))
+    assert shared["shared_with"] == [lotte["id"]] and vault._can_see(shared, {"id": lotte["id"], "role": "agent", "email": "lotte@koodh.com"})
+    # archive, never delete
+    assert c.post(f"/api/vault/{item['id']}/archive").json()["archived"] is True
+    assert c.get("/api/vault").json()["items"][0]["title"] == "Andere"
+
+
+def asyncio_run(coro):
+    import asyncio
+    return asyncio.run(coro)
+
+
+# ── calls between colleagues ──────────────────────────────────────────────
+def _second_colleague(c, name="Lotte Peeters", email="lotte@koodh.com", status="online"):
+    sid = core.new_id()
+    asyncio_run(core.db().staff.insert_one({"id": sid, "name": name, "email": email, "role": "agent", "totp_enabled": True,
+                                            "presence": {"status": status}, "created_at": core.iso()}))
+    asyncio_run(core.db().sessions.insert_one({"sid": "s-" + sid, "staff_id": sid, "active": True, "created_at": core.iso(), "seen_at": core.iso()}))
+    cookie = core.make_jwt({"typ": "session", "sub": sid, "sid": "s-" + sid}, 600)
+    return sid, c.websocket_connect("/api/ws/staff", headers={"cookie": f"{core.COOKIE}={cookie}", **GW})
+
+
+def test_colleagues_call_each_other_and_share_screens():
+    c = setup_owner()
+    lotte_id, lotte_ws = _second_colleague(c)
+    with staff_ws(c) as me, lotte_ws as lotte:
+        _until(me, "queue"); _until(lotte, "queue")
+        me.send_text(json.dumps({"t": "icall.start", "to": lotte_id}))
+        call = _until(me, "icall.calling")["call"]
+        assert _until(lotte, "icall.ringing")["call"]["from_name"] == "Yannick Gijbels"
+        lotte.send_text(json.dumps({"t": "icall.accept", "call_id": call["id"]}))
+        _until(me, "icall.accepted")
+        snap = _until(me, "queue", where=lambda m: any(s.get("auto") == "in_call" for s in m["staff"]))
+        assert {s["id"] for s in snap["staff"] if s.get("auto") == "in_call"} >= {lotte_id}
+        me.send_text(json.dumps({"t": "icall.signal", "call_id": call["id"], "data": {"description": {"type": "offer", "sdp": "v=0"}}}))
+        assert _until(lotte, "icall.signal")["data"]["description"]["type"] == "offer"
+        me.send_text(json.dumps({"t": "icall.share", "call_id": call["id"], "on": True}))
+        assert _until(lotte, "icall.share")["on"] is True
+        lotte.send_text(json.dumps({"t": "icall.end", "call_id": call["id"]}))
+        assert _until(me, "icall.ended")["status"] == "ended"
+
+
+def test_do_not_disturb_is_not_rung():
+    c = setup_owner()
+    dnd_id, dnd_ws = _second_colleague(c, "Jonas Maes", "jonas@koodh.com", status="dnd")
+    with staff_ws(c) as me, dnd_ws as jonas:
+        _until(me, "queue")
+        me.send_text(json.dumps({"t": "icall.start", "to": dnd_id}))
+        assert "Do not disturb" in _until(me, "icall.failed")["reason"]

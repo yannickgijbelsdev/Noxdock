@@ -35,6 +35,12 @@ export default function LiveLayer() {
     if (m.t === 'call.ringing' && document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted') {
       new Notification(`Call from ${m.call.customer_name || 'a customer'}`, { body: m.call.tenant_name || '' });
     }
+    if (m.t === 'agent.approval') {
+      toast(`The agent asks your OK`, { description: `${m.task} — ${m.tool}`, duration: 20000, action: { label: 'Review', onClick: () => navigate(`/agent?run=${m.run_id}`) } });
+    }
+    if (m.t === 'agent.finished') {
+      toast(`Agent: ${m.task}`, { description: m.status, action: { label: 'Open', onClick: () => navigate(`/agent?run=${m.run_id}`) } });
+    }
     if (m.t === 'task.assigned') {
       toast(`${m.by} gave you a task`, { description: m.task.title, action: { label: 'Open', onClick: () => navigate('/tasks') } });
     }

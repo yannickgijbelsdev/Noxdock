@@ -11,6 +11,7 @@ import { send, useLive, useQueue } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
 import { Ticket, MessageCircle, PhoneIncoming, Inbox, Users, Clock, Phone, ListChecks, Calendar } from '../lib/icons';
 import { TaskRow } from './TasksPage';
+import { callColleague } from '../components/TeamCallLayer';
 
 /* Home: your place in the queue, what is waiting right now, your tickets, and who of Koodh Support is on. */
 export default function QueuePage() {
@@ -89,6 +90,12 @@ export default function QueuePage() {
                     <span className="relative"><Avatar name={s.name} color={s.avatar_color} src={s.avatar} /><span className={`absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full ring-2 ring-white ${pr.dot}`} /></span>
                     <span className="flex-1 min-w-0 text-[13px] text-zinc-800 truncate">{s.name}{s.id === staff?.id ? ' (you)' : ''}</span>
                     <span className="text-[11.5px] text-zinc-400">{pr.label}</span>
+                    {s.id !== staff?.id && s.connected && s.presence?.status !== 'dnd' && (
+                      <button type="button" onClick={() => callColleague(s.id)} title={`Call ${s.name}`} data-testid={`call-${s.id}`}
+                        className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-emerald-500 hover:text-white text-zinc-500 flex items-center justify-center transition-colors">
+                        <Phone className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </li>
                 );
               })}
