@@ -305,3 +305,32 @@ def test_linked_accounts_get_status_and_dev_mode(monkeypatch):
     c.patch(f"/api/staff/{me['id']}", json={"links": {"campaigns": "y@koodh.com"}})
     time.sleep(0.2)
     assert any(pid == "clara" and {"email": "yannick@koodh.com", "linked": False, "dev_mode": False} in pl["staff"] for pid, pl in sent)
+
+
+def test_queue_bar_for_linked_accounts_only():
+    c = setup_owner()
+    secret = add_platform(c)
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    w = widget(cust_token(secret))
+    assert w.post("/api/widget/tickets", json={"subject": "Player hapert", "text": "Laadt niet"}).status_code == 200
+    bar = c.get("/api/queue-bar").json()
+    assert bar["stats"]["open"] == 1 and bar["tickets"][0]["subject"] == "Player hapert" and bar["me"]["status"] == "online"
+    body = json.dumps({"email": "yannick@koodh.com"}).encode()
+    assert signed(c, secret, "POST", "/api/integrations/queue", body=body).json() == {"linked": False}
+    c.patch(f"/api/staff/{me['id']}", json={"links": {"clara": "yannick@koodh.com"}})
+    r = signed(c, secret, "POST", "/api/integrations/queue", body=body).json()
+    assert r["linked"] is True and r["stats"]["open"] == 1 and "customer_email" not in r["tickets"][0]
+    # unsigned: no
+    assert c.post("/api/integrations/queue", json={"email": "yannick@koodh.com"}).status_code == 401
+
+
+def test_manager_account_always_stays_owner():
+    c = setup_owner()
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    assert me["manager"] is True
+    r = c.post("/api/staff/invite", json={"email": "lotte@koodh.com", "name": "Lotte Peeters", "role": "owner"})
+    assert r.status_code == 200
+    assert c.patch(f"/api/staff/{me['id']}", json={"role": "agent"}).status_code == 403
+    assert c.patch(f"/api/staff/{me['id']}", json={"disabled": True}).status_code in (400, 403)

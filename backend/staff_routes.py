@@ -84,8 +84,12 @@ async def update_staff(staff_id: str, body: StaffUpdate, request: Request):
     target = await C.db().staff.find_one({"id": staff_id})
     if not target:
         raise HTTPException(404, "Not found")
-    if target["role"] == "owner" and admin["role"] != "owner":
+    if target["role"] == "owner" and admin["role"] != "owner" and not C.is_manager(admin):
         raise HTTPException(403, "Only an owner can change an owner")
+    if C.is_manager(target) and (body.disabled or (body.role and body.role != "owner")):
+        raise HTTPException(403, "The Manager account always stays owner and can't be blocked")
+    if C.is_manager(target) and not C.is_manager(admin) and (body.links is not None or body.dev_mode is not None or body.platforms is not None):
+        raise HTTPException(403, "Only the Manager changes the Manager account")
     upd = {}
     if body.name is not None:
         upd["name"] = body.name.strip()
@@ -133,6 +137,8 @@ async def reset_2fa(staff_id: str, request: Request):
     target = await C.db().staff.find_one({"id": staff_id})
     if not target:
         raise HTTPException(404, "Not found")
+    if C.is_manager(target) and not C.is_manager(admin):
+        raise HTTPException(403, "Only the Manager can reset the Manager's 2FA")
     await C.db().staff.update_one({"id": staff_id}, {"$set": {"totp_enabled": False}, "$unset": {"totp_secret": "", "totp_pending": ""}})
     await C.db().sessions.update_many({"staff_id": staff_id}, {"$set": {"active": False}})
     await C.audit(admin, "staff.2fa_reset", target["email"])

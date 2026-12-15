@@ -66,11 +66,12 @@ export function StaffPage() {
                       {s.dev_mode && <Pill tone="violet"><Code className="w-3 h-3" />Dev mode</Pill>}
                     </div>
                   </div>
-                  <button type="button" className={softBtn} onClick={() => setAcc({ ...s, links: { ...(s.links || {}) } })} data-testid={`accounts-${s.id}`}><Link2 className="w-4 h-4" />Accounts</button>
+                  {(!s.manager || me?.manager) && <button type="button" className={softBtn} onClick={() => setAcc({ ...s, links: { ...(s.links || {}) } })} data-testid={`accounts-${s.id}`}><Link2 className="w-4 h-4" />Accounts</button>}
+                  {s.manager ? <Pill tone="violet" className="h-9 px-4 text-[12.5px]">Manager · can do everything</Pill> : (
                   <Select value={s.role} onValueChange={(v) => patch(s.id, { role: v }, 'Role changed')} disabled={s.id === me?.id}>
                     <SelectTrigger className="h-9 w-[120px] rounded-full bg-zinc-100 border-0 text-[12.5px]"><SelectValue /></SelectTrigger>
                     <SelectContent><SelectItem value="agent">Agent</SelectItem><SelectItem value="admin">Admin</SelectItem>{me?.role === 'owner' && <SelectItem value="owner">Owner</SelectItem>}</SelectContent>
-                  </Select>
+                  </Select>)}
                   <div className="flex gap-1" title="Which platforms' customers this colleague serves (none = all)">
                     {['clara', 'campaigns', 'vdc'].map((p) => {
                       const on = (s.platforms || []).includes(p);
@@ -78,8 +79,8 @@ export function StaffPage() {
                         className={`h-8 px-2.5 rounded-full text-[11.5px] ${on ? 'bg-[#7380b6] text-white' : 'bg-zinc-100 text-zinc-500 hover:bg-zinc-200'}`}>{PLATFORM_LABEL[p]}</button>;
                     })}
                   </div>
-                  {s.id !== me?.id && <button type="button" className={softBtn} onClick={() => reset2fa(s)}>Reset 2FA</button>}
-                  {s.id !== me?.id && <button type="button" className={softBtn} onClick={() => patch(s.id, { disabled: !s.disabled }, s.disabled ? 'Unblocked' : 'Blocked')}><ShieldOff className="w-4 h-4" />{s.disabled ? 'Unblock' : 'Block'}</button>}
+                  {s.id !== me?.id && !s.manager && <button type="button" className={softBtn} onClick={() => reset2fa(s)}>Reset 2FA</button>}
+                  {s.id !== me?.id && !s.manager && <button type="button" className={softBtn} onClick={() => patch(s.id, { disabled: !s.disabled }, s.disabled ? 'Unblocked' : 'Blocked')}><ShieldOff className="w-4 h-4" />{s.disabled ? 'Unblock' : 'Block'}</button>}
                 </li>
               );
             })}

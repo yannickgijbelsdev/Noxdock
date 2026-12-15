@@ -268,3 +268,6 @@ button:not(:disabled):active { transform: scale(0.97); }
 }
 .clara-ping { animation: clara-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
 @media (prefers-reduced-motion: reduce) { .clara-ping { animation: none; } }
+
+/* Koodh Support Queue bar on top: make room in the header */
+.clara-queue-on [data-queue-hide] { opacity: 0; pointer-events: none; }

@@ -173,3 +173,57 @@ def clean_links(links: dict, known: set) -> dict:
         out[pid] = email
     return out
 
+
+
+# ── the Koodh Support Queue bar, on every platform and in Noxdock ─────────
+ACTIVE = ["open", "in_progress", "waiting"]
+TICKET_FIELDS = {"_id": 0, "id": 1, "number": 1, "subject": 1, "status": 1, "priority": 1, "platform": 1, "platform_name": 1,
+                 "tenant_name": 1, "customer_name": 1, "assigned_to": 1, "assigned_name": 1, "unread_staff": 1, "updated_at": 1, "created_at": 1}
+
+
+async def queue_bar(staff: dict) -> dict:
+    """What the bar shows: your status and time in it, open tickets (waiting for a reply first), yours,
+    chats waiting and calls ringing, and the colleagues who are on."""
+    from realtime import hub
+    p = C.presence_of(staff)
+    d = C.db()
+    tickets = await d.tickets.find({"status": {"$in": ACTIVE}}, TICKET_FIELDS).sort([("unread_staff", -1), ("updated_at", -1)]).to_list(30)
+    colleagues = []
+    for s in await d.staff.find({"disabled": {"$ne": True}, "id": {"$ne": staff["id"]}}, {"_id": 0, "id": 1, "name": 1, "avatar_color": 1, "presence": 1}).to_list(100):
+        sp = C.presence_of(s)
+        colleagues.append({"id": s["id"], "name": s.get("name", ""), "avatar_color": s.get("avatar_color"), "status": sp["status"],
+                           "since": sp.get("since"), "connected": bool(hub.staff.get(s["id"]))})
+    return {
+        "me": {"id": staff["id"], "name": staff.get("name", ""), "status": p["status"], "since": p.get("since"),
+               "focus_until": p["focus"].get("until") if p["status"] == "focus" else None,
+               "takes": [ch for ch in C.CHANNELS if C.takes(p, ch)]},
+        "stats": {"open": await d.tickets.count_documents({"status": {"$in": ACTIVE}}),
+                  "waiting": await d.tickets.count_documents({"status": {"$in": ACTIVE}, "unread_staff": True}),
+                  "unassigned": await d.tickets.count_documents({"status": {"$in": ACTIVE}, "assigned_to": None}),
+                  "mine": await d.tickets.count_documents({"status": {"$in": ACTIVE}, "assigned_to": staff["id"]}),
+                  "chats": await d.chats.count_documents({"status": "waiting"}),
+                  "calls": await d.calls.count_documents({"status": "ringing"})},
+        "tickets": tickets,
+        "colleagues": colleagues,
+        "noxdock_url": C.PUBLIC_URL,
+    }
+
+
+class QueueIn(BaseModel):
+    email: str = Field(max_length=254)
+
+
+@router.post("/integrations/queue")
+async def queue_for_platform(body: QueueIn, request: Request):
+    """A platform asks for the bar of one of its accounts — only when that account is linked to a colleague."""
+    from integrations import platform_from_request
+    p = await platform_from_request(request)
+    s = await staff_for(p["id"], body.email)
+    if not s:
+        return {"linked": False}
+    return {"linked": True, **await queue_bar(s)}
+
+
+@router.get("/queue-bar")
+async def my_queue_bar(request: Request):
+    return await queue_bar(await C.current_staff(request))

@@ -14,6 +14,7 @@ os.environ.setdefault("ENCRYPTION_KEY", Fernet.generate_key().decode())
 os.environ.setdefault("SETUP_TOKEN", "setup-token-for-tests")
 os.environ.setdefault("GATEWAY_SECRET", "gw-secret")
 os.environ["NOXDOCK_SYNC_LOOP"] = "0"
+os.environ["MANAGER_EMAIL"] = "yannick@koodh.com"
 
 import motor.motor_asyncio  # noqa: E402
 from mongomock_motor import AsyncMongoMockClient  # noqa: E402

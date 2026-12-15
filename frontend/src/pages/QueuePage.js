@@ -33,7 +33,7 @@ export default function QueuePage() {
   return (
     <div data-testid="queue-page">
       <div className="mb-8">
-        <KoodhGreeting name={staff?.name} kicker="Noxdock · Koodh Support" focusing={focusing}
+        <KoodhGreeting name={staff?.name} focusing={focusing}
           focus={{ since: p.since, until: p.focus?.until }} onChangeFocus={openFocus} onFocusOff={() => setPresence({ status: 'online' })}
           actions={[{ label: 'Tickets', onClick: () => navigate('/tickets'), primary: true }, { label: 'Live chats', onClick: () => navigate('/live') }]} />
       </div>

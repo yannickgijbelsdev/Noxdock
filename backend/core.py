@@ -112,8 +112,18 @@ async def current_staff(request: Request) -> dict:
     return await staff_from_session(request.cookies.get(COOKIE, ""))
 
 
+# The Manager account: always owner, can always do everything, and nobody else can demote, block or reset it.
+MANAGER_EMAIL = os.environ.get("MANAGER_EMAIL", "yannick.gijbels@koodh.com").strip().lower()
+
+
+def is_manager(s: dict) -> bool:
+    return bool(s) and (s.get("email") or "").lower() == MANAGER_EMAIL
+
+
 async def require_admin(request: Request) -> dict:
     staff = await current_staff(request)
+    if is_manager(staff):
+        return staff
     if staff.get("role") not in ("owner", "admin"):
         raise HTTPException(403, "Noxdock admins only")
     return staff
@@ -123,7 +133,8 @@ def public_staff(s: dict) -> dict:
     return {"id": s["id"], "name": s.get("name", ""), "email": s.get("email", ""), "role": s.get("role", "agent"),
             "avatar_color": s.get("avatar_color", "#7380b6"), "presence": presence_of(s), "disabled": bool(s.get("disabled")),
             "totp_enabled": bool(s.get("totp_enabled")), "created_at": s.get("created_at"),
-            "platforms": s.get("platforms") or [], "links": s.get("links") or {}, "dev_mode": bool(s.get("dev_mode"))}
+            "platforms": s.get("platforms") or [], "links": s.get("links") or {}, "dev_mode": bool(s.get("dev_mode")),
+            "manager": is_manager(s)}
 
 
 # Same statuses as Clara: what you choose. "In a call" and "Signed in, not active" go on top automatically,

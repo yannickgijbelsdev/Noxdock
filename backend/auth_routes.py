@@ -79,6 +79,8 @@ async def setup_first_owner(body: SetupIn, request: Request):
     if not C.same(body.token, os.environ.get("SETUP_TOKEN", "")):
         _fail(key)
         raise HTTPException(403, "Wrong setup token")
+    if C.MANAGER_EMAIL and body.email.strip().lower() != C.MANAGER_EMAIL:
+        raise HTTPException(400, f"The first account is the Manager account: {C.MANAGER_EMAIL}")
     strong_enough(body.password)
     staff = {"id": C.new_id(), "email": body.email.strip().lower(), "name": body.name.strip(), "role": "owner",
              "password_hash": hash_password(body.password), "totp_enabled": False, "created_at": C.iso()}

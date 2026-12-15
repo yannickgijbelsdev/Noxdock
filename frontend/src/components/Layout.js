@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { api } from '../lib/api';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -12,6 +13,7 @@ import TopLoadingBar from './TopLoadingBar';
 import useNavStatus from './shell/useNavStatus';
 import PresenceMenu, { PresenceHost, usePresence } from './Presence';
 import { shownStatus } from './shell/KoodhStatus';
+import KoodhQueueBar from './shell/KoodhQueueBar';
 import LiveLayer from './LiveLayer';
 import PasswordDialog from './PasswordDialog';
 import { connect, disconnect, useQueue } from '../lib/live';
@@ -78,6 +80,7 @@ export default function Layout() {
 
   const cycleTheme = () => setMode(themeMode === 'auto' ? 'light' : themeMode === 'light' ? 'dark' : 'auto');
   const ThemeIcon = themeMode === 'auto' ? SunMoon : themeMode === 'light' ? Sun : Moon;
+  const loadBar = useCallback(() => api.get('/queue-bar').then(({ data }) => data), []);
   const signOut = async () => { disconnect(); await logout(); navigate('/login'); };
 
   return (
@@ -96,7 +99,7 @@ export default function Layout() {
               <span className="font-display font-bold text-zinc-900 text-[20px] leading-none whitespace-nowrap tracking-tight">Noxdock</span>
             </button>
             {current && (
-              <span className="hidden sm:flex items-center gap-3 ml-3 min-w-0">
+              <span className="hidden sm:flex items-center gap-3 ml-3 min-w-0" data-queue-hide>
                 <span className="h-1 w-1 rounded-full bg-zinc-300" />
                 <span className="truncate text-[15px] font-medium text-zinc-500">{current.label}</span>
               </span>
@@ -168,6 +171,7 @@ export default function Layout() {
         </ProfileDock>
         <PasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
         <PresenceHost />
+        <KoodhQueueBar load={loadBar} open={(path) => navigate(path === '/' ? '/' : path)} />
       </div>
     </TooltipProvider>
   );

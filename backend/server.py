@@ -90,4 +90,6 @@ async def indexes():
     # chats/calls that were ringing when the server restarted: nobody can answer them anymore
     await d.chats.update_many({"status": "waiting"}, {"$set": {"status": "missed", "ended_at": C.iso()}})
     await d.calls.update_many({"status": {"$in": ["ringing", "active"]}}, {"$set": {"status": "ended", "ended_at": C.iso()}})
+    # the Manager account is always an active owner
+    await d.staff.update_one({"email": C.MANAGER_EMAIL}, {"$set": {"role": "owner", "disabled": False}})
     start_sync_loop()
