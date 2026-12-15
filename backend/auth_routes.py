@@ -180,10 +180,6 @@ async def logout(request: Request, response: Response):
     try:
         staff = await C.current_staff(request)
         await C.db().sessions.update_one({"sid": staff["sid"]}, {"$set": {"active": False, "ended_at": C.iso()}})
-        # signing out of Noxdock also takes you out of the queue
-        await C.db().staff.update_one({"id": staff["id"]}, {"$set": {"presence.status": "offline", "presence.since": C.iso()}})
-        from realtime import hub
-        await hub.presence_changed(staff["id"])
     except HTTPException:
         pass
     response.delete_cookie(C.COOKIE, path="/")

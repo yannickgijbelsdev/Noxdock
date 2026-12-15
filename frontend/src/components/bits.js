@@ -8,7 +8,7 @@ export const field = 'h-10 rounded-2xl bg-zinc-100 px-4 text-[13px] text-zinc-80
 
 export function Pill({ children, tone = 'zinc', className = '' }) {
   const t = { zinc: 'bg-zinc-200/70 text-zinc-600', green: 'bg-emerald-500/12 text-emerald-700', red: 'bg-red-500/12 text-red-700',
-    amber: 'bg-amber-500/15 text-amber-700', blue: 'bg-[#7380b6]/12 text-[#4f5c95]', sky: 'bg-sky-500/12 text-sky-700' }[tone];
+    amber: 'bg-amber-500/15 text-amber-700', blue: 'bg-[#7380b6]/12 text-[#4f5c95]', sky: 'bg-sky-500/12 text-sky-700', violet: 'bg-violet-500/12 text-violet-700' }[tone];
   return <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${t} ${className}`}>{children}</span>;
 }
 

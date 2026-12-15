@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import PageHeader from '../components/PageHeader';
+import { Link, useNavigate } from 'react-router-dom';
+import KoodhGreeting from '../components/shell/KoodhGreeting';
+import { STATUS_OPTIONS, shownStatus } from '../components/shell/KoodhStatus';
 import StatTile from '../components/StatTile';
 import { card, Avatar, Empty, PlatformPill, StatusPill, Pill } from '../components/bits';
-import { PRESENCE, usePresence } from '../components/Presence';
+import { CHANNELS, openFocus, teamStatus, usePresence } from '../components/Presence';
 import { Switch } from '../components/ui/switch';
 import { api, ago, PRIORITY_TONE } from '../lib/api';
 import { send, useLive, useQueue } from '../lib/live';
@@ -13,7 +14,8 @@ import { Ticket, MessageCircle, PhoneIncoming, Inbox, Users, Clock, Phone } from
 /* Home: your place in the queue, what is waiting right now, your tickets, and who of Koodh Support is on. */
 export default function QueuePage() {
   const { staff } = useAuth();
-  const [p, setPresence] = usePresence();
+  const [p, setPresence, auto] = usePresence();
+  const navigate = useNavigate();
   const q = useQueue();
   const [data, setData] = useState(null);
   const load = useCallback(() => api.get('/tickets', { params: { status: 'active' } }).then(({ data: d }) => setData(d)).catch(() => {}), []);
@@ -22,33 +24,48 @@ export default function QueuePage() {
 
   const mine = (data?.tickets || []).filter((t) => t.assigned_to === staff?.id);
   const unassigned = (data?.tickets || []).filter((t) => !t.assigned_to);
-  const team = (q.staff || []).filter((s) => s.presence?.status !== 'offline' || s.connected);
-  const cur = PRESENCE[p.status] || PRESENCE.offline;
+  const team = [...(q.staff || [])].sort((a, b) => Number(b.connected) - Number(a.connected) || (a.name || '').localeCompare(b.name || ''));
+  const cur = shownStatus(p.status, auto);
+  const chosen = STATUS_OPTIONS.find((x) => x.id === p.status) || STATUS_OPTIONS[0];
+  const focusing = p.status === 'focus';
+  const takes = CHANNELS.filter(([k]) => (focusing ? p.focus?.[k] : p.status === 'online' && p[k] !== false)).map(([, l]) => l.toLowerCase());
 
   return (
     <div data-testid="queue-page">
-      <PageHeader title={`Hi ${(staff?.name || '').split(' ')[0]}`} subtitle="Koodh Support queue — tickets, live chats and calls from Clara, Clara Campaigns and VDC." />
+      <div className="mb-8">
+        <KoodhGreeting name={staff?.name} kicker="Noxdock · Koodh Support" focusing={focusing}
+          focus={{ since: p.since, until: p.focus?.until }} onChangeFocus={openFocus} onFocusOff={() => setPresence({ status: 'online' })}
+          actions={[{ label: 'Tickets', onClick: () => navigate('/tickets'), primary: true }, { label: 'Live chats', onClick: () => navigate('/live') }]} />
+      </div>
 
       <div className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-5">
         <div className={card}>
           <div className="flex items-center gap-4 flex-wrap">
-            <span className={`w-12 h-12 rounded-2xl flex items-center justify-center ${p.status === 'available' ? 'bg-emerald-500/12' : 'bg-zinc-100'}`}>
-              <span className={`w-3.5 h-3.5 rounded-full ${cur.dot} ${p.status === 'available' ? 'nx-pulse' : ''}`} />
+            <span className={`w-12 h-12 rounded-2xl flex items-center justify-center ${p.status === 'online' ? 'bg-emerald-500/12' : focusing ? 'bg-violet-500/12' : 'bg-zinc-100'}`}>
+              <span className={`w-3.5 h-3.5 rounded-full ${cur.dot} ${p.status === 'online' && !auto ? 'nx-pulse' : ''}`} />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-[16px] font-semibold text-zinc-900">{cur.label}</p>
-              <p className="text-[12.5px] text-zinc-500">{cur.hint}{p.since && p.status !== 'offline' ? ` · since ${ago(p.since)}` : ''}</p>
+              <p className="text-[16px] font-semibold text-zinc-900" data-testid="my-status">{cur.label}{cur.id !== chosen.id ? ` · ${chosen.label}` : ''}</p>
+              <p className="text-[12.5px] text-zinc-500">
+                {takes.length ? `You take ${takes.join(', ')}` : 'Nothing new comes to you'}{p.since ? ` · since ${ago(p.since)}` : ''} · also in Clara, Campaigns and VDC
+              </p>
             </div>
-            {p.status === 'available'
-              ? <button type="button" onClick={() => setPresence({ status: 'offline' })} data-testid="leave-queue" className="h-11 px-5 rounded-full bg-zinc-100 hover:bg-zinc-200 text-[13px] font-medium text-zinc-700">Leave the queue</button>
-              : <button type="button" onClick={() => setPresence({ status: 'available' })} data-testid="join-queue" className="h-11 px-5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-semibold">Join the queue</button>}
           </div>
-          <div className="mt-5 grid grid-cols-3 gap-2.5">
+          <div className="mt-4 flex flex-wrap gap-2" data-testid="status-chips">
+            {STATUS_OPTIONS.map((o) => (
+              <button key={o.id} type="button" onClick={() => (o.id === 'focus' ? openFocus() : setPresence({ status: o.id }))}
+                className={`h-9 px-3.5 rounded-full text-[13px] font-medium inline-flex items-center gap-2 transition-colors ${p.status === o.id ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}
+                data-testid={`status-chip-${o.id}`}>
+                <span className={`w-2 h-2 rounded-full ${o.dot}`} />{o.label}
+              </button>
+            ))}
+          </div>
+          <div className="mt-4 grid grid-cols-3 gap-2.5">
             {[['tickets', 'Tickets', Ticket], ['chat', 'Live chat', MessageCircle], ['calls', 'Calls', Phone]].map(([k, label, Icon]) => (
-              <label key={k} className="rounded-2xl bg-zinc-50 vdc-soft-panel px-3.5 py-3 flex items-center gap-2.5 cursor-pointer">
+              <label key={k} className="rounded-2xl bg-zinc-50 vdc-soft-panel px-3.5 py-3 flex items-center gap-2.5 cursor-pointer" title={focusing ? 'In focus: change what still comes through with Change' : 'What you take when you are online'}>
                 <Icon className="w-4 h-4 text-zinc-500" />
                 <span className="flex-1 text-[13px] text-zinc-700">{label}</span>
-                <Switch checked={p[k] !== false} onCheckedChange={(v) => setPresence({ [k]: v })} />
+                <Switch checked={focusing ? !!p.focus?.[k] : p[k] !== false} onCheckedChange={(v) => setPresence(focusing ? { focus: { [k]: v } } : { [k]: v })} />
               </label>
             ))}
           </div>
@@ -62,12 +79,12 @@ export default function QueuePage() {
 
         <div className={card}>
           <div className="flex items-center gap-2 mb-3"><Users className="w-4 h-4 text-zinc-500" /><p className="text-[14px] font-semibold text-zinc-900">Koodh Support now</p></div>
-          {team.length === 0 ? <p className="text-[13px] text-zinc-400 py-6 text-center">Nobody is in the queue.</p> : (
+          {team.length === 0 ? <p className="text-[13px] text-zinc-400 py-6 text-center">Nobody yet.</p> : (
             <ul className="space-y-1.5">
               {team.map((s) => {
-                const pr = PRESENCE[s.presence?.status] || PRESENCE.offline;
+                const pr = teamStatus(s);
                 return (
-                  <li key={s.id} className="flex items-center gap-3 rounded-2xl px-2 py-1.5">
+                  <li key={s.id} className={`flex items-center gap-3 rounded-2xl px-2 py-1.5 ${s.connected ? '' : 'opacity-60'}`}>
                     <span className="relative"><Avatar name={s.name} color={s.avatar_color} /><span className={`absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full ring-2 ring-white ${pr.dot}`} /></span>
                     <span className="flex-1 min-w-0 text-[13px] text-zinc-800 truncate">{s.name}{s.id === staff?.id ? ' (you)' : ''}</span>
                     <span className="text-[11.5px] text-zinc-400">{pr.label}</span>

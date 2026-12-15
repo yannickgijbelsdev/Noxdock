@@ -1,21 +1,22 @@
 """Koodh Support staff: who works in Noxdock, their role, and their place in the queue.
 
 A colleague is invited with a one-time link (48 hours); they choose a password and set up 2FA.
-Presence: offline · available · busy · away, plus which channels they take (tickets, chat, calls).
+Presence: the same statuses as Clara (online · away · focus · do not disturb), which channels they take
+(tickets, chat, calls), and in focus what still comes through. It follows them to every linked platform (sync.py).
 """
 from datetime import timedelta
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import core as C
 from auth_routes import hash_password, strong_enough
+from integrations import KNOWN as KNOWN_PLATFORMS
 
 router = APIRouter(prefix="/api", tags=["staff"])
 
 ROLES = ("owner", "admin", "agent")
-STATUSES = ("offline", "available", "busy", "away")
 COLORS = ["#7380b6", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"]
 
 
@@ -73,6 +74,8 @@ class StaffUpdate(BaseModel):
     role: Optional[str] = None
     disabled: Optional[bool] = None
     platforms: Optional[List[str]] = None   # which platforms' customers this colleague serves ([] = all)
+    links: Optional[Dict[str, str]] = None  # their own account on each platform: {platform: email}
+    dev_mode: Optional[bool] = None         # Clara's dev mode for their linked accounts
 
 
 @router.patch("/staff/{staff_id}")
@@ -92,6 +95,19 @@ async def update_staff(staff_id: str, body: StaffUpdate, request: Request):
         upd["role"] = body.role
     if body.platforms is not None:
         upd["platforms"] = [p for p in body.platforms if isinstance(p, str)][:10]
+    removed = []
+    if body.links is not None:
+        import sync
+        known = {p["id"] for p in await C.db().platforms.find({}, {"_id": 0, "id": 1}).to_list(20)} | set(KNOWN_PLATFORMS)
+        links = sync.clean_links(body.links, known)
+        for pid, email in links.items():
+            other = await C.db().staff.find_one({f"links.{pid}": email, "id": {"$ne": staff_id}}, {"_id": 0, "name": 1})
+            if other:
+                raise HTTPException(400, f"{email} is already linked to {other['name']}")
+        removed = [(pid, e) for pid, e in (target.get("links") or {}).items() if links.get(pid) != e]
+        upd["links"] = links
+    if body.dev_mode is not None:
+        upd["dev_mode"] = body.dev_mode
     if body.disabled is not None:
         if staff_id == admin["id"]:
             raise HTTPException(400, "You cannot block yourself")
@@ -102,10 +118,12 @@ async def update_staff(staff_id: str, body: StaffUpdate, request: Request):
     await C.db().staff.update_one({"id": staff_id}, {"$set": upd})
     if upd.get("disabled"):
         await C.db().sessions.update_many({"staff_id": staff_id}, {"$set": {"active": False}})
-        await C.db().staff.update_one({"id": staff_id}, {"$set": {"presence.status": "offline"}})
     await C.audit(admin, "staff.updated", target["email"], **{k: v for k, v in upd.items()})
     from realtime import hub
     await hub.presence_changed(staff_id)
+    if {"links", "dev_mode", "disabled", "name"} & set(upd):
+        import sync
+        sync.push_later([staff_id], removed=removed)
     return {"ok": True}
 
 
@@ -126,45 +144,35 @@ class PresenceIn(BaseModel):
     tickets: Optional[bool] = None
     chat: Optional[bool] = None
     calls: Optional[bool] = None
+    focus_minutes: Optional[int] = Field(None, ge=5, le=24 * 60)   # empty with focus: until you turn it off
+    focus: Optional[Dict[str, bool]] = None                          # in focus: which channels still come through
 
 
 @router.put("/me/presence")
 async def set_presence(body: PresenceIn, request: Request):
     staff = await C.current_staff(request)
     cur = C.presence_of(staff)
+    before = cur["status"]
     if body.status is not None:
-        if body.status not in STATUSES:
+        if body.status not in C.STATUSES:
             raise HTTPException(400, "Unknown status")
         if body.status != cur["status"]:
             cur["since"] = C.iso()
         cur["status"] = body.status
-    for ch in ("tickets", "chat", "calls"):
+        if body.status == "focus":
+            cur["focus"]["until"] = C.iso(C.now() + timedelta(minutes=body.focus_minutes)) if body.focus_minutes else None
+        else:
+            cur["focus"]["until"] = None
+    for ch in C.CHANNELS:
         v = getattr(body, ch)
         if v is not None:
             cur[ch] = v
+        if body.focus and isinstance(body.focus.get(ch), bool):
+            cur["focus"][ch] = body.focus[ch]
     await C.db().staff.update_one({"id": staff["id"]}, {"$set": {"presence": cur}})
     from realtime import hub
     await hub.presence_changed(staff["id"])
-    return {"presence": cur}
-
-
-@router.get("/me/sessions")
-async def my_sessions(request: Request):
-    staff = await C.current_staff(request)
-    rows = await C.db().sessions.find({"staff_id": staff["id"], "active": True}, {"_id": 0, "sid": 1, "created_at": 1, "seen_at": 1, "ip": 1, "ua": 1}).to_list(50)
-    for r in rows:
-        r["current"] = r["sid"] == staff["sid"]
-        r["sid"] = r["sid"][:6]
-    return {"sessions": rows}
-
-
-@router.get("/audit")
-async def audit_log(request: Request, q: str = "", limit: int = 200):
-    await C.require_admin(request)
-    query = {}
-    if q:
-        import re
-        rx = {"$regex": re.escape(q[:80]), "$options": "i"}
-        query = {"$or": [{"action": rx}, {"target": rx}, {"actor": rx}]}
-    rows = await C.db().audit.find(query, {"_id": 0}).sort("at", -1).to_list(min(max(limit, 1), 1000))
-    return {"entries": rows}
+    if body.status is not None or before != cur["status"]:
+        import sync
+        sync.push_later([staff["id"]])
+    return {"presence": C.presence_of({**staff, "presence": cur})}

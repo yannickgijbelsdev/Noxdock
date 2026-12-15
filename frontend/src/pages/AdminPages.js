@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { UserPlus, Users, Plug, Copy, RotateCcw, Megaphone, Plus, History, Search, ShieldOff, Loader2, Check } from '../lib/icons';
+import { UserPlus, Users, Plug, Copy, RotateCcw, Megaphone, Plus, History, Search, ShieldOff, Loader2, Check, Link2, Code } from '../lib/icons';
 
 function OnceSecret({ title, value, text, onClose }) {
   const [copied, setCopied] = useState(false);
@@ -33,6 +33,7 @@ export function StaffPage() {
   const [rows, setRows] = useState(null);
   const [inv, setInv] = useState({ open: false, email: '', name: '', role: 'agent' });
   const [link, setLink] = useState('');
+  const [acc, setAcc] = useState(null);   // the colleague whose platform accounts you are editing
   const load = useCallback(() => api.get('/staff').then(({ data }) => setRows(data.staff)).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
   const patch = async (id, body, ok) => { try { await api.patch(`/staff/${id}`, body); if (ok) toast.success(ok); load(); } catch (e) { toast.error(errText(e)); } };
@@ -60,7 +61,12 @@ export function StaffPage() {
                   <div className="flex-1 min-w-[200px]">
                     <p className="text-[14px] font-medium text-zinc-900">{s.name}{s.id === me?.id ? ' (you)' : ''}</p>
                     <p className="text-[12px] text-zinc-500">{s.email} · {pr.label}{!s.totp_enabled ? ' · 2FA not set up yet' : ''}</p>
+                    <div className="mt-1 flex flex-wrap gap-1" data-testid={`links-${s.id}`}>
+                      {Object.keys(s.links || {}).map((pid) => <Pill key={pid} tone="blue"><Link2 className="w-3 h-3" />{PLATFORM_LABEL[pid] || pid}</Pill>)}
+                      {s.dev_mode && <Pill tone="violet"><Code className="w-3 h-3" />Dev mode</Pill>}
+                    </div>
                   </div>
+                  <button type="button" className={softBtn} onClick={() => setAcc({ ...s, links: { ...(s.links || {}) } })} data-testid={`accounts-${s.id}`}><Link2 className="w-4 h-4" />Accounts</button>
                   <Select value={s.role} onValueChange={(v) => patch(s.id, { role: v }, 'Role changed')} disabled={s.id === me?.id}>
                     <SelectTrigger className="h-9 w-[120px] rounded-full bg-zinc-100 border-0 text-[12.5px]"><SelectValue /></SelectTrigger>
                     <SelectContent><SelectItem value="agent">Agent</SelectItem><SelectItem value="admin">Admin</SelectItem>{me?.role === 'owner' && <SelectItem value="owner">Owner</SelectItem>}</SelectContent>
@@ -94,6 +100,45 @@ export function StaffPage() {
           </form>
         </DialogContent>
       </Dialog>
+      <Dialog open={!!acc} onOpenChange={(o) => !o && setAcc(null)}>
+        <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl">{acc?.name} on the platforms</DialogTitle>
+            <DialogDescription className="text-zinc-500">The account {acc?.name?.split(' ')[0]} signs in with on each platform. Their status and focus follow them there, and dev mode is set from here.</DialogDescription>
+          </DialogHeader>
+          {acc && (
+            <form className="space-y-3 mt-2" onSubmit={async (e) => {
+              e.preventDefault();
+              const links = Object.fromEntries(Object.entries(acc.links).filter(([, v]) => v && v.trim()));
+              await patch(acc.id, { links, dev_mode: !!acc.dev_mode }, 'Saved — the platforms are updated');
+              setAcc(null);
+            }}>
+              {['clara', 'campaigns', 'vdc'].map((pid) => (
+                <label key={pid} className="block">
+                  <span className="flex items-center justify-between text-[12px] font-medium text-zinc-500 mb-1 px-1">
+                    {PLATFORM_LABEL[pid]}
+                    {!acc.links[pid] && <button type="button" className="text-[#5f6ca3] hover:underline" onClick={() => setAcc({ ...acc, links: { ...acc.links, [pid]: acc.email } })}>Use {acc.email}</button>}
+                  </span>
+                  <input className={field} type="email" value={acc.links[pid] || ''} placeholder="Not linked" data-testid={`link-${pid}`}
+                    onChange={(e) => setAcc({ ...acc, links: { ...acc.links, [pid]: e.target.value } })} />
+                </label>
+              ))}
+              <label className="flex items-center gap-3 rounded-2xl bg-zinc-50 vdc-soft-panel px-4 py-3 cursor-pointer">
+                <Code className="w-4 h-4 text-zinc-500" />
+                <span className="flex-1">
+                  <span className="block text-[13px] font-medium text-zinc-800">Dev mode</span>
+                  <span className="block text-[11.5px] text-zinc-500">The dev mode button in Clara for this colleague's linked account. No longer set in Clara itself.</span>
+                </span>
+                <Switch checked={!!acc.dev_mode} onCheckedChange={(v) => setAcc({ ...acc, dev_mode: v })} data-testid="dev-mode" />
+              </label>
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" className={softBtn} onClick={() => setAcc(null)}>Cancel</button>
+                <button type="submit" className={primary} data-testid="accounts-save"><Check className="w-4 h-4" />Save</button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
       <OnceSecret title="Invite link" value={link} onClose={() => setLink('')} text="Send this link to your colleague. It is shown only once and works for 48 hours." />
     </div>
   );
@@ -110,6 +155,13 @@ export function PlatformsPage() {
   const add = async (e) => {
     e.preventDefault();
     try { const { data } = await api.post('/platforms', form); setSecret({ value: data.secret, title: `Secret for ${form.name}` }); load(); } catch (err) { toast.error(errText(err)); }
+  };
+  const syncNow = async (p) => {
+    try {
+      const { data } = await api.post(`/platforms/${p.id}/sync`);
+      if (data.ok) toast.success(`${p.name} is up to date (${data.linked} linked ${data.linked === 1 ? 'colleague' : 'colleagues'})`); else toast.error(data.error);
+      load();
+    } catch (e) { toast.error(errText(e)); }
   };
   const rotate = async (p) => {
     if (!(await confirm({ title: `New secret for ${p.name}?`, description: `${p.name} stops reaching Noxdock until you put the new secret in its settings (NOXDOCK_SECRET).`, confirmLabel: 'Make new secret', destructive: true }))) return;
@@ -129,9 +181,13 @@ export function PlatformsPage() {
                   <div className="flex-1 min-w-[200px]">
                     <p className="text-[14px] font-medium text-zinc-900">{p.name} <span className="text-zinc-400 font-normal text-[12px]">· {p.id}</span></p>
                     <p className="text-[12px] text-zinc-500">{p.base_url} · {p.last_seen_at ? `last contact ${ago(p.last_seen_at)}` : 'not heard from yet'}</p>
+                    <p className={`text-[11.5px] ${p.last_sync_error ? 'text-amber-700' : 'text-zinc-400'}`} data-testid={`sync-${p.id}`}>
+                      {p.last_sync_at ? `Statuses and dev mode sent ${ago(p.last_sync_at)}${p.last_sync_error ? ` — ${p.last_sync_error}` : ''}` : 'Statuses and dev mode not sent yet'}
+                    </p>
                   </div>
                   {p.last_seen_at ? <Pill tone="green">Connected</Pill> : <Pill tone="amber">Waiting</Pill>}
                   <Switch checked={p.enabled !== false} onCheckedChange={(v) => api.patch(`/platforms/${p.id}`, { enabled: v }).then(load)} />
+                  <button type="button" className={softBtn} onClick={() => syncNow(p)} data-testid={`sync-now-${p.id}`}><RotateCcw className="w-4 h-4" />Sync now</button>
                   <button type="button" className={softBtn} onClick={() => rotate(p)}><RotateCcw className="w-4 h-4" />New secret</button>
                 </li>
               ))}

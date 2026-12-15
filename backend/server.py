@@ -21,6 +21,7 @@ from extras import router as extras_router
 from integrations import router as integrations_router
 from realtime import customer_socket, staff_socket
 from staff_routes import router as staff_router
+from sync import router as sync_router, start_loop as start_sync_loop
 from tickets import router as tickets_router
 from widget import router as widget_router
 
@@ -52,7 +53,7 @@ async def gate(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_credentials=False,
                    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
-for r in (auth_router, staff_router, tickets_router, integrations_router, widget_router, extras_router):
+for r in (auth_router, staff_router, sync_router, tickets_router, integrations_router, widget_router, extras_router):
     app.include_router(r)
 
 
@@ -89,3 +90,4 @@ async def indexes():
     # chats/calls that were ringing when the server restarted: nobody can answer them anymore
     await d.chats.update_many({"status": "waiting"}, {"$set": {"status": "missed", "ended_at": C.iso()}})
     await d.calls.update_many({"status": {"$in": ["ringing", "active"]}}, {"$set": {"status": "ended", "ended_at": C.iso()}})
+    start_sync_loop()

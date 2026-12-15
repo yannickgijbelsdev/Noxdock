@@ -1,0 +1,175 @@
+"""Your Noxdock account on every platform: status (with focus) and dev mode follow you everywhere.
+
+Noxdock is the source. Each colleague can be linked to an account on Clara, Clara Campaigns and VDC
+(staff.links = {platform: email}). Noxdock pushes to each platform:
+
+    POST {base_url}/api/noxdock/sync
+    Authorization: Noxdock noxdock:<unix ts>:<HMAC-SHA256(platform secret, ts\\nPOST\\n/api/noxdock/sync\\nsha256(body))>
+    {"full": bool, "staff": [{"email", "name", "linked", "status", "since", "focus_until", "dev_mode"}]}
+
+— whenever a status, link or dev-mode setting changes, and every 10 minutes for everyone (full=true:
+linked accounts that are not in the list are no longer linked).
+
+When a linked person changes their status on a platform, the platform tells Noxdock with a signed
+POST /api/integrations/presence; Noxdock stores it and passes it on to the other platforms.
+"""
+import asyncio
+import json
+import logging
+import os
+import re
+import time
+from typing import Optional
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+import core as C
+
+router = APIRouter(prefix="/api", tags=["sync"])
+logger = logging.getLogger("noxdock.sync")
+SYNC_PATH = "/api/noxdock/sync"
+EVERY = 600
+EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,24}$")
+
+
+def entry(s: dict, pid: str) -> dict:
+    p = C.presence_of(s)
+    return {"email": (s.get("links") or {}).get(pid, ""), "name": s.get("name", ""), "linked": not s.get("disabled"),
+            "status": p["status"], "since": p.get("since"), "focus_until": p["focus"].get("until") if p["status"] == "focus" else None,
+            "dev_mode": bool(s.get("dev_mode")) and not s.get("disabled")}
+
+
+async def _post(p: dict, payload: dict) -> Optional[str]:
+    """Send one sync to one platform. Returns an error text, or None when it worked."""
+    from integrations import sign
+    base = (p.get("base_url") or "").rstrip("/")
+    if not base.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+        return "This platform has no web address"
+    body = json.dumps(payload, default=str).encode()
+    ts = int(time.time())
+    auth = f"Noxdock noxdock:{ts}:{sign(C.decrypt(p['secret']), ts, 'POST', SYNC_PATH, body)}"
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+            r = await client.post(base + SYNC_PATH, content=body, headers={"Authorization": auth, "Content-Type": "application/json"})
+        err = None if r.status_code == 200 else (
+            "The platform doesn't know Noxdock yet (NOXDOCK_URL/NOXDOCK_SECRET not set)" if r.status_code in (404, 503)
+            else "The platform did not accept the signature — check the secret" if r.status_code == 401 else f"HTTP {r.status_code}")
+    except httpx.HTTPError as e:
+        err = f"Not reachable ({type(e).__name__})"
+    await C.db().platforms.update_one({"id": p["id"]}, {"$set": {"last_sync_at": C.iso(), "last_sync_error": err}})
+    return err
+
+
+async def push(staff_ids: Optional[list] = None, *, skip: str = "", removed: Optional[list] = None, full: bool = False) -> dict:
+    """Send the current state of these colleagues (or everyone) to every platform they are linked to.
+    removed: [(platform, email)] for links that were just taken away."""
+    q = {} if staff_ids is None else {"id": {"$in": staff_ids}}
+    staff = await C.db().staff.find(q, {"_id": 0, "password_hash": 0, "totp_secret": 0, "totp_pending": 0}).to_list(500)
+    out = {}
+    for p in await C.db().platforms.find({"enabled": {"$ne": False}}, {"_id": 0}).to_list(20):
+        if p["id"] == skip:
+            continue
+        rows = [entry(s, p["id"]) for s in staff if (s.get("links") or {}).get(p["id"])]
+        rows += [{"email": e, "linked": False, "dev_mode": False} for pid, e in (removed or []) if pid == p["id"]]
+        if not rows and not full:
+            continue
+        out[p["id"]] = await _post(p, {"full": full, "staff": rows})
+    return out
+
+
+def push_later(staff_ids: Optional[list] = None, **kw):
+    """Don't keep the person waiting for the platforms."""
+    async def run():
+        try:
+            await push(staff_ids, **kw)
+        except Exception:  # noqa: BLE001
+            logger.exception("sync failed")
+    asyncio.get_event_loop().create_task(run())
+
+
+async def loop():
+    await asyncio.sleep(30)
+    while True:
+        try:
+            await push(full=True)
+        except Exception:  # noqa: BLE001
+            logger.exception("sync loop")
+        await asyncio.sleep(EVERY)
+
+
+def start_loop():
+    if os.environ.get("NOXDOCK_SYNC_LOOP", "1") != "0":
+        asyncio.get_event_loop().create_task(loop())
+
+
+# ── from the platforms ────────────────────────────────────────────────────
+class PresenceIn(BaseModel):
+    email: str = Field(max_length=254)
+    status: str
+    focus_until: Optional[str] = Field(None, max_length=40)
+
+
+async def staff_for(pid: str, email: str) -> Optional[dict]:
+    email = (email or "").strip().lower()
+    if not email:
+        return None
+    return await C.db().staff.find_one({f"links.{pid}": email, "disabled": {"$ne": True}}, {"_id": 0, "password_hash": 0, "totp_secret": 0})
+
+
+@router.post("/integrations/presence")
+async def presence_from_platform(body: PresenceIn, request: Request):
+    from integrations import platform_from_request
+    p = await platform_from_request(request)
+    if body.status not in C.STATUSES:
+        raise HTTPException(400, "Unknown status")
+    s = await staff_for(p["id"], body.email)
+    if not s:
+        return {"linked": False}
+    cur = C.presence_of(s)
+    if body.status != cur["status"]:
+        cur["since"] = C.iso()
+    cur["status"] = body.status
+    cur["focus"]["until"] = body.focus_until if body.status == "focus" else None
+    await C.db().staff.update_one({"id": s["id"]}, {"$set": {"presence": cur}})
+    await C.audit({"id": s["id"], "name": s.get("name")}, "presence.changed", body.status, via=p["id"])
+    from realtime import hub
+    await hub.presence_changed(s["id"])
+    push_later([s["id"]], skip=p["id"])
+    return {"linked": True, "status": C.presence_of({**s, "presence": cur})["status"]}
+
+
+@router.get("/integrations/staff")
+async def staff_lookup(email: str, request: Request):
+    """A platform asks: is this one of its accounts linked to a Noxdock colleague? (e.g. right after sign-in)"""
+    from integrations import platform_from_request
+    p = await platform_from_request(request)
+    s = await staff_for(p["id"], email)
+    return entry(s, p["id"]) if s else {"email": email, "linked": False, "dev_mode": False}
+
+
+@router.post("/platforms/{pid}/sync")
+async def sync_now(pid: str, request: Request):
+    admin = await C.require_admin(request)
+    if not await C.db().platforms.find_one({"id": pid}):
+        raise HTTPException(404, "Not found")
+    staff = await C.db().staff.find({f"links.{pid}": {"$exists": True}}, {"_id": 0, "id": 1}).to_list(500)
+    p = await C.db().platforms.find_one({"id": pid}, {"_id": 0})
+    rows = [entry(s, pid) for s in await C.db().staff.find({"id": {"$in": [x["id"] for x in staff]}}, {"_id": 0}).to_list(500)]
+    err = await _post(p, {"full": True, "staff": rows})
+    await C.audit(admin, "platform.synced", pid, error=err)
+    return {"ok": err is None, "error": err, "linked": len(rows)}
+
+
+def clean_links(links: dict, known: set) -> dict:
+    out = {}
+    for pid, email in (links or {}).items():
+        email = str(email or "").strip().lower()
+        if pid not in known or not email:
+            continue
+        if not EMAIL.match(email):
+            raise HTTPException(400, f"That is not an email address: {email}")
+        out[pid] = email
+    return out
+

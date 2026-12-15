@@ -123,14 +123,37 @@ def public_staff(s: dict) -> dict:
     return {"id": s["id"], "name": s.get("name", ""), "email": s.get("email", ""), "role": s.get("role", "agent"),
             "avatar_color": s.get("avatar_color", "#7380b6"), "presence": presence_of(s), "disabled": bool(s.get("disabled")),
             "totp_enabled": bool(s.get("totp_enabled")), "created_at": s.get("created_at"),
-            "platforms": s.get("platforms") or []}
+            "platforms": s.get("platforms") or [], "links": s.get("links") or {}, "dev_mode": bool(s.get("dev_mode"))}
 
 
-DEFAULT_PRESENCE = {"status": "offline", "tickets": True, "chat": True, "calls": True, "since": None}
+# Same statuses as Clara: what you choose. "In a call" and "Signed in, not active" go on top automatically,
+# and you are offline when Noxdock isn't open anywhere.
+STATUSES = ("online", "away", "focus", "dnd")
+_OLD_STATUS = {"available": "online", "busy": "dnd", "offline": "away"}
+CHANNELS = ("tickets", "chat", "calls")
+DEFAULT_PRESENCE = {"status": "online", "tickets": True, "chat": True, "calls": True, "since": None,
+                    "focus": {"until": None, "tickets": False, "chat": False, "calls": False}}
 
 
 def presence_of(s: dict) -> dict:
-    return {**DEFAULT_PRESENCE, **(s.get("presence") or {})}
+    p = {**DEFAULT_PRESENCE, **(s.get("presence") or {})}
+    p["focus"] = {**DEFAULT_PRESENCE["focus"], **(p.get("focus") or {})}
+    p["status"] = _OLD_STATUS.get(p["status"], p["status"])
+    if p["status"] not in STATUSES:
+        p["status"] = "online"
+    if p["status"] == "focus" and p["focus"].get("until") and p["focus"]["until"] <= iso():
+        p["status"] = "online"          # focus time is up
+    return p
+
+
+def takes(p: dict, channel: str) -> bool:
+    """Does this colleague take new work on this channel right now? Online: the channels they turned on.
+    Focus: only what they let through. Away and Do not disturb: nothing new."""
+    if p["status"] == "online":
+        return p.get(channel) is not False
+    if p["status"] == "focus":
+        return bool(p["focus"].get(channel))
+    return False
 
 
 # ── audit log: everything that touches a customer or a right ──────────────

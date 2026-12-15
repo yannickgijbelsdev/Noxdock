@@ -10,7 +10,8 @@ import FloatingRail from './shell/FloatingRail';
 import ProfileDock from './shell/ProfileDock';
 import TopLoadingBar from './TopLoadingBar';
 import useNavStatus from './shell/useNavStatus';
-import PresenceMenu, { PRESENCE } from './Presence';
+import PresenceMenu, { PresenceHost, usePresence } from './Presence';
+import { shownStatus } from './shell/KoodhStatus';
 import LiveLayer from './LiveLayer';
 import PasswordDialog from './PasswordDialog';
 import { connect, disconnect, useQueue } from '../lib/live';
@@ -36,8 +37,8 @@ const THEME_LABEL = { auto: 'Auto', light: 'Light', dark: 'Dark' };
 const isActive = (pathname, item) => (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + '/'));
 
 function LogoTile() {
-  const { staff } = useAuth();
-  const dot = (PRESENCE[staff?.presence?.status] || PRESENCE.offline).dot;
+  const [p, , auto] = usePresence();
+  const dot = shownStatus(p.status, auto).dot;
   return (
     <div className="relative w-[46px] h-[46px] rounded-[15px] flex items-center justify-center bg-white clara-logo-tile" data-testid="rail-logo">
       <img src="/koodh-beak.png" alt="" className="w-7 h-7 object-contain" draggable="false" />
@@ -53,6 +54,9 @@ export default function Layout() {
   const [theme, , themeMode] = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [presence, , auto] = usePresence();
+  const shown = shownStatus(presence.status, auto);
   const [routeLoading, setRouteLoading] = useState(false);
   const { online } = useQueue();
 
@@ -103,7 +107,6 @@ export default function Layout() {
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Reconnecting…
                 </span>
               )}
-              <PresenceMenu />
             </div>
           </div>
         </header>
@@ -138,7 +141,9 @@ export default function Layout() {
 
         <LiveLayer />
 
-        <ProfileDock user={staff} dotClass={(PRESENCE[staff?.presence?.status] || PRESENCE.offline).dot}>
+        <ProfileDock user={staff} dotClass={shown.dot} label={shown.label} open={menuOpen} onOpenChange={setMenuOpen}>
+          <PresenceMenu closeMenu={() => setMenuOpen(false)} />
+          <DropdownMenuSeparator className="bg-zinc-100" />
           <div className="px-3 py-2.5 flex items-center gap-3">
             <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold" style={{ background: staff?.avatar_color || '#0f172a' }}>
               {(staff?.name || 'N').charAt(0).toUpperCase()}
@@ -162,6 +167,7 @@ export default function Layout() {
           </DropdownMenuItem>
         </ProfileDock>
         <PasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
+        <PresenceHost />
       </div>
     </TooltipProvider>
   );

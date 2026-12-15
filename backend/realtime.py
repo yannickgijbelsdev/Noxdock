@@ -39,6 +39,7 @@ async def ring_settings() -> dict:
 class Hub:
     def __init__(self):
         self.staff = defaultdict(set)      # staff id → websockets
+        self.idle = set()                  # staff ids without mouse/keyboard for a while
         self.customers = defaultdict(set)  # "platform:customer id" → websockets
         self.timers: dict = {}
 
@@ -64,17 +65,20 @@ class Hub:
 
     # ── who can pick something up ─────────────────────────────────────────
     async def available(self, channel: str, platform: str) -> list:
-        rows = await C.db().staff.find({"disabled": {"$ne": True}, "presence.status": "available", f"presence.{channel}": {"$ne": False}},
-                                       {"_id": 0, "id": 1, "platforms": 1}).to_list(200)
-        return [r["id"] for r in rows if (not r.get("platforms") or platform in r["platforms"]) and self.staff.get(r["id"])]
+        rows = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "platforms": 1, "presence": 1}).to_list(200)
+        return [r["id"] for r in rows if C.takes(C.presence_of(r), channel)
+                and (not r.get("platforms") or platform in r["platforms"]) and self.staff.get(r["id"])]
 
     async def queue_snapshot(self) -> dict:
         chats = await C.db().chats.find({"status": "waiting"}, {"_id": 0, "messages": 0}).sort("created_at", 1).to_list(50)
         calls = await C.db().calls.find({"status": "ringing"}, {"_id": 0}).sort("created_at", 1).to_list(50)
         staff = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "presence": 1, "avatar_color": 1}).to_list(200)
+        in_call = {c["agent_id"] for c in await C.db().calls.find({"status": "active"}, {"_id": 0, "agent_id": 1}).to_list(200) if c.get("agent_id")}
         for s in staff:
             s["presence"] = C.presence_of(s)
             s["connected"] = bool(self.staff.get(s["id"]))
+            # automatic, on top of the chosen status — the same as in Clara
+            s["auto"] = "in_call" if s["id"] in in_call else "idle" if s["connected"] and s["id"] in self.idle else None
         return {"t": "queue", "chats": chats, "calls": calls, "staff": staff}
 
     async def presence_changed(self, staff_id: str):
@@ -338,6 +342,7 @@ async def staff_socket(ws: WebSocket):
         hub.staff[staff["id"]].discard(ws)
         if not hub.staff[staff["id"]]:
             hub.staff.pop(staff["id"], None)
+            hub.idle.discard(staff["id"])
             await hub.to_all_staff(await hub.queue_snapshot())
 
 
@@ -355,6 +360,11 @@ async def _staff_message(ws: WebSocket, staff: dict, msg: dict):
                 await hub.call_signal({**staff, "kind": "staff"}, str(msg.get("call_id", "")), msg.get("data"))
             elif t == "call.end":
                 await hub.call_end({**staff, "kind": "staff"}, str(msg.get("call_id", "")))
+            elif t == "activity":
+                was = staff["id"] in hub.idle
+                (hub.idle.add if msg.get("idle") else hub.idle.discard)(staff["id"])
+                if was != (staff["id"] in hub.idle):
+                    await hub.presence_changed(staff["id"])
             elif t == "ping":
                 await ws.send_text('{"t":"pong"}')
 

@@ -1,63 +1,81 @@
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { Switch } from './ui/switch';
 import { api, errText } from '../lib/api';
+import { send, useQueue } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
-import { toast } from 'sonner';
-import { Check, ChevronDown } from '../lib/icons';
+import FocusSetup from './shell/FocusSetup';
+import { AUTO_STATES, STATUS_OPTIONS, StatusSection, shownStatus, watchIdle } from './shell/KoodhStatus';
 
-/* Your place in the queue: status + which channels you take. Lives in the top bar and the rail tile. */
+/* Your status — the same as in Clara, kept by Noxdock and shown on every platform your account is linked to. */
 export const PRESENCE = {
-  available: { label: 'Available', dot: 'bg-emerald-500', hint: 'You get tickets, chats and calls' },
-  busy: { label: 'Busy', dot: 'bg-orange-500', hint: 'In the queue, but nothing new rings' },
-  away: { label: 'Away', dot: 'bg-amber-400', hint: 'Back soon' },
-  offline: { label: 'Not in queue', dot: 'bg-zinc-400', hint: 'Nothing comes to you' },
+  ...Object.fromEntries(STATUS_OPTIONS.map((s) => [s.id, s])),
+  ...Object.fromEntries(Object.entries(AUTO_STATES).map(([k, v]) => [k, { id: k, ...v }])),
 };
-const CHANNELS = [['tickets', 'Tickets'], ['chat', 'Live chat'], ['calls', 'Calls']];
+export const CHANNELS = [
+  ['tickets', 'New tickets', 'Tickets that are given to you'],
+  ['chat', 'Live chats', 'Customers who start a chat'],
+  ['calls', 'Calls', 'Customers who call from Clara, Campaigns or VDC'],
+];
+
+/** How someone in the team list shows: offline when Noxdock isn't open, then calls and inactivity over their status. */
+export function teamStatus(s) {
+  if (!s?.connected) return PRESENCE.offline;
+  return shownStatus(s.presence?.status, s.auto);
+}
 
 export function usePresence() {
   const { staff, setStaff } = useAuth();
-  const p = staff?.presence || { status: 'offline', tickets: true, chat: true, calls: true };
+  const q = useQueue();
+  const fromQueue = (q.staff || []).find((s) => s.id === staff?.id);
+  // the queue snapshot is the freshest: a status set in Clara or VDC arrives there first
+  useEffect(() => {
+    if (fromQueue && JSON.stringify(fromQueue.presence) !== JSON.stringify(staff?.presence)) setStaff((s) => (s ? { ...s, presence: fromQueue.presence } : s));
+  }, [fromQueue?.presence]); // eslint-disable-line react-hooks/exhaustive-deps
+  const p = staff?.presence || { status: 'online', tickets: true, chat: true, calls: true, focus: {} };
   const set = async (patch) => {
     try { const { data } = await api.put('/me/presence', patch); setStaff((s) => ({ ...s, presence: data.presence })); }
     catch (e) { toast.error(errText(e, 'Could not change your status')); }
   };
-  return [p, set];
+  return [p, set, fromQueue?.auto || null];
 }
 
-export default function PresenceMenu({ compact = false }) {
+const FOCUS_EVENT = 'noxdock:focus-setup';
+export const openFocus = () => window.dispatchEvent(new Event(FOCUS_EVENT));
+
+/** Lives once in the layout: the focus dialog and the "not active" watcher. */
+export function PresenceHost() {
+  const { staff } = useAuth();
   const [p, set] = usePresence();
-  const cur = PRESENCE[p.status] || PRESENCE.offline;
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const o = () => setOpen(true);
+    window.addEventListener(FOCUS_EVENT, o);
+    return () => window.removeEventListener(FOCUS_EVENT, o);
+  }, []);
+  useEffect(() => watchIdle((idle) => send({ t: 'activity', idle })), []);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" data-testid="presence-trigger"
-          className={`inline-flex items-center gap-2 rounded-full bg-white clara-soft h-10 ${compact ? 'px-3' : 'pl-3.5 pr-3'} text-[13px] font-medium text-zinc-700 hover:bg-zinc-50 transition-colors`}>
-          <span className={`w-2.5 h-2.5 rounded-full ${cur.dot} ${p.status === 'available' ? 'nx-pulse' : ''}`} />
-          {cur.label}
-          <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={8} className="w-72 rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-lg">
-        {Object.entries(PRESENCE).map(([k, v]) => (
-          <DropdownMenuItem key={k} onClick={() => set({ status: k })} data-testid={`presence-${k}`}
-            className="cursor-pointer rounded-xl px-3 py-2.5 focus:bg-zinc-100">
-            <span className={`w-2.5 h-2.5 rounded-full ${v.dot} mr-3`} />
-            <span className="flex-1">
-              <span className="block text-[13px] font-medium text-zinc-800">{v.label}</span>
-              <span className="block text-[11.5px] text-zinc-400">{v.hint}</span>
-            </span>
-            {p.status === k && <Check className="w-4 h-4 text-[#7380b6]" />}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator className="bg-zinc-100" />
-        <p className="px-3 pt-1.5 pb-1 text-[11px] font-medium text-zinc-400">What can reach you</p>
+    <FocusSetup open={open} onClose={() => setOpen(false)} status={p.status} focus={{ ...(p.focus || {}) }} name={staff?.name}
+      channels={CHANNELS} onStart={(s) => set({ status: 'focus', ...s })} onStop={() => set({ status: 'online' })} />
+  );
+}
+
+/** Top of the profile menu: status (as in Clara) and what can reach you when you're online. */
+export default function PresenceMenu({ closeMenu }) {
+  const [p, set, auto] = usePresence();
+  return (
+    <>
+      <StatusSection status={p.status} focus={p.focus} auto={auto} onPick={(id) => set({ status: id })}
+        onFocus={() => { closeMenu?.(); setTimeout(openFocus, 80); }} note="Also in Clara, Clara Campaigns and VDC" />
+      <div className="px-1 pb-1">
+        <p className="px-2 pt-1 pb-0.5 text-[11px] font-medium text-zinc-400">When you're online, you take</p>
         {CHANNELS.map(([k, label]) => (
-          <label key={k} className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-zinc-50 text-[13px] text-zinc-700 cursor-pointer">
+          <label key={k} className="flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-zinc-50 text-[13px] text-zinc-700 cursor-pointer">
             {label}
             <Switch checked={p[k] !== false} onCheckedChange={(v) => set({ [k]: v })} data-testid={`presence-ch-${k}`} />
           </label>
         ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </div>
+    </>
   );
 }

@@ -105,7 +105,7 @@ def test_invite_colleague_and_roles():
 def test_customer_ticket_flow_and_internal_notes_stay_internal():
     c = setup_owner()
     secret = add_platform(c)
-    c.put("/api/me/presence", json={"status": "available"})
+    c.put("/api/me/presence", json={"status": "online"})
     w = widget(cust_token(secret))
     assert w.get("/api/widget/me").json()["customer"]["tenant_name"] == "Radio X"
     t = w.post("/api/widget/tickets", json={"subject": "Player werkt niet", "text": "De radioplayer laadt niet"}).json()
@@ -150,7 +150,7 @@ def test_support_rights_follow_the_ticket():
 def test_live_chat_rings_available_staff_and_first_accept_wins():
     c = setup_owner()
     secret = add_platform(c)
-    c.put("/api/me/presence", json={"status": "available"})
+    c.put("/api/me/presence", json={"status": "online"})
     w = widget(cust_token(secret))
     with staff_ws(c) as sws:
         assert json.loads(sws.receive_text())["t"] == "queue"
@@ -189,7 +189,7 @@ def test_chat_without_available_staff_becomes_a_ticket():
 def test_browser_call_signalling_only_between_the_two_parties():
     c = setup_owner()
     secret = add_platform(c)
-    c.put("/api/me/presence", json={"status": "available", "calls": True})
+    c.put("/api/me/presence", json={"status": "online", "calls": True})
     w = widget(cust_token(secret))
     with staff_ws(c) as sws, c.websocket_connect(f"/api/widget/ws?token={cust_token(secret)}") as cws:
         _until(sws, "queue"); _until(cws, "hello")
@@ -252,3 +252,56 @@ def test_attachments_are_private_to_their_ticket():
     assert widget(cust_token(secret, sub="u2")).get(f"/api/widget/files/{f['id']}").status_code == 404
     assert c.get(f"/api/files/{f['id']}").status_code == 200
     assert w.post("/api/widget/files", files={"file": ("x.html", b"<script>", "text/html")}).status_code == 415
+
+
+# ── statuses, focus and linked accounts ───────────────────────────────────
+def test_statuses_are_claras_and_focus_only_lets_through_what_you_chose():
+    assert core.STATUSES == ("online", "away", "focus", "dnd")
+    old = core.presence_of({"presence": {"status": "available"}})
+    assert old["status"] == "online"
+    p = core.presence_of({"presence": {"status": "focus", "focus": {"until": None, "calls": True}}})
+    assert core.takes(p, "calls") and not core.takes(p, "chat") and not core.takes(p, "tickets")
+    expired = core.presence_of({"presence": {"status": "focus", "focus": {"until": "2000-01-01T00:00:00+00:00"}}})
+    assert expired["status"] == "online"
+    assert not core.takes(core.presence_of({"presence": {"status": "dnd"}}), "tickets")
+    c = setup_owner()
+    r = c.put("/api/me/presence", json={"status": "focus", "focus_minutes": 30, "focus": {"calls": True}}).json()["presence"]
+    assert r["status"] == "focus" and r["focus"]["until"] and r["focus"]["calls"] is True
+    assert c.put("/api/me/presence", json={"status": "busy"}).status_code == 400
+
+
+def test_linked_accounts_get_status_and_dev_mode(monkeypatch):
+    import sync
+    sent = []
+
+    async def fake_post(p, payload):
+        sent.append((p["id"], payload))
+        return None
+    monkeypatch.setattr(sync, "_post", fake_post)
+    c = setup_owner()
+    secret = add_platform(c)
+    add_platform(c, "campaigns", "https://campaigns.koodh.com")
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    assert c.patch(f"/api/staff/{me['id']}", json={"links": {"clara": "not-an-email"}}).status_code == 400
+    assert c.patch(f"/api/staff/{me['id']}", json={"links": {"clara": "Yannick@Koodh.com", "campaigns": "y@koodh.com"}, "dev_mode": True}).status_code == 200
+    import asyncio
+    asyncio.run(sync.push([me["id"]]))
+    got = dict(sent)
+    assert got["clara"]["staff"][0] == {**got["clara"]["staff"][0], "email": "yannick@koodh.com", "dev_mode": True, "linked": True}
+    # status changed in Clara → stored in Noxdock, passed on to Campaigns but not back to Clara
+    sent.clear()
+    r = signed(c, secret, "POST", "/api/integrations/presence", body=json.dumps({"email": "yannick@koodh.com", "status": "dnd"}).encode())
+    assert r.status_code == 200 and r.json()["linked"] is True
+    time.sleep(0.2)
+    assert c.get("/api/auth/me").json().get("staff", c.get("/api/auth/me").json())["presence"]["status"] == "dnd"
+    lookup = signed(c, secret, "GET", "/api/integrations/staff?email=yannick@koodh.com")
+    assert lookup.status_code == 401 or lookup.json()["status"] == "dnd"   # query string is part of the signed path
+    # an unlinked account on the platform changes nothing
+    r = signed(c, secret, "POST", "/api/integrations/presence", body=json.dumps({"email": "someone@x.be", "status": "away"}).encode())
+    assert r.json()["linked"] is False
+    # unlinking tells the platform the account is no longer linked
+    sent.clear()
+    c.patch(f"/api/staff/{me['id']}", json={"links": {"campaigns": "y@koodh.com"}})
+    time.sleep(0.2)
+    assert any(pid == "clara" and {"email": "yannick@koodh.com", "linked": False, "dev_mode": False} in pl["staff"] for pid, pl in sent)

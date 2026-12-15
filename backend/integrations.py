@@ -38,7 +38,8 @@ async def platform(pid: str) -> Optional[dict]:
 
 def _public(p: dict) -> dict:
     return {"id": p["id"], "name": p.get("name"), "base_url": p.get("base_url", ""), "enabled": p.get("enabled", True),
-            "created_at": p.get("created_at"), "rotated_at": p.get("rotated_at"), "last_seen_at": p.get("last_seen_at")}
+            "created_at": p.get("created_at"), "rotated_at": p.get("rotated_at"), "last_seen_at": p.get("last_seen_at"),
+            "last_sync_at": p.get("last_sync_at"), "last_sync_error": p.get("last_sync_error")}
 
 
 @router.get("/platforms")

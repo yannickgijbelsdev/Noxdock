@@ -260,3 +260,11 @@ button:not(:disabled):active { transform: scale(0.97); }
 @keyframes nx-ring { 0%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(-12deg); } 20%, 40% { transform: rotate(12deg); } 50% { transform: rotate(0); } }
 .nx-ring svg { animation: nx-ring 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .nx-pulse, .nx-ring svg { animation: none; } }
+
+/* focus bar dot, as in Clara */
+@keyframes clara-ping {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(2.6); opacity: 0; }
+}
+.clara-ping { animation: clara-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
+@media (prefers-reduced-motion: reduce) { .clara-ping { animation: none; } }

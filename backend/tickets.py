@@ -34,9 +34,8 @@ def _msg(by: dict, text: str, internal=False, attachments=None) -> dict:
 
 async def pick_agent(platform: str, channel: str = "tickets") -> Optional[dict]:
     """The available colleague with the fewest open tickets who takes this channel and platform."""
-    rows = await C.db().staff.find({"disabled": {"$ne": True}, "presence.status": "available", f"presence.{channel}": {"$ne": False}},
-                                   {"_id": 0, "id": 1, "name": 1, "platforms": 1}).to_list(200)
-    rows = [s for s in rows if not s.get("platforms") or platform in s["platforms"]]
+    rows = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "platforms": 1, "presence": 1}).to_list(200)
+    rows = [s for s in rows if C.takes(C.presence_of(s), channel) and (not s.get("platforms") or platform in s["platforms"])]
     if not rows:
         return None
     load = {}
