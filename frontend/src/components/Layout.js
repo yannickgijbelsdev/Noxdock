@@ -4,7 +4,7 @@ import { api, errText } from '../lib/api';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Robot, Vault, AddressBook, Receipt, FlowIcon,
+  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -18,6 +18,7 @@ import KoodhQueueBar from './shell/KoodhQueueBar';
 import TeamCallLayer from './TeamCallLayer';
 import LiveLayer from './LiveLayer';
 import PasswordDialog from './PasswordDialog';
+import { ClaudeIcon } from './BrandMark';
 import { connect, disconnect, useQueue, useLive } from '../lib/live';
 import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
 
@@ -30,7 +31,7 @@ const mainNav = [
   { to: '/tickets', page: 'tickets', label: 'Tickets', icon: Ticket },
   { to: '/live', page: 'live', label: 'Live chats & calls', icon: MessageCircle },
   { to: '/tasks', page: 'tasks', label: 'Tasks', icon: ListChecks },
-  { to: '/agent', page: 'agent', label: 'Agent', icon: Robot },
+  { to: '/agent', page: 'agent', label: 'Agent', icon: ClaudeIcon },
   { to: '/flows', page: 'flows', label: 'Flows', icon: FlowIcon },
   { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },
   { to: '/customers', page: 'customers', label: 'Customers', icon: AddressBook },
