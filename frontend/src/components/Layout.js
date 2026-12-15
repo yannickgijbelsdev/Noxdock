@@ -166,7 +166,7 @@ export default function Layout() {
           </div>
           <DropdownMenuSeparator className="bg-zinc-100" />
           <DropdownMenuItem onSelect={(e) => { e.preventDefault(); photoInput.current?.click(); }} className="cursor-pointer rounded-xl text-zinc-600 focus:text-zinc-900 focus:bg-zinc-100" data-testid="change-photo">
-            <Camera className="w-4 h-4 mr-2" /><span className="flex-1">Profile photo</span><span className="text-xs text-zinc-400 ml-3">Clara · Campaigns · VDC</span>
+            <Camera className="w-4 h-4 mr-2" /><span className="flex-1">Profile photo</span><span className="text-xs text-zinc-400 ml-3">everywhere</span>
           </DropdownMenuItem>
           {staff?.avatar && (
             <DropdownMenuItem onClick={removePhoto} className="cursor-pointer rounded-xl text-zinc-600 focus:text-zinc-900 focus:bg-zinc-100">
