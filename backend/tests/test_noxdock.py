@@ -683,6 +683,8 @@ def test_odoo_customers_products_invoices_and_payment_rules(monkeypatch):
             return pid
         if model == "res.partner" and meth == "write":
             partners[a[0][0]].update(a[1]); return True
+        if model == "res.partner" and meth == "search_read":
+            return []
         if model == "product.product":
             return [{"id": 11, "display_name": "Clara Site — per kwartaal", "default_code": "CLR-Q", "list_price": 120.0, "type": "service", "active": True,
                      "uom_id": [1, "Units"], "categ_id": [2, "Services"]}]
@@ -1031,3 +1033,70 @@ def test_customer_conversation_through_odoo(monkeypatch):
     # answering in the same thread
     assert c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Ja hoor!", "thread": "customer"}).status_code == 200
     assert c.post(f"/api/customers/{cust['id']}/messages", json={"text": "x", "thread": "S99999"}).status_code == 400
+
+
+# ── who is this customer? ─────────────────────────────────────────────────
+def test_tickets_chats_and_mail_are_linked_to_the_customer(monkeypatch):
+    import datetime as dt
+    import accounts
+    import odoo
+    today = dt.date.today()
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "res.country":
+            return [21]
+        if model == "res.partner" and meth == "create":
+            return 900
+        if model == "res.partner" and meth == "search_read":
+            return [{"email": "els@bakkerij.be; Boekhouding@Bakkerij.be", "commercial_partner_id": [900, "Bakkerij"]}]
+        if model == "product.product":
+            return [{"id": 12, "display_name": "Clara Campaigns Pro", "list_price": 75.0, "type": "service", "active": True, "uom_id": [1, "U"], "categ_id": [2, "S"]}]
+        if model == "account.move":
+            return [{"id": 501, "name": "INV/2026/0118", "partner_id": [900, "B"], "commercial_partner_id": [900, "B"], "invoice_date": str(today - dt.timedelta(days=40)),
+                     "invoice_date_due": str(today - dt.timedelta(days=10)), "amount_total": 363.0, "amount_residual": 363.0, "payment_state": "not_paid",
+                     "state": "posted", "move_type": "out_invoice", "currency_id": [1, "EUR"]}]
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c = setup_owner()
+    secret = add_platform(c)
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "noxdock@koodh.com", "api_key": "k", "enabled": True})
+    # a ticket from a Clara site that isn't linked yet …
+    w = widget(cust_token(secret, sub="u7", tenant=("site-bs", "Bakkerij Smets")))
+    t1 = w.post("/api/widget/tickets", json={"subject": "Nieuwsbrief", "text": "help"}).json()
+    assert c.get(f"/api/tickets/{t1['id']}").json().get("account") is None
+    # … gets linked as soon as the customer has that site
+    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "email": "info@bakkerij.be",
+                                          "platforms": [{"platform": "clara", "tenant_id": "site-bs", "tenant_name": "Bakkerij Smets"}]}).json()
+    assert c.get(f"/api/tickets/{t1['id']}").json()["account"] == {"id": cust["id"], "name": "Bakkerij Smets", "match": "platform"}
+    c.post("/api/odoo/sync")      # contacts and invoices from Odoo
+    m = lambda **kw: asyncio_run(accounts.match(**kw))   # noqa: E731
+    assert m(email="Boekhouding@bakkerij.be")["match"] == "email"            # a contact in Odoo
+    assert m(email="jan@bakkerij.be")["match"] == "domain"                   # same company
+    assert m(email="jan@gmail.com") is None and m(email="x@koodh.com") is None
+    # an e-mail from a known address becomes a ticket with the customer attached
+    import tickets as T
+    t2 = asyncio_run(T.create_ticket(subject="Factuur", text="Vraag", by={"kind": "customer", "id": "els@bakkerij.be", "name": "Els", "email": "els@bakkerij.be"},
+                                     customer={"id": "els@bakkerij.be", "name": "Els", "email": "els@bakkerij.be", "platform": "email"}, channel="email", queue="payments"))
+    assert t2["account"]["id"] == cust["id"]
+    # what you see at once
+    s = c.get(f"/api/accounts/{cust['id']}/summary").json()
+    assert s["invoices"]["late"] == 363.0 and s["invoices"]["max_days_late"] == 10 and s["invoices"]["rows"][0]["number"] == "INV/2026/0118"
+    assert {x["number"] for x in s["tickets"]} == {t1["number"], t2["number"]} and s["services"] == []
+    # linking by hand remembers the address (and the Odoo sync keeps it)
+    t3 = asyncio_run(T.create_ticket(subject="Hallo", text="?", by={"kind": "customer", "id": "x", "name": "Piet", "email": "piet@gmail.com"},
+                                     customer={"id": "x", "name": "Piet", "email": "piet@gmail.com", "platform": "email"}, channel="email"))
+    assert t3["account"] is None
+    assert c.put(f"/api/tickets/{t3['id']}/account", json={"customer_id": cust["id"]}).json()["account"]["match"] == "manual"
+    c.post("/api/odoo/sync")
+    assert m(email="piet@gmail.com")["id"] == cust["id"]
+    # a colleague with only Tickets sees the name, not the money
+    sid = core.new_id()
+    asyncio_run(core.db().staff.insert_one({"id": sid, "name": "Lotte", "email": "lotte@koodh.com", "role": "agent", "pages": ["tickets"], "totp_enabled": True, "created_at": core.iso()}))
+    asyncio_run(core.db().sessions.insert_one({"sid": "s-" + sid, "staff_id": sid, "active": True, "created_at": core.iso(), "seen_at": core.iso()}))
+    lotte = staff_client()
+    lotte.cookies.set(core.COOKIE, core.make_jwt({"typ": "session", "sub": sid, "sid": "s-" + sid}, 600))
+    s = lotte.get(f"/api/accounts/{cust['id']}/summary").json()
+    assert s["name"] == "Bakkerij Smets" and "invoices" not in s and "services" not in s and len(s["tickets"]) == 3

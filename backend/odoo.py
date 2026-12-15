@@ -203,8 +203,15 @@ async def sync_once() -> dict:
     out, err = {}, None
     try:
         out["products"] = await sync_products(s)
+        import accounts
+        try:
+            out["contacts"] = await accounts.sync_contacts(s)
+        except Exception as e:  # noqa: BLE001 — contact persons are extra; never block invoices and payment rules
+            logger.warning("odoo contacts: %s", e)
+            out["contacts"] = None
         out["invoices"] = await sync_invoices(s)
         out["actions"] = await apply_rules()
+        out["linked"] = await accounts.link_open()
     except OdooError as e:
         err = str(e)
         if "refused" in err:
@@ -355,6 +362,9 @@ async def add_customer(body: CustomerIn, request: Request):
         except OdooError as e:
             c["odoo_error"] = str(e)       # the customer is kept; "Send to Odoo" tries again
     await C.db().customers.insert_one(dict(c))
+    import accounts
+    await accounts.index(c)
+    await accounts.link_open()
     await C.audit(staff, "customer.added", c["name"], odoo_partner_id=c["odoo_partner_id"])
     import flows
     flows.fire_later("customer_created", {"customer": _public_customer(c), "products": chosen, "by": staff["name"]})
@@ -380,6 +390,9 @@ async def update_customer(cid: str, body: CustomerIn, request: Request):
         except OdooError as e:
             upd["odoo_error"] = str(e)
     await C.db().customers.update_one({"id": cid}, {"$set": upd})
+    import accounts
+    await accounts.index(await C.db().customers.find_one({"id": cid}, {"_id": 0}))
+    await accounts.link_open()
     await C.audit(staff, "customer.changed", upd["name"])
     return _public_customer(await C.db().customers.find_one({"id": cid}, {"_id": 0}))
 

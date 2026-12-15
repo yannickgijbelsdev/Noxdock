@@ -182,7 +182,7 @@ def clean_links(links: dict, known: set) -> dict:
 # ── the Koodh Support Queue bar, on every platform and in Noxdock ─────────
 ACTIVE = ["open", "in_progress", "waiting"]
 TICKET_FIELDS = {"_id": 0, "id": 1, "number": 1, "subject": 1, "status": 1, "priority": 1, "platform": 1, "platform_name": 1,
-                 "tenant_name": 1, "customer_name": 1, "assigned_to": 1, "assigned_name": 1, "unread_staff": 1, "updated_at": 1, "created_at": 1}
+                 "tenant_name": 1, "customer_name": 1, "account": 1, "assigned_to": 1, "assigned_name": 1, "unread_staff": 1, "updated_at": 1, "created_at": 1}
 
 
 async def queue_bar(staff: dict) -> dict:

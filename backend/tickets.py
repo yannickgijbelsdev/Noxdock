@@ -65,6 +65,11 @@ async def create_ticket(*, subject: str, text: str, by: dict, customer: dict, ch
          "events": [{"at": C.iso(), "by": by.get("name", ""), "text": f"Ticket created ({channel})"}],
          "unread_staff": by.get("kind") == "customer", "unread_customer": by.get("kind") != "customer",
          "created_at": C.iso(), "updated_at": C.iso(), "queue": queue or "all"}
+    # which Koodh customer this is (platform, e-mail, contact or company domain)
+    import accounts
+    t["account"] = await accounts.match(platform=t["platform"], tenant_id=t["tenant_id"], email=t["customer_email"])
+    if t["account"]:
+        t["events"].append({"at": C.iso(), "by": "Noxdock", "text": f"Customer: {t['account']['name']} (by {t['account']['match']})"})
     # categories: keywords in the subject or text pick one; a category with a fixed person sends it to them
     import work
     cat = await work.match_category(t["subject"], text)
@@ -84,7 +89,7 @@ async def create_ticket(*, subject: str, text: str, by: dict, customer: dict, ch
     import flows
     flows.fire_later("ticket_created", {"ticket": {k: t.get(k) for k in ("id", "number", "subject", "status", "priority", "channel", "platform", "platform_name",
                                                                          "tenant_id", "tenant_name", "customer_id", "customer_name", "customer_email",
-                                                                         "category_id", "category_name", "assigned_to", "assigned_name", "queue")},
+                                                                         "category_id", "category_name", "assigned_to", "assigned_name", "queue", "account")},
                                          "text": (t["messages"][0]["text"] if t.get("messages") else "")[:4000]})
     return t
 

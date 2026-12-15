@@ -6,6 +6,7 @@ import { send, useLive, useQueue } from '../lib/live';
 import { createCall, ring } from '../lib/rtc';
 import { useAuth } from '../contexts/AuthContext';
 import { PLATFORM_LABEL } from '../lib/api';
+import { AccountLine } from './AccountCard';
 import { MessageCircle, PhoneIncoming, PhoneOff, Phone, Mic, MicOff, Send, X, Ticket, Minus } from '../lib/icons';
 
 /*
@@ -108,6 +109,7 @@ export default function LiveLayer() {
                 <div className="min-w-0 flex-1">
                   <p className="text-[13.5px] font-semibold text-zinc-900 truncate">{item.customer_name || item.customer_email || 'Customer'}</p>
                   <p className="text-[12px] text-zinc-500 truncate">{kind === 'call' ? 'Browser call' : 'Live chat'} · {PLATFORM_LABEL[item.platform] || item.platform_name}{item.tenant_name ? ` · ${item.tenant_name}` : ''}</p>
+                  {item.account?.id && <div className="mt-0.5"><AccountLine account={item.account} /></div>}
                 </div>
               </div>
               <div className="mt-3 flex gap-2">
@@ -128,6 +130,7 @@ export default function LiveLayer() {
           <div className="min-w-0 pr-2">
             <p className="text-[13px] font-semibold truncate max-w-[220px]">{call.call.customer_name || 'Customer'}</p>
             <p className="text-[11.5px] text-white/60">{call.state === 'connected' ? <CallTimer since={call.started} /> : 'Connecting…'} · {call.call.tenant_name || PLATFORM_LABEL[call.call.platform]}</p>
+            {call.call.account?.id && <AccountLine account={call.call.account} dark />}
           </div>
           {call.call.ticket_id && (
             <button type="button" onClick={() => navigate(`/tickets/${call.call.ticket_id}`)} title="Open ticket" className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"><Ticket className="w-4 h-4" /></button>
@@ -170,6 +173,7 @@ function ChatWindow({ chat, min, onMin, onClose }) {
         <span className="min-w-0 flex-1">
           <span className="block text-[13px] font-semibold text-zinc-900 truncate">{chat.customer_name || 'Customer'}</span>
           <span className="block text-[11px] text-zinc-400 truncate">{ended ? 'Chat ended' : `${PLATFORM_LABEL[chat.platform] || ''}${chat.tenant_name ? ` · ${chat.tenant_name}` : ''}`}</span>
+          {chat.account?.id && <span className="block"><AccountLine account={chat.account} /></span>}
         </span>
         <Minus className="w-4 h-4 text-zinc-400" />
         {ended && <X className="w-4 h-4 text-zinc-400" onClick={(e) => { e.stopPropagation(); onClose(); }} />}

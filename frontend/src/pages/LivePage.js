@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { api, ago } from '../lib/api';
 import { send, useLive, useQueue } from '../lib/live';
 import { MessageCircle, Phone, PhoneIncoming, Ticket } from '../lib/icons';
+import { AccountLine } from '../components/AccountCard';
 
 const TONE = { waiting: 'amber', ringing: 'amber', active: 'green', ended: 'zinc', missed: 'red' };
 
@@ -30,7 +31,8 @@ export default function LivePage() {
             {waiting.map(([kind, c]) => (
               <li key={kind + c.id} className="py-3 flex items-center gap-3">
                 {kind === 'call' ? <PhoneIncoming className="w-4 h-4 text-emerald-600" /> : <MessageCircle className="w-4 h-4 text-[#7380b6]" />}
-                <span className="flex-1 min-w-0 text-[13px] text-zinc-800 truncate">{c.customer_name} <span className="text-zinc-400">· {c.tenant_name} · {ago(c.created_at)}</span></span>
+                <span className="flex-1 min-w-0 text-[13px] text-zinc-800 truncate">{c.customer_name} <span className="text-zinc-400">· {c.tenant_name} · {ago(c.created_at)}</span>
+                  {c.account?.id && <span className="block"><AccountLine account={c.account} /></span>}</span>
                 <PlatformPill platform={c.platform} name={c.platform_name} />
                 <button type="button" onClick={() => send(kind === 'call' ? { t: 'call.accept', call_id: c.id } : { t: 'chat.accept', chat_id: c.id })}
                   className={`h-9 px-4 rounded-full text-white text-[12.5px] font-medium ${kind === 'call' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-[#7380b6] hover:bg-[#5f6ca3]'}`}>{kind === 'call' ? 'Answer' : 'Take'}</button>
@@ -49,7 +51,7 @@ export default function LivePage() {
                   <li key={c.id} className="py-2.5 flex items-center gap-3">
                     <Icon className="w-4 h-4 text-zinc-400" />
                     <button type="button" disabled={k !== 'chats'} onClick={() => showChat(c.id)} className="flex-1 min-w-0 text-left">
-                      <span className="block text-[13px] text-zinc-800 truncate">{c.customer_name || c.customer_email}</span>
+                      <span className="block text-[13px] text-zinc-800 truncate">{c.customer_name || c.customer_email}{c.account?.id && <span className="text-[#5f6ca3]"> · {c.account.name}</span>}</span>
                       <span className="block text-[11.5px] text-zinc-400 truncate">{c.tenant_name} · {ago(c.created_at)}{c.agent_name ? ` · ${c.agent_name}` : ''}{c.duration ? ` · ${Math.floor(c.duration / 60)}:${String(c.duration % 60).padStart(2, '0')}` : ''}</span>
                     </button>
                     <Pill tone={TONE[c.status]}>{c.status}</Pill>

@@ -117,7 +117,7 @@ class Hub:
 
     async def ticket_changed(self, t: dict, kind: str, message: Optional[dict] = None):
         brief = {k: t.get(k) for k in ("id", "number", "subject", "status", "priority", "platform", "tenant_name", "customer_name",
-                                         "assigned_to", "assigned_name", "updated_at", "unread_staff", "channel", "queue", "category_id", "category_name", "category_color")}
+                                         "assigned_to", "assigned_name", "updated_at", "unread_staff", "channel", "queue", "category_id", "category_name", "category_color", "account")}
         await self.to_all_staff({"t": kind, "ticket": brief, "message": message if message and message.get("by_kind") == "customer" else None})
         if t.get("customer_id") and t.get("platform"):
             from tickets import customer_view
@@ -133,6 +133,8 @@ class Hub:
                 "tenant_name": cust["tenant_name"], "page_url": cust.get("page_url", ""), "agent_id": None, "agent_name": None,
                 "messages": [{"id": C.new_id(8), "by_kind": "customer", "by_name": cust["name"], "text": text[:4000], "at": C.iso()}] if text else [],
                 "created_at": C.iso()}
+        import accounts
+        chat["account"] = await accounts.match(platform=chat["platform"], tenant_id=chat["tenant_id"], email=chat["customer_email"])
         await C.db().chats.insert_one(dict(chat))
         targets = await self.available("chat", cust["platform"])
         if not targets:
@@ -234,6 +236,8 @@ class Hub:
         call = {"id": C.new_id(), "status": "ringing", "customer_key": key, "platform": cust["platform"], "platform_name": cust.get("platform_name"),
                 "customer_id": cust["id"], "customer_name": cust["name"], "customer_email": cust["email"], "tenant_id": cust["tenant_id"],
                 "tenant_name": cust["tenant_name"], "ticket_id": ticket_id or None, "agent_id": None, "agent_name": None, "created_at": C.iso()}
+        import accounts
+        call["account"] = await accounts.match(platform=call["platform"], tenant_id=call["tenant_id"], email=call["customer_email"])
         await C.db().calls.insert_one(dict(call))
         targets = await self.available("calls", cust["platform"])
         if not targets:

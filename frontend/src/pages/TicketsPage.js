@@ -10,6 +10,7 @@ import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
 import { CategoryPill, NewTaskDialog, TaskRow } from './TasksPage';
+import AccountCard from '../components/AccountCard';
 import {
   Search, Ticket, Plus, Send, Paperclip, NotePencil, ExternalLink, ShieldCheck, ShieldOff, Globe, User, Loader2, History, X, Phone, MessageCircle, Server, Mail,
 } from '../lib/icons';
@@ -84,7 +85,7 @@ export default function TicketsPage() {
                             {t.unread_staff && <span className="w-2 h-2 rounded-full bg-[#7380b6]" />}
                           </div>
                           <div className="mt-1 flex items-center gap-1.5">
-                            <span className="flex-1 min-w-0 truncate text-[11.5px] text-zinc-400">{t.customer_name || t.customer_email || '—'}{t.tenant_name ? ` · ${t.tenant_name}` : ''}</span>
+                            <span className="flex-1 min-w-0 truncate text-[11.5px] text-zinc-400">{t.account?.id && <span className="font-medium text-[#5f6ca3]">{t.account.name} · </span>}{t.customer_name || t.customer_email || '—'}{t.tenant_name ? ` · ${t.tenant_name}` : ''}</span>
                             {t.priority !== 'normal' && <span className={`text-[10.5px] font-semibold uppercase ${PRIORITY_TONE[t.priority]}`}>{t.priority}</span>}
                             <PlatformPill platform={t.platform} name={t.platform_name} />
                             <CategoryPill name={t.category_name} color={t.category_color} />
@@ -245,6 +246,7 @@ export function TicketDetail({ id, onChanged }) {
       </div>
 
       <div className="space-y-5">
+        <AccountCard ticket={t} onChanged={load} />
         <div className={card}>
           <p className="text-[12px] font-medium text-zinc-400 mb-2">Category</p>
           <Select value={t.category_id || 'none'} onValueChange={(v) => act('cat', () => api.put(`/tickets/${id}/category`, { category_id: v === 'none' ? null : v }), 'Category changed')}>
