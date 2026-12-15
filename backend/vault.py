@@ -105,7 +105,7 @@ def _clean_totp(v: str) -> str:
 
 @router.get("")
 async def list_items(request: Request, q: str = "", archived: bool = False):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "vault")
     query: dict = {"archived": {"$ne": True}} if not archived else {"archived": True}
     if not C.is_manager(staff):
         query["$or"] = [{"owner_id": staff["id"]}, {"scope": "team"}, {"shared_with": staff["id"]}]
@@ -126,7 +126,7 @@ async def _shared(scope: str, ids: List[str]) -> List[str]:
 
 @router.post("")
 async def add_item(body: ItemIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "vault")
     if body.scope not in ("private", "shared", "team"):
         raise HTTPException(400, "Unknown sharing")
     iid = C.new_id()
@@ -142,7 +142,7 @@ async def add_item(body: ItemIn, request: Request):
 
 @router.put("/{iid}")
 async def update_item(iid: str, body: ItemIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "vault")
     item = await _item(iid, staff)
     if not _can_edit(item, staff):
         raise HTTPException(403, "Only the owner (or the Manager) changes this item")
@@ -167,7 +167,7 @@ async def update_item(iid: str, body: ItemIn, request: Request):
 
 @router.post("/{iid}/archive")
 async def archive(iid: str, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "vault")
     item = await _item(iid, staff)
     if not _can_edit(item, staff):
         raise HTTPException(403, "Only the owner (or the Manager) archives this item")
@@ -189,7 +189,7 @@ class UnlockIn(BaseModel):
 
 @router.post("/unlock")
 async def unlock(body: UnlockIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "vault")
     import time
     key, now = staff["id"], time.time()
     _tries[key] = [t for t in _tries.get(key, []) if now - t < 900]
@@ -211,7 +211,7 @@ async def unlock(body: UnlockIn, request: Request):
 
 @router.post("/lock")
 async def lock(request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "vault")
     await C.db().sessions.update_one({"sid": staff["sid"]}, {"$set": {"vault_until": None}})
     return {"ok": True}
 
@@ -223,7 +223,7 @@ class RevealIn(BaseModel):
 
 @router.post("/{iid}/reveal")
 async def reveal(iid: str, body: RevealIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "vault")
     if not await _unlocked_until(staff):
         raise HTTPException(423, "Enter your 2FA code to open the password manager")
     item = await _item(iid, staff)

@@ -78,6 +78,8 @@ class StaffUpdate(BaseModel):
     dev_mode: Optional[bool] = None         # Clara's dev mode for their linked accounts
     calendar_email: Optional[str] = Field(None, max_length=254)   # Outlook calendar (empty: their Noxdock address)
     calendar_off: Optional[bool] = None
+    pages: Optional[List[str]] = None       # which pages this colleague may open (admins always see everything)
+    pages_default: Optional[bool] = None    # back to the default: every page
 
 
 @router.patch("/staff/{staff_id}")
@@ -123,6 +125,13 @@ async def update_staff(staff_id: str, body: StaffUpdate, request: Request):
         upd["calendar_email"] = ce or None
     if body.calendar_off is not None:
         upd["calendar_off"] = body.calendar_off
+    if body.pages_default:
+        upd["pages"] = None
+    elif body.pages is not None:
+        unknown = [p for p in body.pages if p not in C.PAGES]
+        if unknown:
+            raise HTTPException(400, f"Unknown page: {', '.join(unknown)}")
+        upd["pages"] = [p for p in C.PAGES if p in body.pages]
     if body.disabled is not None:
         if staff_id == admin["id"]:
             raise HTTPException(400, "You cannot block yourself")
@@ -136,6 +145,9 @@ async def update_staff(staff_id: str, body: StaffUpdate, request: Request):
     await C.audit(admin, "staff.updated", target["email"], **{k: v for k, v in upd.items()})
     from realtime import hub
     await hub.presence_changed(staff_id)
+    if "pages" in upd or "role" in upd:  # their menu changes right away, without signing in again
+        fresh = await C.db().staff.find_one({"id": staff_id}, {"_id": 0})
+        await hub.to_staff(staff_id, {"t": "me.pages", "pages": C.pages_of(fresh)})
     if {"links", "dev_mode", "disabled", "name"} & set(upd):
         import sync
         sync.push_later([staff_id], removed=removed)

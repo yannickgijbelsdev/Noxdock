@@ -9,7 +9,8 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
-import { Robot, Plug, Plus, RotateCcw, Check, X, Loader2 } from '../lib/icons';
+import { Plug, Plus, RotateCcw, Check, X, Loader2 } from '../lib/icons';
+import BrandMark, { ClaudeIcon } from '../components/BrandMark';
 
 /* The Noxdock agent: runs (with approvals), and for admins the switch, the Claude API key and the connectors. */
 export const RUN_STATUS = {
@@ -29,7 +30,7 @@ export function RunView({ runId, onClose }) {
   return (
     <Dialog open={!!runId} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-2xl rounded-[28px] p-6 max-h-[88vh] flex flex-col">
-        <DialogHeader><DialogTitle className="font-display text-xl flex items-center gap-2"><Robot className="w-5 h-5 text-[#5f6ca3]" />{run?.task_title || 'Run'}</DialogTitle>
+        <DialogHeader><DialogTitle className="font-display text-xl flex items-center gap-2"><BrandMark brand="claude" className="w-5 h-5" />{run?.task_title || 'Run'}</DialogTitle>
           <DialogDescription className="text-zinc-500">{run ? <>Started by {run.by} · {ago(run.created_at)} · {run.steps} steps · {(run.usage?.input_tokens || 0) + (run.usage?.output_tokens || 0)} tokens</> : '…'}</DialogDescription></DialogHeader>
         {run && (
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 mt-2 pr-1" data-testid="run-log">
@@ -72,7 +73,7 @@ function SettingsCard() {
   return (
     <div className={card} data-testid="agent-settings">
       <div className="flex items-center gap-3">
-        <span className={`w-11 h-11 rounded-2xl flex items-center justify-center ${s.enabled ? 'bg-emerald-500/12 text-emerald-700' : 'bg-zinc-100 text-zinc-400'}`}><Robot className="w-5 h-5" /></span>
+        <span className={`w-11 h-11 rounded-2xl flex items-center justify-center ${s.enabled ? 'bg-emerald-500/12' : 'bg-zinc-100 grayscale opacity-60'}`}><BrandMark brand="claude" className="w-6 h-6" /></span>
         <div className="flex-1"><p className="text-[15px] font-semibold text-zinc-900">Agent {s.enabled ? 'on' : 'off'}</p>
           <p className="text-[12.5px] text-zinc-500">Off stops every run at once. Only tools you allow per connector; “Ask” waits for a person.</p></div>
         <Switch checked={s.enabled} data-testid="agent-switch" onCheckedChange={async (v) => {
@@ -89,7 +90,7 @@ function SettingsCard() {
           <input type="number" min={1} max={120} className={field} defaultValue={s.max_minutes} onBlur={(e) => save({ max_minutes: Number(e.target.value) })} /></label>
       </div>
       <div className="mt-3 flex gap-2 items-end">
-        <label className="block flex-1"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Claude API key {s.has_api_key ? '· saved (never shown again)' : ''}</span>
+        <label className="block flex-1"><span className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-500 mb-1 px-1"><BrandMark brand="claude" className="w-3.5 h-3.5" />Claude API key {s.has_api_key ? '· saved (never shown again)' : ''}</span>
           <input className={field} type="password" autoComplete="new-password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={s.has_api_key ? '••••••••  type a new one to replace it' : 'sk-ant-…'} /></label>
         <button type="button" className={softBtn} disabled={!key} onClick={async () => { await save({ api_key: key }, 'Key saved'); setKey(''); }}>Save key</button>
       </div>
@@ -179,11 +180,11 @@ export default function AgentPage() {
       <PageHeader title="Agent" subtitle="Tasks that the Noxdock agent carries out on Clara, Campaigns and VDC — every step visible, changes only with your OK." />
       <div className={card}>
         <p className="text-[15px] font-semibold text-zinc-900 mb-2">Runs</p>
-        {!runs ? <div className="h-24 rounded-2xl clara-skel" /> : runs.length === 0 ? <Empty icon={Robot} title="No runs yet — give a task to the agent on the Tasks page." /> : (
+        {!runs ? <div className="h-24 rounded-2xl clara-skel" /> : runs.length === 0 ? <Empty icon={ClaudeIcon} title="No runs yet — give a task to the agent on the Tasks page." /> : (
           <ul className="divide-y divide-zinc-100">
             {runs.map((r) => (
               <li key={r.id} className="py-3 flex items-center gap-3 cursor-pointer hover:bg-zinc-50 -mx-2 px-2 rounded-xl" onClick={() => setParams({ run: r.id })} data-testid={`run-${r.id}`}>
-                <Robot className="w-4 h-4 text-zinc-400" />
+                <BrandMark brand="claude" className="w-4 h-4" />
                 <span className="flex-1 min-w-0"><span className="block text-[13.5px] text-zinc-900 truncate">{r.task_title}</span>
                   <span className="block text-[11.5px] text-zinc-400 truncate">{r.by} · {ago(r.created_at)} · {r.steps} steps{r.summary ? ` · ${r.summary}` : ''}</span></span>
                 <Pill tone={RUN_STATUS[r.status]?.[1]}>{RUN_STATUS[r.status]?.[0]}</Pill>

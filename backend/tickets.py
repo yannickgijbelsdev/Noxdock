@@ -34,8 +34,10 @@ def _msg(by: dict, text: str, internal=False, attachments=None) -> dict:
 
 async def pick_agent(platform: str, channel: str = "tickets") -> Optional[dict]:
     """The available colleague with the fewest open tickets who takes this channel and platform."""
-    rows = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "platforms": 1, "presence": 1}).to_list(200)
+    rows = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "platforms": 1, "presence": 1,
+                                                                  "role": 1, "email": 1, "pages": 1}).to_list(200)
     from realtime import hub
+    rows = [s for s in rows if C.can(s, "tickets")]  # never hand a ticket to someone who can't open Tickets
     # only colleagues who actually have Noxdock open (not someone who was only invited, or is signed out)
     rows = [s for s in rows if C.takes(C.presence_of(s), channel) and hub.staff.get(s["id"])
             and (not s.get("platforms") or platform in s["platforms"] or platform == "email")]
@@ -132,7 +134,7 @@ def customer_view(t: dict) -> dict:
 # ── staff routes ──────────────────────────────────────────────────────────
 @router.get("/tickets")
 async def list_tickets(request: Request, status: str = "", platform: str = "", view: str = "", q: str = "", queue: str = "", category: str = ""):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets")
     query: dict = {}
     if status == "active":
         query["status"] = {"$in": ["open", "in_progress", "waiting"]}
@@ -168,7 +170,7 @@ async def list_tickets(request: Request, status: str = "", platform: str = "", v
 @router.get("/live")
 async def live_history(request: Request):
     """Recent chats and calls (the live ones arrive over the websocket)."""
-    await C.current_staff(request)
+    await C.require_page(request, "live")
     chats = await C.db().chats.find({}, {"_id": 0, "messages": 0}).sort("created_at", -1).to_list(60)
     calls = await C.db().calls.find({}, {"_id": 0}).sort("created_at", -1).to_list(60)
     return {"chats": chats, "calls": calls}
@@ -176,7 +178,7 @@ async def live_history(request: Request):
 
 @router.get("/live/chats/{chat_id}")
 async def live_chat(chat_id: str, request: Request):
-    await C.current_staff(request)
+    await C.require_page(request, "live")
     chat = await C.db().chats.find_one({"id": chat_id}, {"_id": 0})
     if not chat:
         raise HTTPException(404, "Chat not found")
@@ -188,7 +190,7 @@ async def nav_counts(request: Request):
     """Numbers for the side menu."""
     staff = await C.current_staff(request)
     active = {"$in": ["open", "in_progress", "waiting"]}
-    return {"/tickets": {"count": await C.db().tickets.count_documents({"assigned_to": staff["id"], "status": active, "unread_staff": True})
+    out = {"/tickets": {"count": await C.db().tickets.count_documents({"assigned_to": staff["id"], "status": active, "unread_staff": True})
                          or await C.db().tickets.count_documents({"assigned_to": None, "status": active}),
                          "tone": "danger" if await C.db().tickets.count_documents({"status": active, "priority": "urgent"}) else None},
             "/live": {"count": await C.db().chats.count_documents({"status": "waiting"}) + await C.db().calls.count_documents({"status": "ringing"}),
@@ -196,6 +198,7 @@ async def nav_counts(request: Request):
             "/tasks": {"count": await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": "todo"}),
                        "tone": "danger" if await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": {"$in": ["todo", "doing"]},
                                                                                "due_at": {"$ne": None, "$lt": C.iso()}}) else None}}
+    return {k: v for k, v in out.items() if C.can(staff, k.strip("/"))}
 
 
 async def _ticket(tid: str) -> dict:
@@ -207,7 +210,7 @@ async def _ticket(tid: str) -> dict:
 
 @router.get("/tickets/{tid}")
 async def get_ticket(tid: str, request: Request):
-    await C.current_staff(request)
+    await C.require_page(request, "tickets")
     t = await _ticket(tid)
     if t.get("unread_staff"):
         await C.db().tickets.update_one({"id": tid}, {"$set": {"unread_staff": False}})
@@ -232,7 +235,7 @@ class StaffTicketIn(BaseModel):
 @router.post("/tickets")
 async def staff_create_ticket(body: StaffTicketIn, request: Request):
     """A ticket made by a colleague, e.g. after a phone call or an email."""
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets")
     p = await I.platform(body.platform) if body.platform else None
     customer = {"platform": body.platform if p else "", "platform_name": (p or {}).get("name", ""), "tenant_id": body.tenant_id[:80],
                 "tenant_name": body.tenant_name[:120], "id": "", "name": body.customer_name[:80], "email": body.customer_email[:200]}
@@ -259,7 +262,7 @@ async def _own_files(ids: List[dict], by_id: str) -> list:
 
 @router.post("/tickets/{tid}/messages")
 async def staff_reply(tid: str, body: ReplyIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets")
     t = await _ticket(tid)
     files = await _own_files(body.attachments, staff["id"])
     if not body.text.strip() and not files:
@@ -285,7 +288,7 @@ class StatusIn(BaseModel):
 
 @router.put("/tickets/{tid}/status")
 async def staff_status(tid: str, body: StatusIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets")
     t = await set_status(await _ticket(tid), body.status, staff)
     await C.audit(staff, "ticket.status", tid, status=body.status)
     return {"status": t["status"]}
@@ -297,11 +300,13 @@ class AssignIn(BaseModel):
 
 @router.put("/tickets/{tid}/assign")
 async def assign(tid: str, body: AssignIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets")
     t = await _ticket(tid)
-    target = await C.db().staff.find_one({"id": body.staff_id, "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1}) if body.staff_id else None
+    target = await C.db().staff.find_one({"id": body.staff_id, "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "role": 1, "email": 1, "pages": 1}) if body.staff_id else None
     if body.staff_id and not target:
         raise HTTPException(400, "Unknown colleague")
+    if target and not C.can(target, "tickets"):
+        raise HTTPException(400, f"{target['name']} can't open Tickets")
     upd = {"assigned_to": target["id"] if target else None, "assigned_name": target["name"] if target else None, "updated_at": C.iso()}
     if target and t["status"] == "open":
         upd["status"] = "in_progress"
@@ -321,7 +326,7 @@ class PriorityIn(BaseModel):
 
 @router.put("/tickets/{tid}/priority")
 async def priority(tid: str, body: PriorityIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets")
     if body.priority not in PRIORITIES:
         raise HTTPException(400, "Unknown priority")
     await C.db().tickets.update_one({"id": tid}, {"$set": {"priority": body.priority},
@@ -332,7 +337,7 @@ async def priority(tid: str, body: PriorityIn, request: Request):
 @router.post("/tickets/{tid}/rights/{pid}")
 async def open_rights(tid: str, pid: str, request: Request):
     """Support rights on the customer's platform while this ticket is open: returns the SSO link."""
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets")
     t = await _ticket(tid)
     res = await I.open_grant(t, staff, pid)
     if not t.get("assigned_to"):
@@ -342,7 +347,7 @@ async def open_rights(tid: str, pid: str, request: Request):
 
 @router.post("/tickets/{tid}/rights/{grant_id}/revoke")
 async def revoke_right(tid: str, grant_id: str, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets")
     res = await C.db().grants.update_one({"id": grant_id, "ticket_id": tid, "active": True},
                                          {"$set": {"active": False, "ended_at": C.iso(), "end_reason": f"revoked by {staff['name']}"}})
     if res.modified_count:
@@ -352,13 +357,13 @@ async def revoke_right(tid: str, grant_id: str, request: Request):
 
 @router.post("/files")
 async def staff_upload(request: Request, file: UploadFile = File(...)):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets", "tasks", "announcements")
     return await save_upload(file, {**staff, "kind": "staff"})
 
 
 @router.get("/files/{fid}")
 async def staff_file(fid: str, request: Request):
-    await C.current_staff(request)
+    await C.require_page(request, "tickets", "tasks", "announcements")
     return await file_response(fid)
 
 

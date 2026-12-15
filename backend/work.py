@@ -93,10 +93,12 @@ async def category(cid: Optional[str]) -> Optional[dict]:
     return await C.db().categories.find_one({"id": cid}, {"_id": 0}) if cid else None
 
 
-async def owner_of(cat: Optional[dict]) -> Optional[dict]:
+async def owner_of(cat: Optional[dict], page: str = "tickets") -> Optional[dict]:
+    """The colleague a category goes to — only if they can open that page."""
     if not cat or not cat.get("assignee_id"):
         return None
-    return await C.db().staff.find_one({"id": cat["assignee_id"], "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1})
+    s = await C.db().staff.find_one({"id": cat["assignee_id"], "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "role": 1, "email": 1, "pages": 1})
+    return {"id": s["id"], "name": s["name"]} if s and C.can(s, page) else None
 
 
 class TicketCategoryIn(BaseModel):
@@ -105,7 +107,7 @@ class TicketCategoryIn(BaseModel):
 
 @router.put("/tickets/{tid}/category")
 async def set_ticket_category(tid: str, body: TicketCategoryIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tickets")
     t = await C.db().tickets.find_one({"id": tid}, {"_id": 0})
     if not t:
         raise HTTPException(404, "Ticket not found")
@@ -148,10 +150,12 @@ class TaskPatch(BaseModel):
 async def _assignee(sid: Optional[str]) -> Optional[dict]:
     if not sid:
         return None
-    s = await C.db().staff.find_one({"id": sid, "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1})
+    s = await C.db().staff.find_one({"id": sid, "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "role": 1, "email": 1, "pages": 1})
     if not s:
         raise HTTPException(400, "That colleague doesn't exist")
-    return s
+    if not C.can(s, "tasks"):
+        raise HTTPException(400, f"{s['name']} can't open Tasks")
+    return {"id": s["id"], "name": s["name"]}
 
 
 async def _tell(task: dict, by: dict):
@@ -162,7 +166,7 @@ async def _tell(task: dict, by: dict):
 
 @router.get("/tasks")
 async def list_tasks(request: Request, view: str = "mine", category: str = "", ticket: str = ""):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tasks")
     q: dict = {}
     if ticket:
         q["ticket_id"] = ticket
@@ -184,11 +188,11 @@ async def list_tasks(request: Request, view: str = "mine", category: str = "", t
 
 @router.post("/tasks")
 async def add_task(body: TaskIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tasks")
     cat = await category(body.category_id)
     if body.category_id and not cat:
         raise HTTPException(400, "Unknown category")
-    who = await _assignee(body.assignee_id) or await owner_of(cat) or {"id": staff["id"], "name": staff["name"]}
+    who = await _assignee(body.assignee_id) or await owner_of(cat, "tasks") or {"id": staff["id"], "name": staff["name"]}
     t = None
     if body.ticket_id:
         t = await C.db().tickets.find_one({"id": body.ticket_id}, {"_id": 0, "id": 1, "number": 1, "subject": 1})
@@ -209,7 +213,7 @@ async def add_task(body: TaskIn, request: Request):
 
 @router.patch("/tasks/{task_id}")
 async def update_task(task_id: str, body: TaskPatch, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "tasks")
     task = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
     if not task:
         raise HTTPException(404, "Task not found")

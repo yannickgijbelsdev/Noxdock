@@ -9,7 +9,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { UserPlus, Users, Plug, Copy, RotateCcw, Megaphone, Plus, History, Search, ShieldOff, Loader2, Check, Link2, Code } from '../lib/icons';
+import { UserPlus, Users, Plug, Copy, RotateCcw, Megaphone, Plus, History, Search, ShieldOff, Loader2, Check, Link2, Code, Ticket, MessageCircle, ListChecks, Robot, FlowIcon, Vault, AddressBook, Receipt, Eye } from '../lib/icons';
+import BrandMark from '../components/BrandMark';
 
 function OnceSecret({ title, value, text, onClose }) {
   const [copied, setCopied] = useState(false);
@@ -34,6 +35,7 @@ export function StaffPage() {
   const [inv, setInv] = useState({ open: false, email: '', name: '', role: 'agent' });
   const [link, setLink] = useState('');
   const [acc, setAcc] = useState(null);   // the colleague whose platform accounts you are editing
+  const [pg, setPg] = useState(null);     // the colleague whose pages you are editing
   const load = useCallback(() => api.get('/staff').then(({ data }) => setRows(data.staff)).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
   const patch = async (id, body, ok) => { try { await api.patch(`/staff/${id}`, body); if (ok) toast.success(ok); load(); } catch (e) { toast.error(errText(e)); } };
@@ -64,6 +66,7 @@ export function StaffPage() {
                     <div className="mt-1 flex flex-wrap gap-1" data-testid={`links-${s.id}`}>
                       {Object.keys(s.links || {}).map((pid) => <Pill key={pid} tone="blue"><Link2 className="w-3 h-3" />{PLATFORM_LABEL[pid] || pid}</Pill>)}
                       {s.dev_mode && <Pill tone="violet"><Code className="w-3 h-3" />Dev mode</Pill>}
+                      {s.pages_custom && <Pill tone="amber"><Eye className="w-3 h-3" />{s.pages.length - 1} of {PAGE_LIST.length} pages</Pill>}
                     </div>
                   </div>
                   {(!s.manager || me?.manager) && s.id !== me?.id && (
@@ -78,6 +81,7 @@ export function StaffPage() {
                     </label>
                   )}
                   {(!s.manager || me?.manager) && <button type="button" className={softBtn} onClick={() => setAcc({ ...s, links: { ...(s.links || {}) } })} data-testid={`accounts-${s.id}`}><Link2 className="w-4 h-4" />Accounts</button>}
+                  {!s.manager && s.role === 'agent' && <button type="button" className={softBtn} onClick={() => setPg({ ...s, chosen: s.pages.filter((x) => x !== 'queue') })} data-testid={`pages-${s.id}`}><Eye className="w-4 h-4" />Pages</button>}
                   {s.manager ? <Pill tone="violet" className="h-9 px-4 text-[12.5px]">Manager · can do everything</Pill> : (
                   <Select value={s.role} onValueChange={(v) => patch(s.id, { role: v }, 'Role changed')} disabled={s.id === me?.id}>
                     <SelectTrigger className="h-9 w-[120px] rounded-full bg-zinc-100 border-0 text-[12.5px]"><SelectValue /></SelectTrigger>
@@ -158,10 +162,72 @@ export function StaffPage() {
           )}
         </DialogContent>
       </Dialog>
+      <Dialog open={!!pg} onOpenChange={(o) => !o && setPg(null)}>
+        <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl">What {pg?.name?.split(' ')[0]} can open</DialogTitle>
+            <DialogDescription className="text-zinc-500">Pages that are off disappear from the menu and are refused by Noxdock itself. Queue is always there; admins always see everything.</DialogDescription>
+          </DialogHeader>
+          {pg && (
+            <div className="mt-1">
+              <div className="flex flex-wrap gap-1.5 mb-3">
+                {PAGE_PRESETS.map(([label, keys]) => (
+                  <button key={label} type="button" onClick={() => setPg({ ...pg, chosen: keys })}
+                    className={`h-8 px-3 rounded-full text-[12px] ${PAGE_LIST.every(([k]) => keys.includes(k) === pg.chosen.includes(k)) ? 'bg-[#7380b6] text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}>{label}</button>
+                ))}
+              </div>
+              <ul className="rounded-2xl bg-zinc-50 vdc-soft-panel divide-y divide-zinc-100">
+                {PAGE_LIST.map(([k, label, hint, Icon, brand]) => (
+                  <li key={k}>
+                    <label className="flex items-center gap-3 px-4 py-2.5 cursor-pointer">
+                      <Icon className="w-4 h-4 text-zinc-500" />
+                      <span className="flex-1 min-w-0">
+                        <span className="flex items-center gap-1.5 text-[13px] font-medium text-zinc-800">{label}{brand && <BrandMark brand={brand} className="w-3.5 h-3.5" />}</span>
+                        <span className="block text-[11.5px] text-zinc-500">{hint}</span>
+                      </span>
+                      <Switch checked={pg.chosen.includes(k)} data-testid={`page-${k}`}
+                        onCheckedChange={(v) => setPg({ ...pg, chosen: v ? [...pg.chosen, k] : pg.chosen.filter((x) => x !== k) })} />
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              {!pg.chosen.includes('tickets') && <p className="mt-2 text-[11.5px] text-amber-700 px-1">Without Tickets, {pg.name.split(' ')[0]} gets no tickets assigned — also not through a category.</p>}
+              {!pg.chosen.includes('live') && <p className="mt-1 text-[11.5px] text-amber-700 px-1">Without Live chats & calls, chats and calls never ring for {pg.name.split(' ')[0]}.</p>}
+              <div className="flex justify-end gap-2 pt-3">
+                <button type="button" className={softBtn} onClick={() => setPg(null)}>Cancel</button>
+                <button type="button" className={primary} data-testid="pages-save" onClick={async () => {
+                  const all = PAGE_LIST.every(([k]) => pg.chosen.includes(k));
+                  await patch(pg.id, all ? { pages_default: true } : { pages: pg.chosen }, `Saved — ${pg.name.split(' ')[0]} sees it right away`);
+                  setPg(null);
+                }}><Check className="w-4 h-4" />Save</button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
       <OnceSecret title="Invite link" value={link} onClose={() => setLink('')} text="Send this link to your colleague. It is shown only once and works for 48 hours." />
     </div>
   );
 }
+
+/* Pages a colleague can be given (the same list as the server's). */
+const PAGE_LIST = [
+  ['tickets', 'Tickets', 'Customer tickets and the Payments mailbox', Ticket],
+  ['live', 'Live chats & calls', 'Answer chats and calls from the platforms', MessageCircle],
+  ['tasks', 'Tasks', 'Their own tasks and tasks on tickets', ListChecks],
+  ['agent', 'Agent', 'Runs of the Claude agent', Robot, 'claude'],
+  ['flows', 'Flows', 'Automations with blocks and wires', FlowIcon],
+  ['vault', 'Passwords', 'The password manager (shared and team items)', Vault],
+  ['customers', 'Customers', 'Customers, platforms and services', AddressBook, 'odoo'],
+  ['billing', 'Billing', 'Invoices and payment actions', Receipt, 'odoo'],
+  ['announcements', 'Announcements', 'Post notices on the platforms', Megaphone],
+];
+const PAGE_PRESETS = [
+  ['Everything', PAGE_LIST.map(([k]) => k)],
+  ['Support', ['tickets', 'live', 'tasks', 'vault']],
+  ['Accounting', ['tickets', 'tasks', 'customers', 'billing']],
+  ['Tasks only', ['tasks']],
+];
 
 /* ── Platforms ────────────────────────────────────────────────────────── */
 export function PlatformsPage() {
@@ -479,7 +545,7 @@ function OdooCard() {
   };
   return (
     <div className={`${card} max-w-3xl mt-5 space-y-4`} data-testid="odoo-card">
-      <div><p className="text-[15px] font-semibold text-zinc-900">Odoo</p>
+      <div><p className="text-[15px] font-semibold text-zinc-900"><BrandMark brand="odoo-word" className="h-6 w-auto" /></p>
         <p className="text-[12.5px] text-zinc-500">Customers made in Noxdock appear in Odoo; products and invoices come from Odoo every 15 minutes. Use a separate Odoo user for Noxdock with its own API key.</p></div>
       <div className="grid sm:grid-cols-3 gap-3">
         <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Address</span>

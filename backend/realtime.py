@@ -36,6 +36,20 @@ async def ring_settings() -> dict:
             "ice_servers": ice}
 
 
+# Which page a live message belongs to: colleagues who can't open that page don't receive it.
+_MSG_PAGE = (("ticket.", "tickets"), ("chat.", "live"), ("call.", "live"), ("agent.", "agent"), ("flow.run", "flows"), ("flow.approval", "flows"))
+
+
+def for_staff(msg: dict, s: dict) -> Optional[dict]:
+    kind = msg.get("t", "")
+    if kind == "queue" and not C.can(s, "live"):
+        return {**msg, "chats": [], "calls": []}  # still the colleagues' statuses, not the waiting customers
+    for prefix, page in _MSG_PAGE:
+        if kind.startswith(prefix) and not C.can(s, page):
+            return None
+    return msg
+
+
 class Hub:
     def __init__(self):
         self.staff = defaultdict(set)      # staff id → websockets
@@ -56,16 +70,23 @@ class Hub:
         await self._send(self.staff.get(staff_id, set()), msg)
 
     async def to_all_staff(self, msg: dict, only: Optional[list] = None):
-        for sid, socks in list(self.staff.items()):
-            if only is None or sid in only:
-                await self._send(socks, msg)
+        ids = [sid for sid, socks in list(self.staff.items()) if socks and (only is None or sid in only)]
+        if not ids:
+            return
+        docs = {s["id"]: s for s in await C.db().staff.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "role": 1, "email": 1, "pages": 1}).to_list(500)}
+        for sid in ids:
+            out = for_staff(msg, docs.get(sid) or {})
+            if out is not None:
+                await self._send(self.staff.get(sid, set()), out)
 
     async def to_customer(self, key: str, msg: dict):
         await self._send(self.customers.get(key, set()), msg)
 
     # ── who can pick something up ─────────────────────────────────────────
     async def available(self, channel: str, platform: str) -> list:
-        rows = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "platforms": 1, "presence": 1}).to_list(200)
+        rows = await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0, "id": 1, "platforms": 1, "presence": 1,
+                                                                      "role": 1, "email": 1, "pages": 1}).to_list(200)
+        rows = [r for r in rows if C.can(r, "live")]  # only colleagues who may open Live chats & calls get rung
         from mail import in_meeting_ids
         import team_calls
         meeting = await in_meeting_ids()          # in an Outlook meeting (Busy/Out of office): nothing rings
@@ -331,7 +352,7 @@ async def staff_socket(ws: WebSocket):
     await ws.accept()
     hub.staff[staff["id"]].add(ws)
     try:
-        await ws.send_text(json.dumps(await hub.queue_snapshot(), default=str))
+        await ws.send_text(json.dumps(for_staff(await hub.queue_snapshot(), staff), default=str))
         # what this colleague is in the middle of (after a reload)
         for chat in await C.db().chats.find({"agent_id": staff["id"], "status": "active"}, {"_id": 0}).to_list(20):
             await ws.send_text(json.dumps({"t": "chat.open", "chat": chat}, default=str))

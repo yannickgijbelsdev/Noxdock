@@ -20,7 +20,9 @@ export default function QueuePage() {
   const navigate = useNavigate();
   const q = useQueue();
   const [data, setData] = useState(null);
-  const load = useCallback(() => api.get('/tickets', { params: { status: 'active' } }).then(({ data: d }) => setData(d)).catch(() => {}), []);
+  const may = (pg) => !staff?.pages || staff.pages.includes(pg);
+  const seeTickets = may('tickets');
+  const load = useCallback(() => (seeTickets ? api.get('/tickets', { params: { status: 'active' } }).then(({ data: d }) => setData(d)).catch(() => {}) : Promise.resolve()), [seeTickets]);
   useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
   useLive(useCallback((m) => { if (m.t?.startsWith('ticket.')) load(); }, [load]));
 
@@ -71,12 +73,12 @@ export default function QueuePage() {
               </label>
             ))}
           </div>
-          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <StatTile icon={Inbox} label="Unassigned" value={data?.counts?.unassigned ?? '…'} tone={data?.counts?.unassigned ? 'warn' : 'default'} />
-            <StatTile icon={Ticket} label="Mine, open" value={data?.counts?.mine ?? '…'} />
-            <StatTile icon={MessageCircle} label="Chats waiting" value={(q.chats || []).length} tone={(q.chats || []).length ? 'warn' : 'default'} />
-            <StatTile icon={PhoneIncoming} label="Calls ringing" value={(q.calls || []).length} tone={(q.calls || []).length ? 'danger' : 'default'} />
-          </div>
+          {(seeTickets || may('live')) && <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {seeTickets && <StatTile icon={Inbox} label="Unassigned" value={data?.counts?.unassigned ?? '…'} tone={data?.counts?.unassigned ? 'warn' : 'default'} />}
+            {seeTickets && <StatTile icon={Ticket} label="Mine, open" value={data?.counts?.mine ?? '…'} />}
+            {may('live') && <StatTile icon={MessageCircle} label="Chats waiting" value={(q.chats || []).length} tone={(q.chats || []).length ? 'warn' : 'default'} />}
+            {may('live') && <StatTile icon={PhoneIncoming} label="Calls ringing" value={(q.calls || []).length} tone={(q.calls || []).length ? 'danger' : 'default'} />}
+          </div>}
         </div>
 
         <div className={card}>
@@ -104,7 +106,7 @@ export default function QueuePage() {
         </div>
       </div>
 
-      <YourDay />
+      <YourDay showTasks={may('tasks')} />
 
       {((q.chats || []).length > 0 || (q.calls || []).length > 0) && (
         <div className={`${card} mt-5`}>
@@ -124,10 +126,10 @@ export default function QueuePage() {
         </div>
       )}
 
-      <div className="grid lg:grid-cols-2 gap-5 mt-5">
+      {seeTickets && <div className="grid lg:grid-cols-2 gap-5 mt-5">
         <TicketList title="My tickets" items={mine} empty="Nothing open for you." />
         <TicketList title="Not picked up yet" items={unassigned} empty="Every ticket has someone." />
-      </div>
+      </div>}
     </div>
   );
 }
@@ -165,10 +167,10 @@ function TicketList({ title, items, empty }) {
 
 /* Your day: today in your Outlook calendar and the tasks on your name. */
 const hm = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-function YourDay() {
+function YourDay({ showTasks = true }) {
   const [cal, setCal] = useState(null);
   const [tasks, setTasks] = useState(null);
-  const loadTasks = useCallback(() => api.get('/tasks', { params: { view: 'mine' } }).then(({ data }) => setTasks(data.tasks)).catch(() => setTasks([])), []);
+  const loadTasks = useCallback(() => (showTasks ? api.get('/tasks', { params: { view: 'mine' } }).then(({ data }) => setTasks(data.tasks)).catch(() => setTasks([])) : Promise.resolve()), [showTasks]);
   useEffect(() => {
     const loadCal = () => api.get('/me/calendar').then(({ data }) => setCal(data)).catch(() => setCal({ events: [] }));
     loadCal(); loadTasks();
@@ -180,7 +182,7 @@ function YourDay() {
   const now = Date.now();
   const events = (cal?.events || []).filter((e) => new Date(e.start).toDateString() === today || (new Date(e.start) < new Date() && new Date(e.end) > new Date()));
   return (
-    <div className="grid lg:grid-cols-2 gap-5 mt-5" data-testid="your-day">
+    <div className={`grid ${showTasks ? 'lg:grid-cols-2' : ''} gap-5 mt-5`} data-testid="your-day">
       <div className={card}>
         <div className="flex items-center gap-2 mb-3"><Calendar className="w-4 h-4 text-zinc-500" /><p className="text-[14px] font-semibold text-zinc-900">Your day</p>
           <span className="ml-auto text-[11.5px] text-zinc-400">{cal?.email ? `Outlook · ${cal.email}` : ''}</span></div>
@@ -204,13 +206,13 @@ function YourDay() {
               </ul>
             )}
       </div>
-      <div className={card}>
+      {showTasks && <div className={card}>
         <div className="flex items-center gap-2 mb-1"><ListChecks className="w-4 h-4 text-zinc-500" /><p className="text-[14px] font-semibold text-zinc-900">Your tasks</p>
           <Link to="/tasks" className="ml-auto text-[12.5px] text-[#5f6ca3] hover:underline">All tasks</Link></div>
         {!tasks ? <div className="h-24 rounded-2xl clara-skel" /> : tasks.length === 0 ? <Empty icon={ListChecks} title="Nothing on your list." /> : (
           <ul className="divide-y divide-zinc-100">{tasks.slice(0, 6).map((t) => <TaskRow key={t.id} t={t} onChange={loadTasks} showAssignee={false} />)}</ul>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -8,9 +8,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
-import { Plus, ListChecks, Check, Circle, Play, Clock, Ticket, Robot } from '../lib/icons';
+import { Plus, ListChecks, Check, Circle, Play, Clock, Ticket } from '../lib/icons';
 import { Switch } from '../components/ui/switch';
 import { useNavigate } from 'react-router-dom';
+import BrandMark from '../components/BrandMark';
 
 /* Tasks: work you give a colleague (or yourself) — with a due date, a category and optionally a ticket. */
 const VIEWS = [['mine', 'Mine'], ['given', 'Given to others'], ['open', 'Everyone'], ['done', 'Done']];
@@ -108,7 +109,7 @@ export function AgentDialog({ task, onClose, onChanged }) {
   return (
     <Dialog open={!!task} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
-        <DialogHeader><DialogTitle className="font-display text-xl flex items-center gap-2"><Robot className="w-5 h-5 text-[#5f6ca3]" />Give to the agent</DialogTitle>
+        <DialogHeader><DialogTitle className="font-display text-xl flex items-center gap-2"><BrandMark brand="claude" className="w-5 h-5" />Give to the agent</DialogTitle>
           <DialogDescription className="text-zinc-500">“{task.title}” — the title and notes are the instructions. Changes wait for {task.assignee_name || 'the person responsible'} (tools on Ask).</DialogDescription></DialogHeader>
         <div className="space-y-4 mt-2">
           <label className="flex items-center justify-between text-[13px] text-zinc-800 px-1">The agent may carry out this task<Switch checked={a.enabled} onCheckedChange={(v) => setA({ ...a, enabled: v })} data-testid="task-agent-on" /></label>
@@ -160,7 +161,7 @@ export function TaskRow({ t, onChange, showAssignee = true, compact = false, onA
         {t.notes && !compact && <p className="text-[12px] text-zinc-500 whitespace-pre-wrap line-clamp-2">{t.notes}</p>}
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <CategoryPill name={t.category_name} color={t.category_color} />
-          {t.agent?.enabled && <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#7380b6]/12 text-[#4f5c95]"><Robot className="w-3 h-3" />Agent{t.agent.next_run_at ? ` · next ${new Date(t.agent.next_run_at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</span>}
+          {t.agent?.enabled && <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#7380b6]/12 text-[#4f5c95]"><BrandMark brand="claude" className="w-3 h-3" />Agent{t.agent.next_run_at ? ` · next ${new Date(t.agent.next_run_at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</span>}
           {due(t.due_at)}
           {compact && <span className="text-[11.5px] text-zinc-500">{t.assignee_name}</span>}
           {t.ticket_id && !compact && <Link to={`/tickets/${t.ticket_id}`} className="inline-flex items-center gap-1 text-[11.5px] text-[#5f6ca3] hover:underline"><Ticket className="w-3 h-3" />#{t.ticket_number}</Link>}
@@ -168,7 +169,7 @@ export function TaskRow({ t, onChange, showAssignee = true, compact = false, onA
         </div>
       </div>
       {showAssignee && !compact && <span className="flex items-center gap-2 text-[12px] text-zinc-600 shrink-0"><Avatar name={t.assignee_name} size="w-6 h-6 text-[10px]" />{t.assignee_name}</span>}
-      {onAgent && !compact && <button type="button" onClick={() => onAgent(t)} className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-[#7380b6] hover:text-white text-zinc-500 flex items-center justify-center shrink-0" title="Give to the Noxdock agent" data-testid={`agent-${t.id}`}><Robot className="w-4 h-4" /></button>}
+      {onAgent && !compact && <button type="button" onClick={() => onAgent(t)} className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-[#7380b6] hover:text-white text-zinc-500 flex items-center justify-center shrink-0" title="Give to the Noxdock agent" data-testid={`agent-${t.id}`}><BrandMark brand="claude" className="w-4 h-4" /></button>}
       {t.status !== 'done' && t.status !== 'cancelled' && !compact && (
         <button type="button" onClick={() => set({ status: 'cancelled' })} className="text-[11.5px] text-zinc-400 hover:text-zinc-700 shrink-0">Cancel</button>
       )}

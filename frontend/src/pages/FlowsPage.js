@@ -12,15 +12,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
+import { ClaudeIcon } from '../components/BrandMark';
 import {
-  Plus, Play, Check, X, Plug, Robot, Clock, ListChecks, NotePencil, Megaphone, Lightning, GitBranch, Trash2, History,
+  Plus, Play, Check, X, Plug, Clock, ListChecks, NotePencil, Megaphone, Lightning, GitBranch, Trash2, History,
 } from '../lib/icons';
 
 /* Flows: drag blocks onto the canvas and pull wires between them — your own automations on Koodh's platforms. */
 export const BLOCKS = {
   trigger: { label: 'Start', icon: Lightning, color: '#7380b6', hint: 'When the flow starts' },
   mcp_tool: { label: 'Connector tool', icon: Plug, color: '#0ea5e9', hint: 'A tool of Clara, VDC, …' },
-  ai: { label: 'Ask Claude', icon: Robot, color: '#8b5cf6', hint: 'Write, sum up, decide' },
+  ai: { label: 'Ask Claude', icon: ClaudeIcon, color: '#f1ece4', hint: 'Write, sum up, decide' },
   condition: { label: 'Condition', icon: GitBranch, color: '#f59e0b', hint: 'Yes or no' },
   wait: { label: 'Wait', icon: Clock, color: '#64748b', hint: 'A number of minutes' },
   task: { label: 'Task', icon: ListChecks, color: '#10b981', hint: 'For a colleague' },

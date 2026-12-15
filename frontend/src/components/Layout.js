@@ -18,7 +18,7 @@ import KoodhQueueBar from './shell/KoodhQueueBar';
 import TeamCallLayer from './TeamCallLayer';
 import LiveLayer from './LiveLayer';
 import PasswordDialog from './PasswordDialog';
-import { connect, disconnect, useQueue } from '../lib/live';
+import { connect, disconnect, useQueue, useLive } from '../lib/live';
 import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
 
 /*
@@ -27,15 +27,15 @@ import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
  */
 const mainNav = [
   { to: '/', label: 'Queue', icon: Home, end: true },
-  { to: '/tickets', label: 'Tickets', icon: Ticket },
-  { to: '/live', label: 'Live chats & calls', icon: MessageCircle },
-  { to: '/tasks', label: 'Tasks', icon: ListChecks },
-  { to: '/agent', label: 'Agent', icon: Robot },
-  { to: '/flows', label: 'Flows', icon: FlowIcon },
-  { to: '/vault', label: 'Passwords', icon: Vault },
-  { to: '/customers', label: 'Customers', icon: AddressBook },
-  { to: '/billing', label: 'Billing', icon: Receipt },
-  { to: '/announcements', label: 'Announcements', icon: Megaphone },
+  { to: '/tickets', page: 'tickets', label: 'Tickets', icon: Ticket },
+  { to: '/live', page: 'live', label: 'Live chats & calls', icon: MessageCircle },
+  { to: '/tasks', page: 'tasks', label: 'Tasks', icon: ListChecks },
+  { to: '/agent', page: 'agent', label: 'Agent', icon: Robot },
+  { to: '/flows', page: 'flows', label: 'Flows', icon: FlowIcon },
+  { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },
+  { to: '/customers', page: 'customers', label: 'Customers', icon: AddressBook },
+  { to: '/billing', page: 'billing', label: 'Billing', icon: Receipt },
+  { to: '/announcements', page: 'announcements', label: 'Announcements', icon: Megaphone },
 ];
 const adminNav = [
   { to: '/staff', label: 'Koodh Support staff', icon: Users },
@@ -82,13 +82,16 @@ export default function Layout() {
   }, [location.pathname]);
 
   const isAdmin = ['owner', 'admin'].includes(staff?.role);
-  const nav = isAdmin ? [...mainNav, ...adminNav] : mainNav;
+  // only the pages this colleague may open (set per person under Koodh Support staff)
+  const mine = mainNav.filter((i) => !i.page || !staff?.pages || staff.pages.includes(i.page));
+  const nav = isAdmin ? [...mine, ...adminNav] : mine;
+  useLive(useCallback((m) => { if (m.t === 'me.pages') setStaff((s) => (s ? { ...s, pages: m.pages } : s)); }, [setStaff]));
   const current = nav.find((i) => isActive(location.pathname, i));
   const navStatus = useNavStatus();
   const ns = (to) => { const x = navStatus[to] || {}; return { badge: x.count || 0, badgeTone: x.tone }; };
   const item = (i) => ({ key: i.to, label: i.label, icon: i.icon, to: i.to, end: i.end, active: isActive(location.pathname, i), ...ns(i.to),
     testId: `nav-${i.label.toLowerCase().replace(/[^a-z]+/g, '-')}` });
-  const groups = [mainNav.map(item), isAdmin ? adminNav.map(item) : []];
+  const groups = [mine.map(item), isAdmin ? adminNav.map(item) : []];
 
   const cycleTheme = () => setMode(themeMode === 'auto' ? 'light' : themeMode === 'light' ? 'dark' : 'auto');
   const ThemeIcon = themeMode === 'auto' ? SunMoon : themeMode === 'light' ? Sun : Moon;

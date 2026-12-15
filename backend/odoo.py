@@ -271,7 +271,7 @@ def _public_customer(c: dict) -> dict:
 
 @router.get("/customers")
 async def list_customers(request: Request, q: str = ""):
-    await C.current_staff(request)
+    await C.require_page(request, "customers")
     query = {}
     if q:
         rx = {"$regex": re.escape(q[:80]), "$options": "i"}
@@ -282,7 +282,7 @@ async def list_customers(request: Request, q: str = ""):
 
 @router.get("/customers/{cid}")
 async def get_customer(cid: str, request: Request):
-    await C.current_staff(request)
+    await C.require_page(request, "customers")
     c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(404, "Not found")
@@ -298,7 +298,7 @@ async def get_customer(cid: str, request: Request):
 
 @router.post("/customers")
 async def add_customer(body: CustomerIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "customers")
     s = await odoo_settings()
     c = {"id": C.new_id(), **body.model_dump(exclude={"odoo_partner_id"}), "platforms": [p.model_dump() for p in body.platforms],
          "services": [], "odoo_partner_id": None, "odoo_error": None, "payment": None, "created_at": C.iso(), "updated_at": C.iso(),
@@ -323,7 +323,7 @@ async def add_customer(body: CustomerIn, request: Request):
 
 @router.put("/customers/{cid}")
 async def update_customer(cid: str, body: CustomerIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "customers")
     c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(404, "Not found")
@@ -347,7 +347,7 @@ async def update_customer(cid: str, body: CustomerIn, request: Request):
 @router.get("/odoo/partners")
 async def search_partners(request: Request, q: str = ""):
     """Find an existing Odoo contact to link (customers that were already in Odoo)."""
-    await C.current_staff(request)
+    await C.require_page(request, "customers")
     s = await odoo_settings()
     if not ready(s):
         raise HTTPException(409, "Odoo is not set up")
@@ -361,7 +361,7 @@ async def search_partners(request: Request, q: str = ""):
 
 @router.get("/products")
 async def list_products(request: Request, q: str = ""):
-    await C.current_staff(request)
+    await C.require_page(request, "customers")
     query = {"active": {"$ne": False}}
     if q:
         query["name"] = {"$regex": re.escape(q[:80]), "$options": "i"}
@@ -382,7 +382,7 @@ class ServiceIn(BaseModel):
 
 @router.post("/customers/{cid}/services")
 async def add_service(cid: str, body: ServiceIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "customers")
     if not await C.db().customers.find_one({"id": cid}):
         raise HTTPException(404, "Not found")
     p = await C.db().products.find_one({"odoo_id": body.product_id}, {"_id": 0})
@@ -481,7 +481,7 @@ async def tell_platform(c: dict, svc: dict, status: str, reason: str) -> str:
 
 @router.put("/customers/{cid}/services/{sid}")
 async def change_service(cid: str, sid: str, body: ServiceStateIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "customers")
     if body.status in ("paused", "stopped") and staff.get("role") not in ("owner", "admin") and not C.is_manager(staff):
         raise HTTPException(403, "Only admins pause or stop a customer's service")
     out = await set_service(cid, sid, body.status, staff["name"], body.reason)
@@ -498,7 +498,7 @@ def _days_late(inv: dict) -> int:
 
 @router.get("/billing")
 async def billing(request: Request, view: str = "open", customer: str = "", q: str = ""):
-    await C.current_staff(request)
+    await C.require_page(request, "billing", "customers")
     query: dict = {}
     if view == "open":
         query["open"] = {"$gt": 0}

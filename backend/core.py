@@ -129,12 +129,41 @@ async def require_admin(request: Request) -> dict:
     return staff
 
 
+# Pages a colleague can be given or refused. Queue (the dashboard) is always there; the admin pages
+# (staff, platforms, audit, settings) stay with admins. Admins and the Manager always see everything.
+PAGES = ("tickets", "live", "tasks", "agent", "flows", "vault", "customers", "billing", "announcements")
+ADMIN_PAGES = ("staff", "platforms", "audit", "settings")
+
+
+def is_admin(s: dict) -> bool:
+    return is_manager(s) or s.get("role") in ("owner", "admin")
+
+
+def pages_of(s: dict) -> list:
+    if is_admin(s):
+        return ["queue", *PAGES, *ADMIN_PAGES]
+    chosen = s.get("pages")
+    return ["queue", *(PAGES if chosen is None else [p for p in PAGES if p in chosen])]
+
+
+def can(s: dict, page: str) -> bool:
+    return page in pages_of(s)
+
+
+async def require_page(request: Request, *pages: str) -> dict:
+    """Signed in and allowed on at least one of these pages."""
+    staff = await current_staff(request)
+    if not any(can(staff, p) for p in pages):
+        raise HTTPException(403, "You don't have access to this page")
+    return staff
+
+
 def public_staff(s: dict) -> dict:
     return {"id": s["id"], "name": s.get("name", ""), "email": s.get("email", ""), "role": s.get("role", "agent"),
             "avatar_color": s.get("avatar_color", "#7380b6"), "presence": presence_of(s), "disabled": bool(s.get("disabled")),
             "totp_enabled": bool(s.get("totp_enabled")), "created_at": s.get("created_at"),
             "platforms": s.get("platforms") or [], "links": s.get("links") or {}, "dev_mode": bool(s.get("dev_mode")),
-            "manager": is_manager(s),
+            "manager": is_manager(s), "pages": pages_of(s), "pages_custom": s.get("pages") is not None and not is_admin(s),
             "avatar": f"/api/avatar/{s['id']}?v={s['avatar_hash']}" if s.get("avatar_file") and s.get("avatar_hash") else None, "calendar_email": s.get("calendar_email") or "", "calendar_off": bool(s.get("calendar_off"))}
 
 

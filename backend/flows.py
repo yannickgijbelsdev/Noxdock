@@ -165,14 +165,14 @@ def _next_run(trigger: dict) -> Optional[str]:
 
 @router.get("/flows")
 async def list_flows(request: Request):
-    await C.current_staff(request)
+    await C.require_page(request, "flows")
     rows = await C.db().flows.find({}, {"_id": 0, "nodes": 0, "edges": 0}).sort("name", 1).to_list(200)
     return {"flows": rows}
 
 
 @router.get("/flows/{fid}")
 async def get_flow(fid: str, request: Request):
-    await C.current_staff(request)
+    await C.require_page(request, "flows")
     f = await C.db().flows.find_one({"id": fid}, {"_id": 0})
     if not f:
         raise HTTPException(404, "Not found")
@@ -223,7 +223,7 @@ class RunIn(BaseModel):
 
 @router.post("/flows/{fid}/run")
 async def run_now(fid: str, body: RunIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "flows")
     f = await C.db().flows.find_one({"id": fid}, {"_id": 0})
     if not f:
         raise HTTPException(404, "Not found")
@@ -492,21 +492,21 @@ async def decide(run_id: str, body: DecisionIn, request: Request):
 
 @router.post("/flow-runs/{run_id}/stop")
 async def stop(run_id: str, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "flows")
     await _end(run_id, "stopped", f"Stopped by {staff['name']}")
     return {"ok": True}
 
 
 @router.get("/flow-runs")
 async def runs(request: Request, flow: str = ""):
-    await C.current_staff(request)
+    await C.require_page(request, "flows")
     q = {"flow_id": flow} if flow else {}
     return {"runs": await C.db().flow_runs.find(q, {"_id": 0, "ctx": 0}).sort("created_at", -1).to_list(100)}
 
 
 @router.get("/flow-runs/{run_id}")
 async def get_run(run_id: str, request: Request):
-    await C.current_staff(request)
+    await C.require_page(request, "flows")
     r = await C.db().flow_runs.find_one({"id": run_id}, {"_id": 0, "ctx": 0})
     if not r:
         raise HTTPException(404, "Not found")

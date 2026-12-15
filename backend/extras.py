@@ -33,7 +33,7 @@ async def list_announcements(request: Request):
 
 @router.post("/announcements")
 async def add_announcement(body: AnnouncementIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "announcements")
     if body.style not in STYLES or body.severity not in SEVERITIES:
         raise HTTPException(400, "Pick a valid style and severity")
     a = {"id": C.new_id(), "title": body.title.strip(), "text": body.text.strip(), "style": body.style, "severity": body.severity,
@@ -46,7 +46,7 @@ async def add_announcement(body: AnnouncementIn, request: Request):
 
 @router.post("/announcements/{aid}/end")
 async def end_announcement(aid: str, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "announcements")
     await C.db().announcements.update_one({"id": aid}, {"$set": {"active": False, "ended_at": C.iso(), "ended_by": staff["name"]}})
     await C.audit(staff, "announcement.ended", aid)
     return {"ok": True}

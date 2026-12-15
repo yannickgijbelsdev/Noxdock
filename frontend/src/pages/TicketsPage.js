@@ -136,7 +136,8 @@ export function TicketDetail({ id, onChanged }) {
 
   const load = useCallback(() => api.get(`/tickets/${id}`).then(({ data }) => setT(data)).catch((e) => toast.error(errText(e, 'Ticket not found'))), [id]);
   useEffect(() => { load(); api.get('/staff').then(({ data }) => setColleagues(data.staff.filter((s) => !s.disabled))).catch(() => {}); api.get('/platforms').then(({ data }) => setPlatforms(data.platforms)).catch(() => {}); }, [load]);
-  const loadTasks = useCallback(() => api.get('/tasks', { params: { ticket: id } }).then(({ data }) => setTasks(data.tasks)).catch(() => {}), [id]);
+  const seeTasks = !staff?.pages || staff.pages.includes('tasks');
+  const loadTasks = useCallback(() => (seeTasks ? api.get('/tasks', { params: { ticket: id } }).then(({ data }) => setTasks(data.tasks)).catch(() => {}) : Promise.resolve()), [id, seeTasks]);
   useEffect(() => { loadTasks(); api.get('/categories').then(({ data }) => setCats(data.categories.filter((c) => c.active !== false))).catch(() => {}); }, [loadTasks]);
   useLive(useCallback((m) => { if (m.ticket?.id === id) load(); }, [id, load]));
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [t?.messages?.length]);
@@ -253,13 +254,13 @@ export function TicketDetail({ id, onChanged }) {
               {cats.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}{c.assignee_name ? ` → ${c.assignee_name}` : ''}</SelectItem>)}
             </SelectContent>
           </Select>
-          <div className="mt-4 flex items-center justify-between">
+          {seeTasks && <><div className="mt-4 flex items-center justify-between">
             <p className="text-[12px] font-medium text-zinc-400">Tasks</p>
             <button type="button" onClick={() => setTaskOpen(true)} className="text-[12px] text-[#5f6ca3] hover:underline" data-testid="ticket-add-task">+ Task</button>
           </div>
           {tasks.length ? <ul className="divide-y divide-zinc-100">{tasks.map((x) => <TaskRow key={x.id} t={x} onChange={loadTasks} compact />)}</ul>
             : <p className="text-[12px] text-zinc-400 py-1">No tasks for this ticket.</p>}
-          <NewTaskDialog open={taskOpen} onOpenChange={setTaskOpen} ticket={t} onDone={() => { loadTasks(); load(); }} />
+          <NewTaskDialog open={taskOpen} onOpenChange={setTaskOpen} ticket={t} onDone={() => { loadTasks(); load(); }} /></>}
         </div>
         <div className={card}>
           <p className="text-[12px] font-medium text-zinc-400 mb-2">Customer</p>

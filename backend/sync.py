@@ -191,7 +191,8 @@ async def queue_bar(staff: dict) -> dict:
     from realtime import hub
     p = C.presence_of(staff)
     d = C.db()
-    tickets = await d.tickets.find({"status": {"$in": ACTIVE}}, TICKET_FIELDS).sort([("unread_staff", -1), ("updated_at", -1)]).to_list(30)
+    see_tickets, see_live = C.can(staff, "tickets"), C.can(staff, "live")
+    tickets = await d.tickets.find({"status": {"$in": ACTIVE}}, TICKET_FIELDS).sort([("unread_staff", -1), ("updated_at", -1)]).to_list(30) if see_tickets else []
     colleagues = []
     for s in await d.staff.find({"disabled": {"$ne": True}, "id": {"$ne": staff["id"]}}, {"_id": 0, "id": 1, "name": 1, "avatar_color": 1, "presence": 1,
                                                                                          "avatar_file": 1, "avatar_hash": 1}).to_list(100):
@@ -203,12 +204,13 @@ async def queue_bar(staff: dict) -> dict:
         "me": {"id": staff["id"], "name": staff.get("name", ""), "status": p["status"], "since": p.get("since"),
                "focus_until": p["focus"].get("until") if p["status"] == "focus" else None,
                "takes": [ch for ch in C.CHANNELS if C.takes(p, ch)]},
-        "stats": {"open": await d.tickets.count_documents({"status": {"$in": ACTIVE}}),
-                  "waiting": await d.tickets.count_documents({"status": {"$in": ACTIVE}, "unread_staff": True}),
-                  "unassigned": await d.tickets.count_documents({"status": {"$in": ACTIVE}, "assigned_to": None}),
-                  "mine": await d.tickets.count_documents({"status": {"$in": ACTIVE}, "assigned_to": staff["id"]}),
-                  "chats": await d.chats.count_documents({"status": "waiting"}),
-                  "calls": await d.calls.count_documents({"status": "ringing"})},
+        "stats": {"open": await d.tickets.count_documents({"status": {"$in": ACTIVE}}) if see_tickets else 0,
+                  "waiting": await d.tickets.count_documents({"status": {"$in": ACTIVE}, "unread_staff": True}) if see_tickets else 0,
+                  "unassigned": await d.tickets.count_documents({"status": {"$in": ACTIVE}, "assigned_to": None}) if see_tickets else 0,
+                  "mine": await d.tickets.count_documents({"status": {"$in": ACTIVE}, "assigned_to": staff["id"]}) if see_tickets else 0,
+                  "chats": await d.chats.count_documents({"status": "waiting"}) if see_live else 0,
+                  "calls": await d.calls.count_documents({"status": "ringing"}) if see_live else 0},
+        "pages": C.pages_of(staff),
         "tickets": tickets,
         "colleagues": colleagues,
         "noxdock_url": C.PUBLIC_URL,

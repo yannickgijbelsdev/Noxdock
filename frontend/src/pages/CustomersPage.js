@@ -10,6 +10,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Plus, Search, Users, Check, Ticket, X, ExternalLink } from '../lib/icons';
+import BrandMark from '../components/BrandMark';
 
 /* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
 export const eur = (n) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(n || 0);
@@ -42,7 +43,7 @@ function CustomerForm({ value, onClose, onSaved }) {
         <form onSubmit={save} className="space-y-3 mt-2">
           {!f.id && (
             <div className="rounded-2xl bg-zinc-50 p-3">
-              <p className="text-[12px] font-medium text-zinc-500 mb-1.5">Already in Odoo?</p>
+              <p className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-500 mb-1.5"><BrandMark brand="odoo" className="w-3.5 h-3.5" />Already in Odoo?</p>
               {link.picked ? (
                 <p className="text-[13px] flex items-center gap-2"><Pill tone="green">Linked</Pill>{link.picked.name} <button type="button" className="text-zinc-400" onClick={() => setLink({ ...link, picked: null })}><X className="w-3.5 h-3.5" /></button></p>
               ) : (
@@ -161,7 +162,7 @@ function Detail({ id }) {
             <p className="font-display text-[22px] font-semibold text-zinc-900">{c.name}</p>
             <p className="text-[12.5px] text-zinc-500">{[c.email, c.phone, c.vat, [c.zip, c.city].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {c.odoo_partner_id ? <Pill tone="violet">Odoo #{c.odoo_partner_id}</Pill> : <Pill tone="amber">Not in Odoo yet{c.odoo_error ? ` — ${c.odoo_error}` : ''}</Pill>}
+              {c.odoo_partner_id ? <Pill tone="violet"><BrandMark brand="odoo" className="w-3 h-3" />Odoo #{c.odoo_partner_id}</Pill> : <Pill tone="amber">Not in Odoo yet{c.odoo_error ? ` — ${c.odoo_error}` : ''}</Pill>}
               {pay && <Pill tone={pay[1]}>{pay[0]}{c.payment?.open ? ` · ${eur(c.payment.open)} open` : ''}{c.payment?.days_late ? ` · ${c.payment.days_late} days late` : ''}</Pill>}
               {c.no_auto_actions && <Pill>No automatic actions</Pill>}
               {(c.platforms || []).map((p, i) => <PlatformPill key={i} platform={p.platform} name={p.tenant_name} />)}
@@ -192,7 +193,7 @@ function Detail({ id }) {
       </div>
       <div className="grid lg:grid-cols-2 gap-5">
         <div className={card}>
-          <p className="text-[14px] font-semibold text-zinc-900 mb-2">Invoices (Odoo)</p>
+          <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 mb-2">Invoices<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
           {c.invoices.length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No invoices.</p> : <InvoiceList rows={c.invoices} />}
         </div>
         <div className={card}>
@@ -260,7 +261,7 @@ export default function CustomersPage() {
           )}
         </div>
         {id ? <Detail id={id} /> : <div className={`${card} text-center py-16`}><Users className="w-8 h-8 text-zinc-300 mx-auto mb-2" /><p className="text-[13px] text-zinc-400">Pick a customer, or make a new one — it appears in Odoo too.</p>
-          <a className="inline-flex items-center gap-1 mt-2 text-[12.5px] text-[#5f6ca3] hover:underline" href="https://koodh.odoo.com/odoo/contacts" target="_blank" rel="noopener noreferrer">Contacts in Odoo <ExternalLink className="w-3 h-3" /></a></div>}
+          <a className="inline-flex items-center gap-1 mt-2 text-[12.5px] text-[#5f6ca3] hover:underline" href="https://koodh.odoo.com/odoo/contacts" target="_blank" rel="noopener noreferrer"><BrandMark brand="odoo" className="w-3.5 h-3.5" />Contacts in Odoo <ExternalLink className="w-3 h-3" /></a></div>}
       </div>
       <CustomerForm value={newOpen} onClose={() => setNewOpen(null)} onSaved={(c) => { load(); navigate(`/customers/${c.id}`); }} />
     </div>

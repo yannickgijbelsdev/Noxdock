@@ -115,7 +115,7 @@ def _public_connector(c: dict) -> dict:
 
 @router.get("/connectors")
 async def list_connectors(request: Request):
-    await C.current_staff(request)
+    await C.require_page(request, "agent", "flows", "tasks")
     rows = await C.db().connectors.find({}, {"_id": 0}).sort("name", 1).to_list(50)
     return {"connectors": [_public_connector(c) for c in rows]}
 
@@ -227,7 +227,7 @@ def next_run(agent: dict, due_at: Optional[str]) -> Optional[str]:
 
 @router.put("/tasks/{task_id}/agent")
 async def set_task_agent(task_id: str, body: TaskAgentIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "agent")
     t = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
     if not t:
         raise HTTPException(404, "Task not found")
@@ -246,7 +246,7 @@ async def set_task_agent(task_id: str, body: TaskAgentIn, request: Request):
 
 @router.post("/tasks/{task_id}/run")
 async def run_task_now(task_id: str, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "agent")
     return await start_run(task_id, staff.get("name", ""))
 
 
@@ -465,7 +465,7 @@ class DecisionIn(BaseModel):
 
 @router.post("/agent/runs/{run_id}/decide")
 async def decide(run_id: str, body: DecisionIn, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "agent")
     run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0})
     if not run or run["status"] != "waiting_approval":
         raise HTTPException(409, "Nothing to approve")
@@ -498,7 +498,7 @@ async def _safe_decide(run_id: str, decision: dict):
 
 @router.post("/agent/runs/{run_id}/stop")
 async def stop(run_id: str, request: Request):
-    staff = await C.current_staff(request)
+    staff = await C.require_page(request, "agent")
     await _finish(run_id, "stopped", f"Stopped by {staff['name']}", by=staff["name"])
     task = _running.pop(run_id, None)
     if task:
@@ -508,7 +508,7 @@ async def stop(run_id: str, request: Request):
 
 @router.get("/agent/runs")
 async def list_runs(request: Request, task: str = "", status: str = ""):
-    await C.current_staff(request)
+    await C.require_page(request, "agent")
     q = {}
     if task:
         q["task_id"] = task
@@ -520,7 +520,7 @@ async def list_runs(request: Request, task: str = "", status: str = ""):
 
 @router.get("/agent/runs/{run_id}")
 async def get_run(run_id: str, request: Request):
-    await C.current_staff(request)
+    await C.require_page(request, "agent")
     run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "messages": 0})
     if not run:
         raise HTTPException(404, "Not found")

@@ -8,6 +8,7 @@ import { api, ago, errText } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { InvoiceList, eur } from './CustomersPage';
 import { Search, Receipt, AlertTriangle, Check, X, RotateCcw, Clock } from '../lib/icons';
+import BrandMark from '../components/BrandMark';
 
 /* Billing: Odoo's invoices, what is late, and the payment actions waiting for an admin. */
 const VIEWS = [['open', 'Open'], ['overdue', 'Late'], ['paid', 'Paid'], ['all', 'All']];
@@ -31,7 +32,7 @@ export default function BillingPage() {
     <div data-testid="billing-page">
       <PageHeader title="Billing" subtitle="Invoices from Odoo — open, late and paid — and what happens when a customer doesn't pay."
         actions={isAdmin && <button type="button" className={softBtn} disabled={busy} onClick={async () => { setBusy(true); try { const { data: d } = await api.post('/odoo/sync'); if (d.error) toast.error(d.error); else toast.success('Fetched from Odoo'); load(); } catch (e) { toast.error(errText(e)); } finally { setBusy(false); } }}>
-          <RotateCcw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />Fetch from Odoo</button>} />
+          {busy ? <RotateCcw className="w-4 h-4 animate-spin" /> : <BrandMark brand="odoo" className="w-4 h-4" />}Fetch from Odoo</button>} />
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-5">
         <StatTile icon={Receipt} label="Open" value={data ? eur(data.totals.open) : '…'} />
         <StatTile icon={AlertTriangle} label="Late" value={data ? eur(data.totals.overdue) : '…'} tone={data?.totals?.overdue ? 'danger' : 'default'} />

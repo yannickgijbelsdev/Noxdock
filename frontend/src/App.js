@@ -32,6 +32,12 @@ function AdminOnly({ children }) {
   return ['owner', 'admin'].includes(staff?.role) ? children : <Navigate to="/" replace />;
 }
 
+/* A page this colleague may not open (Koodh Support staff → Pages) sends them back to the Queue. */
+function PageOnly({ page, children }) {
+  const { staff } = useAuth();
+  return !staff?.pages || staff.pages.includes(page) ? children : <Navigate to="/" replace />;
+}
+
 export default function App() {
   // The customer widget runs inside Clara / Campaigns / VDC (iframe) and needs no staff session.
   if (window.location.pathname.startsWith('/widget')) return <WidgetPage />;
@@ -44,18 +50,18 @@ export default function App() {
             <Route path="/invite/:token" element={<InvitePage />} />
             <Route element={<Protected />}>
               <Route path="/" element={<QueuePage />} />
-              <Route path="/tickets" element={<TicketsPage />} />
-              <Route path="/tickets/:id" element={<TicketsPage />} />
-              <Route path="/live" element={<LivePage />} />
-              <Route path="/tasks" element={<TasksPage />} />
-              <Route path="/vault" element={<VaultPage />} />
-              <Route path="/agent" element={<AgentPage />} />
-              <Route path="/customers" element={<CustomersPage />} />
-              <Route path="/customers/:id" element={<CustomersPage />} />
-              <Route path="/billing" element={<BillingPage />} />
-              <Route path="/flows" element={<FlowsPage />} />
-              <Route path="/flows/:id" element={<FlowsPage />} />
-              <Route path="/announcements" element={<AnnouncementsPage />} />
+              <Route path="/tickets" element={<PageOnly page="tickets"><TicketsPage /></PageOnly>} />
+              <Route path="/tickets/:id" element={<PageOnly page="tickets"><TicketsPage /></PageOnly>} />
+              <Route path="/live" element={<PageOnly page="live"><LivePage /></PageOnly>} />
+              <Route path="/tasks" element={<PageOnly page="tasks"><TasksPage /></PageOnly>} />
+              <Route path="/vault" element={<PageOnly page="vault"><VaultPage /></PageOnly>} />
+              <Route path="/agent" element={<PageOnly page="agent"><AgentPage /></PageOnly>} />
+              <Route path="/customers" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
+              <Route path="/customers/:id" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
+              <Route path="/billing" element={<PageOnly page="billing"><BillingPage /></PageOnly>} />
+              <Route path="/flows" element={<PageOnly page="flows"><FlowsPage /></PageOnly>} />
+              <Route path="/flows/:id" element={<PageOnly page="flows"><FlowsPage /></PageOnly>} />
+              <Route path="/announcements" element={<PageOnly page="announcements"><AnnouncementsPage /></PageOnly>} />
               <Route path="/staff" element={<AdminOnly><StaffPage /></AdminOnly>} />
               <Route path="/platforms" element={<AdminOnly><PlatformsPage /></AdminOnly>} />
               <Route path="/audit" element={<AdminOnly><AuditPage /></AdminOnly>} />

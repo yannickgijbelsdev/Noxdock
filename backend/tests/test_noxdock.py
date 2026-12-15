@@ -782,3 +782,51 @@ def test_flows_wires_conditions_tools_and_approval(monkeypatch):
     assert run["status"] == "done" and calls[-1] == ("start_maintenance", {"app": "site1"})
     assert not any(e.get("kind") == "note" for e in run["log"])              # the "no" branch did not run
     assert flows.render("{{a.b}} en {{a.c}}", {"a": {"b": 1, "c": "x"}}) == "1 en x"
+
+
+# ── page permissions ──────────────────────────────────────────────────────
+def test_page_permissions_per_colleague():
+    c = setup_owner()
+    sid = core.new_id()
+    asyncio_run(core.db().staff.insert_one({"id": sid, "name": "Lotte Peeters", "email": "lotte@koodh.com", "role": "agent", "totp_enabled": True,
+                                            "presence": {"status": "online"}, "created_at": core.iso()}))
+    asyncio_run(core.db().sessions.insert_one({"sid": "s-" + sid, "staff_id": sid, "active": True, "created_at": core.iso(), "seen_at": core.iso()}))
+    lotte = staff_client()
+    lotte.cookies.set(core.COOKIE, core.make_jwt({"typ": "session", "sub": sid, "sid": "s-" + sid}, 600))
+
+    # default: every page except the admin ones
+    me = lotte.get("/api/auth/me").json()["staff"]
+    assert "billing" in me["pages"] and "settings" not in me["pages"] and me["pages_custom"] is False
+    assert lotte.get("/api/billing").status_code == 200
+
+    # only Tickets and Tasks
+    assert lotte.patch(f"/api/staff/{sid}", json={"pages": ["tickets"]}).status_code == 403  # not an admin
+    assert c.patch(f"/api/staff/{sid}", json={"pages": ["nope"]}).status_code == 400
+    r = c.patch(f"/api/staff/{sid}", json={"pages": ["tickets", "tasks"]})
+    assert r.status_code == 200
+    me = lotte.get("/api/auth/me").json()["staff"]
+    assert me["pages"] == ["queue", "tickets", "tasks"] and me["pages_custom"] is True
+    for path in ("/api/billing", "/api/customers", "/api/vault", "/api/flows", "/api/agent/runs", "/api/live"):
+        assert lotte.get(path).status_code == 403, path
+    assert lotte.get("/api/tickets").status_code == 200 and lotte.get("/api/tasks").status_code == 200
+    assert set(lotte.get("/api/nav").json()) == {"/tickets", "/tasks"}
+
+    # no Tickets: no tickets in the bar, not assignable, not picked automatically
+    c.patch(f"/api/staff/{sid}", json={"pages": ["tasks"]})
+    assert lotte.get("/api/queue-bar").json()["tickets"] == [] and lotte.get("/api/tickets").status_code == 403
+    t = c.post("/api/tickets", json={"subject": "Test", "text": "Hallo", "customer_name": "Jan", "customer_email": "jan@x.be"})
+    if t.status_code == 200:
+        assert "can't open Tickets" in c.put(f"/api/tickets/{t.json()['id']}/assign", json={"staff_id": sid}).json()["detail"]
+    import tickets as T
+    assert asyncio_run(T.pick_agent("clara")) is None or asyncio_run(T.pick_agent("clara"))["id"] != sid
+
+    # no Tasks: can't be given a task
+    c.patch(f"/api/staff/{sid}", json={"pages": []})
+    assert "can't open Tasks" in c.post("/api/tasks", json={"title": "Bellen", "assignee_id": sid}).json()["detail"]
+
+    # back to the default; admins always see everything
+    c.patch(f"/api/staff/{sid}", json={"pages_default": True})
+    assert lotte.get("/api/billing").status_code == 200
+    c.patch(f"/api/staff/{sid}", json={"pages": [], "role": "admin"})
+    assert "settings" in lotte.get("/api/auth/me").json()["staff"]["pages"]
+    assert lotte.get("/api/vault").status_code == 200
