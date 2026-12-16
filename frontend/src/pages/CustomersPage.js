@@ -13,6 +13,7 @@ import { useLive } from '../lib/live';
 import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Paperclip, Send, NotePencil, Lock, Loader2 } from '../lib/icons';
 import BrandMark from '../components/BrandMark';
 import ProductPicker from '../components/ProductPicker';
+import ProductSearch from '../components/ProductSearch';
 import TemplatePicker from '../components/TemplatePicker';
 
 /* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
@@ -164,10 +165,9 @@ function AddService({ customer, onClose, onDone }) {
       <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
         <DialogHeader><DialogTitle className="font-display text-xl">Service for {customer.name}</DialogTitle><DialogDescription className="text-zinc-500">A product from Odoo, on one of the customer's platforms.</DialogDescription></DialogHeader>
         <form onSubmit={save} className="space-y-3 mt-2">
-          <Select value={String(f.product_id)} onValueChange={(v) => setF({ ...f, product_id: v })}>
-            <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]" data-testid="service-product"><SelectValue placeholder={products.length ? 'Product from Odoo' : 'No products yet — sync Odoo first'} /></SelectTrigger>
-            <SelectContent>{products.map((p) => <SelectItem key={p.odoo_id} value={String(p.odoo_id)}>{p.name}{p.code ? ` [${p.code}]` : ''} · {eur(p.price)}</SelectItem>)}</SelectContent>
-          </Select>
+          <ProductSearch onPick={(p) => { setProducts((ps) => (ps.some((x) => x.odoo_id === p.odoo_id) ? ps : [...ps, p])); setF({ ...f, product_id: String(p.odoo_id) }); }}
+            selected={f.product_id ? [Number(f.product_id)] : []} height="max-h-52" autoFocus testid="service-product" />
+          {pick && <p className="text-[12px] text-zinc-500 px-1">Chosen: <span className="text-zinc-900 font-medium">{pick.name}</span> · {eur(pick.price)}</p>}
           <Select value={`${f.platform}|${f.tenant_id}`} onValueChange={(v) => { const p = customer.platforms.find((x) => `${x.platform}|${x.tenant_id}` === v); setF({ ...f, platform: p?.platform || '', tenant_id: p?.tenant_id || '', tenant_name: p?.tenant_name || '' }); }}>
             <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue placeholder="Platform" /></SelectTrigger>
             <SelectContent>{(customer.platforms || []).map((p) => <SelectItem key={`${p.platform}|${p.tenant_id}`} value={`${p.platform}|${p.tenant_id}`}>{PLATFORM_LABEL[p.platform]} · {p.tenant_name}</SelectItem>)}</SelectContent>
@@ -473,21 +473,121 @@ function Quotes({ customerId, customer }) {
   );
 }
 
-export function InvoiceList({ rows, showCustomer = false }) {
+function InvoiceDialog({ id, onClose }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState('');
+  const [pdfBusy, setPdfBusy] = useState(false);
+  useEffect(() => {
+    if (!id) return;
+    setD(null); setErr('');
+    api.get(`/invoices/${id}`).then(({ data }) => setD(data)).catch((e) => setErr(errText(e)));
+  }, [id]);
+  const openPdf = async () => {
+    setPdfBusy(true);
+    const w = window.open('', '_blank');
+    try {
+      const { data } = await api.get(`/invoices/${id}/pdf`, { responseType: 'blob' });
+      const url = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
+      if (w) w.location.href = url; else window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      if (w) w.close();
+      let msg = 'No PDF for this invoice';
+      try { msg = JSON.parse(await e.response.data.text()).detail || msg; } catch { /* keep the default */ }
+      toast.error(msg);
+    } finally { setPdfBusy(false); }
+  };
+  const products = (d?.lines || []).filter((l) => l.kind === 'product');
+  const paidAll = d && d.open <= 0;
   return (
-    <ul className="divide-y divide-zinc-100">
-      {rows.map((i) => (
-        <li key={i.odoo_id} className="py-2.5 flex items-center gap-x-3 gap-y-1 text-[13px] flex-wrap" data-testid={`invoice-${i.odoo_id}`}>
-          <span className="font-mono text-[12px] text-zinc-500 w-[120px] shrink-0">{i.number}</span>
-          {showCustomer && (i.customer_id ? <Link to={`/customers/${i.customer_id}`} className="flex-1 min-w-[120px] truncate text-zinc-900 hover:text-[#5f6ca3]">{i.partner_name}</Link> : <span className="flex-1 min-w-[120px] truncate text-zinc-700">{i.partner_name}</span>)}
-          <span className="text-zinc-500 shrink-0">{i.date || ''}</span>
-          <span className={`${showCustomer ? 'w-[110px]' : 'flex-1'} shrink-0 text-right tabular-nums`}>{eur(i.total)}</span>
-          <span className={`${showCustomer ? 'w-[160px]' : ''} shrink-0 text-right ml-auto`}>
-            {i.kind === 'refund' ? <Pill>Credit note</Pill> : i.open <= 0 ? <Pill tone="green">Paid</Pill> : (i.days_late || 0) > 0 ? <Pill tone="red">{eur(i.open)} · {i.days_late} d late</Pill> : <Pill tone="blue">{eur(i.open)} due {i.due}</Pill>}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <Dialog open={!!id} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-2xl rounded-[28px] p-6" data-testid="invoice-dialog">
+        <DialogHeader>
+          <DialogTitle className="font-display text-xl flex items-center gap-2 flex-wrap">
+            <BrandMark brand="odoo" className="w-4 h-4" />{d?.number || 'Invoice'}
+            {d && (d.kind === 'refund' ? <Pill>Credit note</Pill> : paidAll ? <Pill tone="green">Paid</Pill> : (d.days_late || 0) > 0 ? <Pill tone="red">{eur(d.open)} · {d.days_late} d late</Pill> : <Pill tone="blue">{eur(d.open)} due {d.due}</Pill>)}
+          </DialogTitle>
+          <DialogDescription className="text-zinc-500">
+            {d ? `${d.partner_name} · ${d.date || ''}${d.due ? ` · due ${d.due}` : ''}${d.origin ? ` · ${d.origin}` : ''}` : 'Reading from Odoo…'}
+          </DialogDescription>
+        </DialogHeader>
+        {err && <p className="text-[13px] text-red-600">{err}</p>}
+        {!d && !err && <div className="h-40 rounded-2xl clara-skel" />}
+        {d && (
+          <div className="space-y-4 mt-1">
+            <div className="rounded-2xl bg-zinc-50 vdc-soft-panel overflow-hidden">
+              <table className="w-full text-[13px]">
+                <thead><tr className="text-[11.5px] text-zinc-500 text-left">
+                  <th className="px-3 py-2 font-medium">Product</th><th className="px-2 py-2 font-medium text-right">Qty</th>
+                  <th className="px-2 py-2 font-medium text-right">Price</th><th className="px-2 py-2 font-medium">VAT</th><th className="px-3 py-2 font-medium text-right">Amount</th>
+                </tr></thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {d.lines.map((l, i) => (l.kind !== 'product' ? (
+                    <tr key={i}><td colSpan={5} className={`px-3 py-1.5 ${l.kind === 'line_section' ? 'font-semibold text-zinc-800' : 'text-zinc-500 italic'}`}>{l.name}</td></tr>
+                  ) : (
+                    <tr key={i} className="bg-white">
+                      <td className="px-3 py-2"><span className="block text-zinc-900">{l.product || l.name}</span>{l.product && l.name && l.name !== l.product && <span className="block text-[11.5px] text-zinc-500 whitespace-pre-line">{l.name}</span>}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{l.qty}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{eur(l.price)}{l.discount ? <span className="block text-[11px] text-zinc-500">−{l.discount}%</span> : null}</td>
+                      <td className="px-2 py-2 text-[12px] text-zinc-500">{l.taxes.join(', ')}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{eur(l.subtotal)}</td>
+                    </tr>
+                  )))}
+                  {products.length === 0 && <tr><td colSpan={5} className="px-3 py-3 text-zinc-500">No product lines.</td></tr>}
+                </tbody>
+              </table>
+              <div className="px-3 py-2.5 text-[13px] space-y-0.5 border-t border-zinc-200 bg-white">
+                <div className="flex justify-between text-zinc-500"><span>Excl. VAT</span><span className="tabular-nums">{eur(d.untaxed)}</span></div>
+                <div className="flex justify-between text-zinc-500"><span>VAT</span><span className="tabular-nums">{eur(d.tax)}</span></div>
+                <div className="flex justify-between font-semibold text-zinc-900"><span>Total</span><span className="tabular-nums">{eur(d.total)}</span></div>
+              </div>
+            </div>
+            <div>
+              <p className="text-[12px] font-medium text-zinc-500 mb-1 px-1">Payments</p>
+              {d.payments.length === 0 ? <p className="text-[13px] text-zinc-500 px-1">{paidAll ? 'Marked as paid in Odoo.' : 'Nothing paid yet.'}</p> : (
+                <ul className="rounded-2xl bg-zinc-50 vdc-soft-panel divide-y divide-zinc-100" data-testid="invoice-payments">
+                  {d.payments.map((p, i) => (
+                    <li key={i} className="px-3 py-2 flex items-center gap-3 text-[13px]">
+                      <span className="text-zinc-500 tabular-nums w-[92px] shrink-0">{p.date}</span>
+                      <span className="flex-1 min-w-0 truncate">{p.journal}{p.method ? ` · ${p.method}` : ''}{p.ref ? <span className="text-zinc-400"> · {p.ref}</span> : null}</span>
+                      <span className="tabular-nums text-emerald-700">{eur(p.amount)}</span>
+                    </li>
+                  ))}
+                  <li className="px-3 py-2 flex justify-between text-[13px] font-medium"><span>{paidAll ? 'Fully paid' : 'Still open'}</span><span className="tabular-nums">{eur(d.open)}</span></li>
+                </ul>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={softBtn} onClick={onClose}>Close</button>
+              <button type="button" className={primary} onClick={openPdf} disabled={pdfBusy} data-testid="invoice-pdf"><Download className="w-4 h-4" />{pdfBusy ? 'Getting PDF…' : 'Open PDF'}</button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function InvoiceList({ rows, showCustomer = false }) {
+  const [open, setOpen] = useState(null);
+  return (
+    <>
+      <ul className="divide-y divide-zinc-100">
+        {rows.map((i) => (
+          <li key={i.odoo_id} onClick={() => setOpen(i.odoo_id)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(i.odoo_id)}
+            className="py-2.5 flex items-center gap-x-3 gap-y-1 text-[13px] flex-wrap cursor-pointer hover:bg-zinc-50 rounded-xl px-1 -mx-1" data-testid={`invoice-${i.odoo_id}`}>
+            <span className="font-mono text-[12px] text-zinc-500 w-[120px] shrink-0">{i.number}</span>
+            {showCustomer && (i.customer_id ? <Link to={`/customers/${i.customer_id}`} onClick={(e) => e.stopPropagation()} className="flex-1 min-w-[120px] truncate text-zinc-900 hover:text-[#5f6ca3]">{i.partner_name}</Link> : <span className="flex-1 min-w-[120px] truncate text-zinc-700">{i.partner_name}</span>)}
+            <span className="text-zinc-500 shrink-0">{i.date || ''}</span>
+            <span className={`${showCustomer ? 'w-[110px]' : 'flex-1'} shrink-0 text-right tabular-nums`}>{eur(i.total)}</span>
+            <span className={`${showCustomer ? 'w-[160px]' : ''} shrink-0 text-right ml-auto`}>
+              {i.kind === 'refund' ? <Pill>Credit note</Pill> : i.open <= 0 ? <Pill tone="green">Paid</Pill> : (i.days_late || 0) > 0 ? <Pill tone="red">{eur(i.open)} · {i.days_late} d late</Pill> : <Pill tone="blue">{eur(i.open)} due {i.due}</Pill>}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <InvoiceDialog id={open} onClose={() => setOpen(null)} />
+    </>
   );
 }
 

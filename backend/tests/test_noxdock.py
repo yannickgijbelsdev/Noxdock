@@ -1423,3 +1423,43 @@ def test_vpn_status_shows_each_step(monkeypatch):
     raw = staff_client()
     raw.headers.pop("X-Noxdock-Gateway", None)
     assert raw.get("/api/vpn-status").status_code == 403                           # still only over the gateway
+
+
+def test_invoice_detail_lines_payments_and_pdf(monkeypatch):
+    import base64
+    import odoo
+    c = setup_owner()
+    asyncio_run = __import__("asyncio").run
+    asyncio_run(core.db().invoices.insert_one({"odoo_id": 501, "number": "INV/2026/0118", "partner_name": "GRK", "customer_id": None,
+                                              "date": "2026-11-01", "due": "2026-12-01", "total": 363.0, "open": 0, "payment_state": "paid", "kind": "invoice"}))
+    odoo._move_fields.cache = None
+    pdf = b"%PDF-1.7 fake"
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "account.move" and meth == "fields_get":
+            return {f: {} for f in ("name", "amount_untaxed", "amount_tax", "amount_total", "invoice_payments_widget", "invoice_pdf_report_id", "access_token")}
+        if model == "account.move" and meth == "read" and "invoice_pdf_report_id" in kw["fields"]:
+            return [{"id": 501, "invoice_pdf_report_id": [77, "INV.pdf"], "access_token": False}]
+        if model == "account.move" and meth == "read":
+            return [{"id": 501, "amount_untaxed": 300.0, "amount_tax": 63.0, "amount_total": 363.0,
+                     "invoice_payments_widget": {"content": [{"date": "2026-11-20", "amount": 363.0, "journal_name": "Bank", "ref": "BNK1/2026/0042"}]}}]
+        if model == "account.move.line":
+            return [{"name": "Clara Site — Q4", "product_id": [11, "Clara Site"], "quantity": 1, "price_unit": 300.0, "discount": 0,
+                     "price_subtotal": 300.0, "price_total": 363.0, "tax_ids": [3], "display_type": "product"}]
+        if model == "account.tax":
+            return [{"id": 3, "name": "21%"}]
+        if model == "ir.attachment":
+            return [{"datas": base64.b64encode(pdf).decode(), "mimetype": "application/pdf"}]
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
+    d = c.get("/api/invoices/501").json()
+    assert d["number"] == "INV/2026/0118" and d["untaxed"] == 300.0 and d["tax"] == 63.0
+    assert d["lines"][0]["product"] == "Clara Site" and d["lines"][0]["taxes"] == ["21%"]
+    assert d["payments"] == [{"date": "2026-11-20", "amount": 363.0, "journal": "Bank", "ref": "BNK1/2026/0042", "method": ""}]
+    r = c.get("/api/invoices/501/pdf")
+    assert r.status_code == 200 and r.content == pdf and r.headers["content-type"] == "application/pdf"
+    assert c.get("/api/invoices/999").status_code == 404                  # only invoices Noxdock knows

@@ -75,13 +75,7 @@ export default function VpnCheck({ children }) {
     <div className="min-h-screen clara-canvas-bg flex items-center justify-center p-6" data-testid="vpn-check">
       <div className="bg-white rounded-[28px] shadow-[0_30px_80px_rgba(16,24,40,0.14)] px-7 py-8 w-[430px] max-w-full nx-card-in">
         <div className="flex flex-col items-center text-center">
-          <div className="relative w-16 h-16 mb-4">
-            <span className="absolute inset-0 rounded-full border-[3px] border-[#7380b6]/15" />
-            <span className={`absolute inset-0 rounded-full border-[3px] border-transparent ${failed ? 'border-t-red-400' : 'border-t-[#7380b6]'} ${s.session === 'done' || failed ? '' : 'animate-spin'}`} />
-            <span className="absolute inset-[10px] rounded-full bg-[#7380b6]/10 flex items-center justify-center">
-              <img src="/brand/noxdock-mark.png" alt="" className="h-6 w-auto object-contain nx-logo" draggable="false" />
-            </span>
-          </div>
+          <img src="/brand/noxdock-mark.png" alt="Noxdock" className="h-12 w-auto object-contain mb-4 nx-logo" draggable="false" data-testid="vpn-check-logo" />
           <p className="text-[17px] font-semibold text-zinc-900 tracking-tight">
             {failed ? 'No access over the VPNs' : s.session === 'done' ? (staff ? `Welcome back${staff.name ? `, ${staff.name.split(' ')[0]}` : ''}` : 'Ready') : 'Opening Noxdock'}
           </p>

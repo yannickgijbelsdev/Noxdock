@@ -486,6 +486,101 @@ async def list_products(request: Request, q: str = ""):
     return {"products": rows}
 
 
+# ── one invoice: lines, payments, PDF (live from Odoo) ───────────────────
+async def _known_invoice(odoo_id: int) -> dict:
+    inv = await C.db().invoices.find_one({"odoo_id": odoo_id}, {"_id": 0})
+    if not inv:
+        raise HTTPException(404, "Not found")
+    return inv
+
+
+async def _move_fields(s: dict) -> set:
+    cached = getattr(_move_fields, "cache", None)
+    if cached is None:
+        f = await call(s, "account.move", "fields_get", [], {"attributes": ["type"]})
+        cached = _move_fields.cache = set(f or {})
+    return cached
+
+
+@router.get("/invoices/{odoo_id}")
+async def invoice_detail(odoo_id: int, request: Request):
+    """What was on the invoice and how it was paid — read live from Odoo (never stored)."""
+    await C.require_page(request, "billing", "customers")
+    inv = await _known_invoice(odoo_id)
+    s = await odoo_settings()
+    if not ready(s):
+        raise HTTPException(400, "Odoo is not connected")
+    try:
+        have = await _move_fields(s)
+        want = [f for f in ("name", "invoice_date", "invoice_date_due", "amount_untaxed", "amount_tax", "amount_total", "amount_residual",
+                            "payment_state", "invoice_payments_widget", "ref", "invoice_origin", "narration", "currency_id") if f in have]
+        move = (await call(s, "account.move", "read", [[odoo_id]], {"fields": want}) or [{}])[0]
+        lines = await call(s, "account.move.line", "search_read",
+                           [[["move_id", "=", odoo_id], ["display_type", "in", ["product", "line_section", "line_note"]]]],
+                           {"fields": ["name", "product_id", "quantity", "price_unit", "discount", "price_subtotal", "price_total", "tax_ids", "display_type"],
+                            "order": "sequence, id"})
+        tax_ids = sorted({t for l in lines for t in (l.get("tax_ids") or [])})
+        taxes = {t["id"]: t["name"] for t in (await call(s, "account.tax", "read", [tax_ids], {"fields": ["name"]}) if tax_ids else [])}
+    except OdooError as e:
+        raise HTTPException(502, str(e))
+    pay = move.get("invoice_payments_widget") or {}
+    if isinstance(pay, str):
+        try:
+            pay = json.loads(pay)
+        except ValueError:
+            pay = {}
+    payments = [{"date": p.get("date"), "amount": p.get("amount"), "journal": p.get("journal_name") or "", "ref": p.get("ref") or "",
+                 "method": p.get("payment_method_name") or ""} for p in ((pay or {}).get("content") or []) if isinstance(p, dict)]
+    return {
+        **{k: v for k, v in inv.items() if k != "synced_at"}, "days_late": _days_late(inv),
+        "untaxed": move.get("amount_untaxed"), "tax": move.get("amount_tax"), "ref": move.get("ref") or "", "note": move.get("narration") or "",
+        "lines": [{"kind": l.get("display_type"), "name": l.get("name") or "", "product": (l.get("product_id") or [None, ""])[1],
+                   "qty": l.get("quantity"), "price": l.get("price_unit"), "discount": l.get("discount") or 0,
+                   "subtotal": l.get("price_subtotal"), "total": l.get("price_total"),
+                   "taxes": [taxes.get(t, "") for t in (l.get("tax_ids") or [])]} for l in lines],
+        "payments": payments,
+    }
+
+
+@router.get("/invoices/{odoo_id}/pdf")
+async def invoice_pdf(odoo_id: int, request: Request):
+    """The invoice PDF as Odoo made it (the one sent to the customer); otherwise Odoo renders it via the portal link."""
+    import base64
+    from fastapi import Response
+    await C.require_page(request, "billing", "customers")
+    inv = await _known_invoice(odoo_id)
+    s = await odoo_settings()
+    if not ready(s):
+        raise HTTPException(400, "Odoo is not connected")
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", inv.get("number") or f"invoice-{odoo_id}") + ".pdf"
+    try:
+        have = await _move_fields(s)
+        fields = [f for f in ("invoice_pdf_report_id", "message_main_attachment_id", "access_token", "access_url") if f in have]
+        move = (await call(s, "account.move", "read", [[odoo_id]], {"fields": fields}) or [{}])[0]
+        for f in ("invoice_pdf_report_id", "message_main_attachment_id"):
+            aid = (move.get(f) or [None])[0] if move.get(f) else None
+            if aid:
+                att = await call(s, "ir.attachment", "read", [[aid]], {"fields": ["datas", "mimetype"]})
+                if att and att[0].get("datas") and "pdf" in (att[0].get("mimetype") or ""):
+                    return Response(base64.b64decode(att[0]["datas"]), media_type="application/pdf",
+                                    headers={"Content-Disposition": f'inline; filename="{name}"', "Cache-Control": "no-store"})
+        token = move.get("access_token")
+        if not token and "access_token" in have:
+            import secrets as _s
+            token = str(_s.token_hex(16))
+            await call(s, "account.move", "write", [[odoo_id], {"access_token": token}])
+        if token:
+            url = f"{s['url'].rstrip('/')}/my/invoices/{odoo_id}?access_token={token}&report_type=pdf"
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+                r = await client.get(url)
+            if r.status_code == 200 and r.content[:4] == b"%PDF":
+                return Response(r.content, media_type="application/pdf",
+                                headers={"Content-Disposition": f'inline; filename="{name}"', "Cache-Control": "no-store"})
+    except OdooError as e:
+        raise HTTPException(502, str(e))
+    raise HTTPException(404, "Odoo has no PDF for this invoice yet")
+
+
 # ── services ──────────────────────────────────────────────────────────────
 class ServiceIn(BaseModel):
     product_id: int                                  # Odoo product.product id

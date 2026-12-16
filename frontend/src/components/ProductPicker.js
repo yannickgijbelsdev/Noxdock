@@ -1,16 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { api } from '../lib/api';
 import { X } from '../lib/icons';
 import BrandMark from './BrandMark';
+import ProductSearch from './ProductSearch';
 
 const eur = (n) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(n || 0);
 
 /* Products from Odoo with a quantity each: [{ odoo_id, name, qty, price }]. */
 export default function ProductPicker({ value = [], onChange, testid = 'products' }) {
   const [products, setProducts] = useState([]);
+  const [open, setOpen] = useState(false);
   useEffect(() => { api.get('/products').then(({ data }) => setProducts(data.products || [])).catch(() => {}); }, []);
-  const left = products.filter((p) => !value.some((v) => v.odoo_id === p.odoo_id));
   const total = value.reduce((s, v) => s + (Number(v.price) || 0) * (Number(v.qty) || 0), 0);
   return (
     <div className="rounded-2xl bg-zinc-50 vdc-soft-panel p-2.5" data-testid={testid}>
@@ -29,12 +29,19 @@ export default function ProductPicker({ value = [], onChange, testid = 'products
         </ul>
       )}
       <div className="flex items-center gap-2">
-        <Select value="" onValueChange={(id) => { const p = products.find((x) => String(x.odoo_id) === id); if (p) onChange([...value, { odoo_id: p.odoo_id, name: p.name, qty: 1, price: p.price }]); }}>
-          <SelectTrigger className="h-9 flex-1 rounded-xl bg-white border-0 text-[13px] text-zinc-500 pl-2.5 gap-2"><BrandMark brand="odoo" className="w-3.5 h-3.5" /><span className="flex-1 text-left truncate">{products.length ? 'Add a product from Odoo' : 'No products yet — sync Odoo first'}</span></SelectTrigger>
-          <SelectContent>{left.map((p) => <SelectItem key={p.odoo_id} value={String(p.odoo_id)}>{p.name} · {eur(p.price)}</SelectItem>)}</SelectContent>
-        </Select>
+        <button type="button" onClick={() => setOpen(!open)} data-testid={`${testid}-add`}
+          className="h-9 flex-1 rounded-xl bg-white text-[13px] text-zinc-500 px-2.5 flex items-center gap-2 hover:text-zinc-800">
+          <BrandMark brand="odoo" className="w-3.5 h-3.5" />
+          <span className="flex-1 text-left truncate">{open ? 'Close the product list' : products.length ? 'Add a product from Odoo — search or pick a category' : 'No products yet — sync Odoo first'}</span>
+        </button>
         {value.length > 0 && <span className="text-[12px] text-zinc-500 tabular-nums px-1">{eur(total)} excl. VAT</span>}
       </div>
+      {open && (
+        <div className="mt-2">
+          <ProductSearch hide={value.map((v) => v.odoo_id)} autoFocus testid={`${testid}-search`}
+            onPick={(p) => onChange([...value, { odoo_id: p.odoo_id, name: p.name, qty: 1, price: p.price }])} />
+        </div>
+      )}
     </div>
   );
 }
