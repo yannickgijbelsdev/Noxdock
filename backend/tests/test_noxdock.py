@@ -1395,3 +1395,31 @@ def test_both_zerotier_vpns_are_required_on_the_same_device(monkeypatch):
         raise RuntimeError("zerotier down")
     monkeypatch.setattr(zerotier, "_list", broken)
     assert "try again" in me("10.150.255.10").json()["detail"]                       # ZeroTier unreachable: closed
+
+
+def test_vpn_status_shows_each_step(monkeypatch):
+    import time as _t
+    import zerotier
+    c = setup_owner()
+    now = int(_t.time() * 1000)
+    nets = {"nox1": [{"nodeId": "aaaa", "config": {"authorized": True, "ipAssignments": ["10.150.255.10"]}},
+                     {"nodeId": "bbbb", "config": {"authorized": True, "ipAssignments": ["10.150.255.11"]}}],
+            "auth1": [{"nodeId": "aaaa", "config": {"authorized": True, "ipAssignments": ["10.151.152.10"]}, "lastSeen": now}]}
+
+    async def fake_list(net):
+        return nets[net]
+    monkeypatch.setattr(zerotier, "_list", fake_list)
+    monkeypatch.setattr(core, "NO_VPN", False)
+    monkeypatch.setenv("NOXDOCK_ZT_NETWORK", "nox1")
+    monkeypatch.setenv("NOXDOCK_ZT_ALSO", "auth1")
+    monkeypatch.setenv("NOXDOCK_ZT_TOKEN", "t")
+    s = c.get("/api/vpn-status", headers={"X-Forwarded-For": "10.150.255.10"}).json()
+    assert s["ok"] and s["access"]["ok"] and s["also"][0]["ok"] and s["also"][0]["ip"] == "10.151.152.10"
+    assert "network" not in s["access"]
+    s = c.get("/api/vpn-status", headers={"X-Forwarded-For": "10.150.255.11"}).json()   # answers even when the gate would refuse
+    assert not s["ok"] and s["access"]["ok"] and s["also"][0]["ok"] is False and "AUTH VPN" in s["reason"]
+    s = c.get("/api/vpn-status", headers={"X-Forwarded-For": "10.1.2.3"}).json()
+    assert not s["ok"] and s["access"]["ok"] is False and s["also"][0]["ok"] is None
+    raw = staff_client()
+    raw.headers.pop("X-Noxdock-Gateway", None)
+    assert raw.get("/api/vpn-status").status_code == 403                           # still only over the gateway

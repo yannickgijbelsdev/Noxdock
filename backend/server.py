@@ -56,7 +56,7 @@ async def gate(request: Request, call_next):
             return JSONResponse({"detail": "Noxdock is not set up yet: GATEWAY_SECRET is missing, so everything stays closed"}, status_code=503)
         if not C.through_vpn(request.headers):
             return JSONResponse({"detail": "Noxdock is only reachable over its VPNs"}, status_code=403)
-        if zerotier.enabled() and not C.NO_VPN:
+        if zerotier.enabled() and not C.NO_VPN and path != "/api/vpn-status":
             ok, why = await zerotier.check(zerotier.client_ip(request.headers))
             if not ok:
                 return JSONResponse({"detail": why, "vpn": True}, status_code=403)
@@ -74,6 +74,22 @@ app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_cred
 
 for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, accounts_mod.router, orders_mod.router, templates_mod.router, flows_mod.router, tickets_router, integrations_router, widget_router, extras_router):
     app.include_router(r)
+
+
+@app.get("/api/vpn-status")
+async def vpn_status(request: Request):
+    """Which of the two VPNs this device is in (no secrets). Only over the gateway; shown before sign-in."""
+    if C.NO_VPN or not zerotier.enabled():
+        return {"enabled": False, "ok": True, "access": {"name": "KOODH NOXDOCK VPN", "ok": True}, "also": [], "reason": ""}
+    ip = zerotier.client_ip(request.headers)
+    s = await zerotier.status(ip)
+    zerotier._ok.pop(ip, None)                     # a fresh look also refreshes the gate
+    s["ok"] = s["access"]["ok"] is True and all(a["ok"] is True for a in s["also"]) and not s["reason"]
+    for k in ("network",):
+        s["access"].pop(k, None)
+        for a in s["also"]:
+            a.pop(k, None)
+    return s
 
 
 @app.get("/api/health")

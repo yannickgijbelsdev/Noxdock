@@ -85,23 +85,44 @@ async def check(ip: str) -> tuple:
     return ok, reason
 
 
-async def _check(ip: str) -> tuple:
+async def status(ip: str) -> dict:
+    """Per VPN: is this device in it? For the check screen Noxdock shows when it opens."""
+    out = {"enabled": enabled(), "ip": ip, "access": {"name": "KOODH NOXDOCK VPN", "network": network(), "ok": None},
+           "also": [{"name": "KOODH AUTH VPN", "network": n, "ok": None} for n in also()], "reason": ""}
+    if not enabled():
+        out["access"]["ok"] = True
+        return out
     if not C.env("ZT_TOKEN", ""):
-        return False, "Noxdock's ZeroTier check is not set up (NOXDOCK_ZT_TOKEN is missing)"
-    if not ip:
-        return False, "Noxdock could not see which device this is"
+        out["reason"] = "Noxdock's ZeroTier check is not set up (NOXDOCK_ZT_TOKEN is missing)"
+        out["access"]["ok"] = False
+        return out
     try:
-        entry = [m for m in await _list(network()) if ip in ((m.get("config") or {}).get("ipAssignments") or [])]
+        entry = [m for m in await _list(network()) if ip and ip in ((m.get("config") or {}).get("ipAssignments") or [])]
         if not entry or not (entry[0].get("config") or {}).get("authorized"):
-            return False, "This device is not in KOODH NOXDOCK VPN"
+            out["access"]["ok"] = False
+            out["reason"] = "This device is not in KOODH NOXDOCK VPN"
+            return out
+        out["access"]["ok"] = True
         node = entry[0].get("nodeId")
-        for net in also():
-            same = [m for m in await _list(net) if m.get("nodeId") == node]
+        for a in out["also"]:
+            same = [m for m in await _list(a["network"]) if m.get("nodeId") == node]
             if not same or not (same[0].get("config") or {}).get("authorized"):
-                return False, "This device is in KOODH NOXDOCK VPN but not in KOODH AUTH VPN — Noxdock needs both"
-            if not _online(same[0]):
-                return False, "Connect this device to KOODH AUTH VPN as well — Noxdock needs both"
-        return True, ""
-    except Exception as e:  # noqa: BLE001 — ZeroTier unreachable: stay closed, say why
-        logger.warning("zerotier check failed: %s", e)
-        return False, "Noxdock could not check the VPNs with ZeroTier right now — try again in a minute"
+                a["ok"] = False
+                out["reason"] = out["reason"] or "This device is in KOODH NOXDOCK VPN but not in KOODH AUTH VPN — Noxdock needs both"
+            elif not _online(same[0]):
+                a["ok"] = False
+                out["reason"] = out["reason"] or "Connect this device to KOODH AUTH VPN as well — Noxdock needs both"
+            else:
+                a["ok"] = True
+                a["ip"] = ((same[0].get("config") or {}).get("ipAssignments") or [""])[0]
+    except Exception as e:  # noqa: BLE001
+        logger.warning("zerotier status failed: %s", e)
+        out["access"]["ok"] = out["access"]["ok"] if out["access"]["ok"] else False
+        out["reason"] = "Noxdock could not check the VPNs with ZeroTier right now — try again in a minute"
+    return out
+
+
+async def _check(ip: str) -> tuple:
+    s = await status(ip)
+    ok = s["access"]["ok"] is True and all(a["ok"] is True for a in s["also"]) and not s["reason"]
+    return ok, s["reason"]

@@ -282,3 +282,10 @@ button:not(:disabled):active { transform: scale(0.97); }
 
 /* Noxdock logo: black on light, white in dark mode */
 .theme-dark .nx-logo { filter: invert(1); }
+
+@keyframes nx-pop { 0% { transform: scale(0.4); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+.nx-pop { animation: nx-pop 0.32s ease-out both; }
+@keyframes nx-card-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+.nx-card-in { animation: nx-card-in 0.35s ease-out both; }
+.theme-dark [data-testid="vpn-check"] .bg-white { background: #18181b; }
+.theme-dark [data-testid="vpn-check"] .text-zinc-900 { color: #f4f4f5; }

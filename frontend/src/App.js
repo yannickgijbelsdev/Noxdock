@@ -20,6 +20,7 @@ import { Loader2 } from './lib/icons';
 import './App.css';
 import OrdersPage from './pages/OrdersPage';
 import ManagerSettingsPage from './pages/ManagerSettingsPage';
+import VpnCheck from './components/VpnCheck';
 
 function Protected({ admin = false }) {
   const { staff, loading } = useAuth();
@@ -51,6 +52,7 @@ export default function App() {
   return (
     <AuthProvider>
       <ConfirmProvider>
+        <VpnCheck>
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
@@ -80,6 +82,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>
+        </VpnCheck>
         <Toaster />
       </ConfirmProvider>
     </AuthProvider>
