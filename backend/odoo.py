@@ -166,6 +166,51 @@ async def sync_products(s: dict) -> int:
     return len(rows)
 
 
+PARTNER_FIELDS = ["id", "name", "is_company", "email", "phone", "vat", "street", "zip", "city", "country_id", "customer_rank", "active"]
+_SYNCED = ("name", "company", "email", "phone", "vat", "street", "zip", "city", "country")
+
+
+async def sync_customers(s: dict) -> dict:
+    """Odoo's customers (companies and private customers with at least one sale/invoice) appear in Noxdock.
+    Noxdock never fires flows for them — they are existing customers, not new ones. Odoo is leading for the
+    contact data it syncs; Noxdock's own fields (platforms, services, payment, …) are never touched."""
+    rows = await call(s, "res.partner", "search_read", [[["customer_rank", ">", 0], ["parent_id", "=", False]]],
+                      {"fields": PARTNER_FIELDS, "limit": 5000})
+    import accounts
+    existing = {c["odoo_partner_id"]: c for c in await C.db().customers.find({"odoo_partner_id": {"$ne": None}}, {"_id": 0}).to_list(10000)}
+    added = updated = 0
+    for p in rows or []:
+        country = (p.get("country_id") or [None, ""])
+        data = {"name": p.get("name") or f"Odoo #{p['id']}", "company": bool(p.get("is_company")), "email": p.get("email") or "",
+                "phone": p.get("phone") or "", "vat": (p.get("vat") or "").replace(" ", "").upper() or None,
+                "street": p.get("street") or "", "zip": p.get("zip") or "", "city": p.get("city") or "",
+                "country": await _country_code(s, country[0]) if country[0] else ""}
+        c = existing.get(p["id"])
+        if c:
+            changes = {k: v for k, v in data.items() if (c.get(k) or "") != (v or "")}
+            if changes:
+                await C.db().customers.update_one({"id": c["id"]}, {"$set": {**changes, "updated_at": C.iso()}})
+                await accounts.index({**c, **changes})
+                updated += 1
+            continue
+        c = {"id": C.new_id(), **data, "platforms": [], "services": [], "quote_products": [], "odoo_partner_id": p["id"],
+             "odoo_error": None, "payment": None, "from_odoo": True, "created_at": C.iso(), "updated_at": C.iso(), "created_by": "Odoo"}
+        await C.db().customers.insert_one(dict(c))
+        await accounts.index(c)
+        added += 1
+    return {"added": added, "updated": updated, "in_odoo": len(rows or [])}
+
+
+_country_cache: dict = {}
+
+
+async def _country_code(s: dict, country_id: int) -> str:
+    if country_id not in _country_cache:
+        r = await call(s, "res.country", "read", [[country_id]], {"fields": ["code"]})
+        _country_cache[country_id] = ((r or [{}])[0].get("code") or "").upper()
+    return _country_cache[country_id]
+
+
 def _day(v) -> Optional[str]:
     return v if isinstance(v, str) and v else None
 
@@ -203,6 +248,11 @@ async def sync_once() -> dict:
     out, err = {}, None
     try:
         out["products"] = await sync_products(s)
+        try:
+            out["customers"] = await sync_customers(s)
+        except Exception as e:  # noqa: BLE001 — importing existing customers must never block invoices and payment rules
+            logger.warning("odoo customers: %s", e)
+            out["customers"] = None
         import accounts
         try:
             out["contacts"] = await accounts.sync_contacts(s)

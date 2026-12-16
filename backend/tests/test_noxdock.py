@@ -1312,3 +1312,40 @@ def test_global_vdc_secrets_are_ignored():
     import os
     assert core.JWT_SECRET == os.environ["NOXDOCK_JWT_SECRET"] != os.environ["JWT_SECRET"]
     assert core.env("JWT_SECRET") == os.environ["NOXDOCK_JWT_SECRET"]
+
+
+def test_existing_odoo_customers_are_imported_without_flows(monkeypatch):
+    import odoo
+    import flows
+    fired = []
+    monkeypatch.setattr(flows, "fire_later", lambda *a, **k: fired.append(a))
+    partners = [{"id": 41, "name": "Radio GRK vzw", "is_company": True, "email": "info@grk.fm", "phone": "", "vat": "BE 0412.345.678",
+                 "street": "Markt 1", "zip": "3900", "city": "Pelt", "country_id": [20, "België"], "customer_rank": 3, "active": True}]
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common" and method == "authenticate":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "res.partner" and meth == "search_read" and any(d[0] == "customer_rank" for d in a[0] if isinstance(d, list)):
+            return partners
+        if model == "res.partner" and meth == "search_read":
+            return []
+        if model == "res.country":
+            return [{"code": "BE"}]
+        if model in ("product.product", "account.move"):
+            return []
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c = setup_owner()
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "noxdock@koodh.com", "api_key": "k", "enabled": True})
+    r = c.post("/api/odoo/sync").json()
+    assert r["customers"] == {"added": 1, "updated": 0, "in_odoo": 1}
+    cust = c.get("/api/customers").json()["customers"]
+    assert len(cust) == 1 and cust[0]["name"] == "Radio GRK vzw" and cust[0]["odoo_partner_id"] == 41
+    assert cust[0]["vat"] == "BE0412.345.678" or cust[0]["vat"].startswith("BE0412")
+    assert cust[0]["country"] == "BE" and cust[0]["created_by"] == "Odoo"
+    assert not fired                                            # no "customer created" flow for existing customers
+    partners[0]["email"] = "boekhouding@grk.fm"
+    r = c.post("/api/odoo/sync").json()
+    assert r["customers"] == {"added": 0, "updated": 1, "in_odoo": 1}
+    assert c.get("/api/customers").json()["customers"][0]["email"] == "boekhouding@grk.fm"

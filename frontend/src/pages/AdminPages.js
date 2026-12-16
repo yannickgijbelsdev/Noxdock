@@ -623,11 +623,11 @@ export function OdooCard() {
         <p className="text-[12.5px] text-zinc-500">Customers made in Noxdock appear in Odoo; products and invoices come from Odoo every 15 minutes. Use a separate Odoo user for Noxdock with its own API key.</p></div>
       <div className="grid sm:grid-cols-3 gap-3">
         <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Address</span>
-          <input className={field} defaultValue={o.url || 'https://koodh.odoo.com'} onBlur={(e) => e.target.value !== o.url && save({ url: e.target.value })} data-testid="odoo-url" /></label>
+          <input className={field} defaultValue={o.url || ''} onBlur={(e) => e.target.value !== (o.url || '') && save({ url: e.target.value })} placeholder="e.g. https://koodh.odoo.com" data-testid="odoo-url" /></label>
         <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Database</span>
-          <input className={field} defaultValue={o.db} onBlur={(e) => e.target.value !== o.db && save({ db: e.target.value })} placeholder="koodh" /></label>
+          <input className={field} defaultValue={o.db} onBlur={(e) => e.target.value !== o.db && save({ db: e.target.value })} placeholder="e.g. koodh" /></label>
         <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Odoo user (login)</span>
-          <input className={field} defaultValue={o.login} onBlur={(e) => e.target.value !== o.login && save({ login: e.target.value })} placeholder="noxdock@koodh.com" /></label>
+          <input className={field} defaultValue={o.login} onBlur={(e) => e.target.value !== o.login && save({ login: e.target.value })} placeholder="e.g. noxdock@koodh.com" /></label>
       </div>
       <div className="flex gap-2 items-end">
         <label className="block flex-1"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">API key {o.has_key ? '· saved (never shown again)' : ''}</span>

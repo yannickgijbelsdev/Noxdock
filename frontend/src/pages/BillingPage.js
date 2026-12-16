@@ -62,7 +62,12 @@ export default function BillingPage() {
           <div className="relative flex-1 min-w-[220px]"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Invoice number or customer" className={`${field} pl-10`} /></div>
         </div>
-        {!data ? <div className="h-40 rounded-2xl clara-skel" /> : data.invoices.length === 0 ? <Empty icon={Receipt} title="No invoices here." /> : <InvoiceList rows={data.invoices} showCustomer />}
+        {!data ? <div className="h-40 rounded-2xl clara-skel" /> : data.invoices.length === 0 ? (
+          <div>
+            <Empty icon={Receipt} title={view === 'open' ? 'Nothing open — every invoice is paid.' : view === 'overdue' ? 'Nothing late.' : 'No invoices here.'} />
+            {view !== 'all' && <div className="text-center -mt-2"><button type="button" onClick={() => setView('all')} className={softBtn}>Show all invoices</button></div>}
+          </div>
+        ) : <InvoiceList rows={data.invoices} showCustomer />}
       </div>
     </div>
   );
