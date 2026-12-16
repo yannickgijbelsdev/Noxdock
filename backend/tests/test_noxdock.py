@@ -1732,3 +1732,27 @@ def test_add_period_keeps_month_ends():
     assert detect.add_period(date(2026, 11, 30), "quarterly") == date(2027, 2, 28)
     assert detect.add_period(date(2024, 2, 29), "yearly") == date(2025, 2, 28)
     assert detect.add_period(date(2026, 5, 1), "once") is None
+
+
+def test_page_refresh_syncs_odoo_at_most_once_a_minute(monkeypatch):
+    import asyncio as _a
+    import odoo
+    c = setup_owner()
+    assert c.post("/api/odoo/refresh").json() == {"started": False, "reason": "Odoo is not set up"}
+    runs = []
+
+    async def fake_sync():
+        runs.append(1)
+        await odoo.C.db().settings.update_one({"_id": "odoo"}, {"$set": {"last_sync_at": odoo.C.iso()}})
+        return {"error": None}
+    monkeypatch.setattr(odoo, "sync_once", fake_sync)
+    _a.run(odoo.C.db().settings.update_one({"_id": "odoo"}, {"$set": {"url": "https://koodh.odoo.com", "db": "koodh", "login": "x", "api_key_enc": "x",
+                                                                       "enabled": True, "last_sync_at": "2026-01-01T00:00:00+00:00"}}, upsert=True))
+    monkeypatch.setattr(odoo, "ready", lambda s: True)
+    r = c.post("/api/odoo/refresh").json()
+    assert r["started"] is True
+    _a.run(odoo.sync_locked())                      # what the background task does
+    assert c.post("/api/odoo/refresh").json()["reason"] == "fresh"
+    import fastapi.testclient as ftc
+    anon = ftc.TestClient(c.app)
+    assert anon.post("/api/odoo/refresh").status_code in (401, 403)

@@ -352,6 +352,7 @@ function People({ customer, onLinked }) {
   const [d, setD] = useState(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api.get(`/customers/${customer.id}/people`).then(({ data }) => setD(data)).catch(() => setD({ people: [], other_accounts: [] })), [customer.id]);
+  useLive(useCallback((m) => { if (m.t === 'odoo.synced') load(); }, [load]));
   useEffect(() => { setD(null); load(); }, [load]);
   const relink = async () => {
     setBusy(true);
@@ -396,6 +397,7 @@ function Detail({ id }) {
   const [loginsFor, setLoginsFor] = useState(null);
   const [detectFor, setDetectFor] = useState(null);
   const load = useCallback(() => api.get(`/customers/${id}`).then(({ data }) => setC(data)).catch((e) => toast.error(errText(e))), [id]);
+  useLive(useCallback((m) => { if (m.t === 'odoo.synced') load(); }, [load]));
   useEffect(() => { setC(null); load(); }, [load]);
   if (!c) return <div className={`${card} h-[60vh] clara-skel`} />;
   const state = async (s, status) => {
@@ -660,7 +662,7 @@ function Quotes({ customerId, customer }) {
   const [make, setMake] = useState(false);
   const load = useCallback(() => api.get(`/customers/${customerId}/quotes`).then(({ data }) => setRows(data.quotes)).catch(() => setRows([])), [customerId]);
   useEffect(() => { load(); }, [load]);
-  useLive(useCallback((m) => { if (m.t?.startsWith('quote.') && m.customer_id === customerId) load(); }, [load, customerId]));
+  useLive(useCallback((m) => { if ((m.t?.startsWith('quote.') && m.customer_id === customerId) || m.t === 'odoo.synced') load(); }, [load, customerId]));
   if (!rows) return null;
   return (
     <div className={card} data-testid="quotes">
@@ -849,6 +851,7 @@ export default function CustomersPage() {
   const [q, setQ] = useState('');
   const [newOpen, setNewOpen] = useState(null);
   const load = useCallback(() => api.get('/customers', { params: { q } }).then(({ data }) => setRows(data.customers)).catch(() => {}), [q]);
+  useLive(useCallback((m) => { if (m.t === 'odoo.synced') load(); }, [load]));
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   return (
     <div data-testid="customers-page">

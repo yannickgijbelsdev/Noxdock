@@ -80,6 +80,14 @@ export default function Layout() {
   const { online } = useQueue();
 
   useEffect(() => { connect(); return () => disconnect(); }, []);
+  // Opening or refreshing Noxdock syncs Odoo in the background (at most once a minute); pages reload on 'odoo.synced'.
+  const [odooSync, setOdooSync] = useState(false);
+  useEffect(() => {
+    api.post('/odoo/refresh').then(({ data }) => setOdooSync(!!data.started || data.reason === 'running')).catch(() => {});
+    const t = setTimeout(() => setOdooSync(false), 120000);
+    return () => clearTimeout(t);
+  }, []);
+  useLive(useCallback((m) => { if (m.t === 'odoo.synced') setOdooSync(false); }, []));
   useEffect(() => {
     setRouteLoading(true); setMobileOpen(false);
     const t = setTimeout(() => setRouteLoading(false), 920);
@@ -108,6 +116,11 @@ export default function Layout() {
     <TooltipProvider delayDuration={0}>
       <div className="min-h-screen clara-canvas-bg lg:pl-[104px]" data-testid="layout">
         <TopLoadingBar active={routeLoading} />
+        {odooSync && (
+          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full bg-zinc-900/85 text-white text-[12px] px-3.5 py-1.5 shadow-lg pointer-events-none" data-testid="odoo-syncing">
+            <span className="w-3 h-3 rounded-full border-2 border-white/30 border-t-white animate-spin" />Syncing Odoo…
+          </div>
+        )}
         <header className="h-20 relative z-40 clara-topbar" data-testid="top-navbar">
           <div className="max-w-[1400px] mx-auto px-6 h-full flex items-center gap-3">
             <button onClick={() => setMobileOpen(true)} aria-label="Menu"

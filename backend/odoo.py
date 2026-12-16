@@ -292,17 +292,61 @@ async def sync_once() -> dict:
     return {**out, "error": err}
 
 
+_lock = asyncio.Lock()
+REFRESH_AFTER = 60          # seconds: a page refresh within a minute of the last sync doesn't sync again
+
+
+async def sync_locked() -> dict:
+    """One sync at a time — the hourly loop, the Sync button and page refreshes share it."""
+    async with _lock:
+        out = await sync_once()
+    try:
+        from realtime import hub
+        await hub.to_all_staff({"t": "odoo.synced", "at": C.iso(), "error": out.get("error")})
+    except Exception:  # noqa: BLE001 — the pages then pick it up on their next load
+        logger.exception("odoo.synced")
+    return out
+
+
 @router.post("/odoo/sync")
 async def sync_now(request: Request):
     await C.require_admin(request)
-    return await sync_once()
+    return await sync_locked()
+
+
+@router.post("/odoo/refresh")
+async def refresh(request: Request):
+    """Opening or refreshing Noxdock: sync Odoo in the background when the last sync is over a minute old.
+    The pages reload themselves when the 'odoo.synced' message arrives."""
+    await C.current_staff(request)
+    s = await odoo_settings()
+    if not ready(s):
+        return {"started": False, "reason": "Odoo is not set up"}
+    if _lock.locked():
+        return {"started": False, "reason": "running", "last_sync_at": s.get("last_sync_at")}
+    last = s.get("last_sync_at")
+    try:
+        age = (C.now() - datetime.fromisoformat(last)).total_seconds() if last else None
+    except ValueError:
+        age = None
+    if age is not None and age < REFRESH_AFTER:
+        return {"started": False, "reason": "fresh", "last_sync_at": last}
+    asyncio.create_task(_bg())
+    return {"started": True, "last_sync_at": last}
+
+
+async def _bg():
+    try:
+        await sync_locked()
+    except Exception:  # noqa: BLE001
+        logger.exception("odoo refresh")
 
 
 async def loop():
     await asyncio.sleep(40)
     while True:
         try:
-            await sync_once()
+            await sync_locked()
         except Exception:  # noqa: BLE001
             logger.exception("odoo sync")
         await asyncio.sleep(EVERY)

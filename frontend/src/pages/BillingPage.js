@@ -6,6 +6,7 @@ import { card, softBtn, primary, field, Empty } from '../components/bits';
 import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useLive } from '../lib/live';
 import { InvoiceList, eur } from './CustomersPage';
 import { Search, Receipt, AlertTriangle, Check, X, RotateCcw, Clock } from '../lib/icons';
 import BrandMark from '../components/BrandMark';
@@ -23,6 +24,7 @@ export default function BillingPage() {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api.get('/billing', { params: { view, q } }).then(({ data: d }) => setData(d)).catch(() => {}), [view, q]);
+  useLive(useCallback((m) => { if (m.t === 'odoo.synced') load(); }, [load]));
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   const decide = async (a, approve) => {
     if (approve && a.action !== 'remind' && !(await confirm({ title: `${ACTION[a.action]} for ${a.customer_name}?`, description: `${a.days_late} days late (${eur(a.amount)}). Services: ${a.service_names.join(', ')}. Paid again: paused services come back on by themselves.`, confirmLabel: ACTION[a.action], destructive: true }))) return;
