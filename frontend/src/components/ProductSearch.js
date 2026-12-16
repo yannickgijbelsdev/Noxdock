@@ -29,7 +29,7 @@ export default function ProductSearch({ onPick, selected = [], hide = [], height
   }, [products, q, cat, hide]);
 
   return (
-    <div className="rounded-2xl bg-zinc-50 vdc-soft-panel p-2" data-testid={testid}>
+    <div className="rounded-2xl bg-zinc-50 vdc-soft-panel p-2 w-full min-w-0 max-w-full overflow-hidden" data-testid={testid}>
       <div className="flex items-center gap-2 rounded-xl bg-white px-2.5 h-9">
         <MagnifyingGlass className="w-4 h-4 text-zinc-400 shrink-0" />
         <input value={q} onChange={(e) => setQ(e.target.value)} autoFocus={autoFocus}
@@ -38,7 +38,7 @@ export default function ProductSearch({ onPick, selected = [], hide = [], height
         <BrandMark brand="odoo" className="w-3.5 h-3.5 shrink-0" />
       </div>
       {cats.length > 1 && (
-        <div className="flex gap-1.5 overflow-x-auto py-2 px-0.5" data-testid={`${testid}-cats`}>
+        <div className="flex gap-1.5 overflow-x-auto py-2 px-0.5 min-w-0 max-w-full nx-scroll-x" data-testid={`${testid}-cats`}>
           <button type="button" onClick={() => setCat('')}
             className={`h-7 px-2.5 rounded-full text-[12px] whitespace-nowrap ${!cat ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 hover:bg-zinc-100'}`}>All</button>
           {cats.map(([c, n]) => (

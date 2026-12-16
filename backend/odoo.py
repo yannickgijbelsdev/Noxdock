@@ -27,6 +27,11 @@ from pydantic import BaseModel, Field
 
 import core as C
 
+
+def _psecret(p):
+    from integrations import platform_secret
+    return platform_secret(p)
+
 router = APIRouter(prefix="/api", tags=["odoo"])
 logger = logging.getLogger("noxdock.odoo")
 EVERY = 15 * 60
@@ -890,7 +895,7 @@ async def tell_platform(c: dict, svc: dict, status: str, reason: str) -> str:
     try:
         async with httpx.AsyncClient(timeout=20) as cl:
             r = await cl.post(base + path, content=body, headers={"Content-Type": "application/json",
-                                                                 "Authorization": f"Noxdock noxdock:{ts}:{sign(C.decrypt(p['secret']), ts, 'POST', path, body)}"})
+                                                                 "Authorization": f"Noxdock noxdock:{ts}:{sign(_psecret(p), ts, 'POST', path, body)}"})
     except httpx.HTTPError:
         return "platform not reachable"
     if r.status_code == 200:

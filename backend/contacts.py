@@ -20,6 +20,11 @@ from pydantic import BaseModel, Field
 
 import core as C
 
+
+def _psecret(p):
+    from integrations import platform_secret
+    return platform_secret(p)
+
 logger = logging.getLogger("noxdock.contacts")
 router = APIRouter(prefix="/api", tags=["contacts"])
 
@@ -224,7 +229,7 @@ async def _ask(p: dict, emails: list) -> Optional[list]:
         return None
     body = json.dumps({"emails": emails}).encode()
     ts = int(time.time())
-    auth = f"Noxdock noxdock:{ts}:{sign(C.decrypt(p['secret']), ts, 'POST', ACCOUNTS_PATH, body)}"
+    auth = f"Noxdock noxdock:{ts}:{sign(_psecret(p), ts, 'POST', ACCOUNTS_PATH, body)}"
     async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
         r = await client.post(base + ACCOUNTS_PATH, content=body, headers={"Authorization": auth, "Content-Type": "application/json"})
     if r.status_code != 200:

@@ -73,7 +73,7 @@ function CustomerForm({ value, onClose, onSaved }) {
       <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-xl rounded-[28px] p-6 max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle className="font-display text-xl">{f.id ? f.name : 'New customer'}</DialogTitle>
           <DialogDescription className="text-zinc-500">{f.id ? 'Changes go to the Odoo contact too.' : 'Made in Noxdock and in Odoo as a contact — or link a contact that is already in Odoo.'}</DialogDescription></DialogHeader>
-        <form onSubmit={save} className="space-y-3 mt-2">
+        <form onSubmit={save} className="space-y-3 mt-2 min-w-0">
           {!f.id && (
             <div className="rounded-2xl bg-zinc-50 vdc-soft-panel p-3" data-testid="vat-lookup">
               <p className="text-[12px] font-medium text-zinc-500 mb-1.5">VAT number — Noxdock fills in the rest</p>
@@ -177,10 +177,10 @@ function LoginPicker({ customerId, value, onChange }) {
   };
   if (options.length === 0) return <p className="text-[12px] text-zinc-400 px-1">No Odoo contacts with an e-mail address for this customer yet.</p>;
   return (
-    <ul className="max-h-44 overflow-y-auto rounded-2xl bg-zinc-100 divide-y divide-zinc-200/60" data-testid="service-logins">
+    <ul className="max-h-44 overflow-y-auto rounded-2xl bg-zinc-100 p-1 space-y-0.5" data-testid="service-logins">
       {options.map((o) => (
         <li key={loginKey(o)}>
-          <label className="flex items-center gap-2.5 px-3 py-2 cursor-pointer text-[12.5px]">
+          <label className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl cursor-pointer text-[12.5px] hover:bg-white/60">
             <input type="checkbox" checked={chosen.has(loginKey(o))} onChange={() => toggle(o)} className="accent-[#7380b6]" />
             <span className="flex-1 min-w-0"><span className="text-zinc-900">{o.label}</span> <span className="text-zinc-500">· {o.sub}</span></span>
             {o.platform ? <PlatformPill platform={o.platform} name={o.tenant_name || o.tenant_id} /> : <span className="text-[11px] text-zinc-400">no platform login yet</span>}
@@ -246,7 +246,7 @@ function DetectServices({ customer, onClose, onDone }) {
   };
   return (
     <Dialog open={!!customer} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-2xl rounded-[28px] p-6 max-h-[92vh] overflow-y-auto">
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-2xl rounded-[28px] p-6 max-h-[92vh] overflow-y-auto overflow-x-hidden [&>*]:min-w-0">
         <DialogHeader><DialogTitle className="font-display text-xl">Services from the invoices</DialogTitle>
           <DialogDescription className="text-zinc-500">{d?.invoice ? <>Based on the latest invoice <b className="text-zinc-800">{d.invoice.number}</b> ({d.invoice.date}) — earlier invoices give how often and since when. Check, adjust, then add.</> : 'Reading the invoices in Odoo…'}</DialogDescription></DialogHeader>
         {!d ? <div className="h-32 rounded-2xl clara-skel mt-2" /> : rows.length === 0 ? <p className="text-[13px] text-zinc-500 py-4">{d.note || 'No products on the invoices that look like a running service.'}</p> : (
@@ -320,9 +320,9 @@ function AddService({ customer, onClose, onDone }) {
   const mode = (existing) => setF({ ...f, existing, start_date: existing && !f.start_date ? today() : f.start_date });
   return (
     <Dialog open={!!customer} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6 max-h-[92vh] overflow-y-auto">
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6 max-h-[92vh] overflow-y-auto overflow-x-hidden [&>*]:min-w-0">
         <DialogHeader><DialogTitle className="font-display text-xl">Service for {customer.name}</DialogTitle><DialogDescription className="text-zinc-500">A product from Odoo, on one of the customer's platforms.</DialogDescription></DialogHeader>
-        <form onSubmit={save} className="space-y-3 mt-2">
+        <form onSubmit={save} className="space-y-3 mt-2 min-w-0">
           <div className="grid grid-cols-2 gap-1 rounded-2xl bg-zinc-100 p-1 text-[12.5px]" data-testid="service-mode">
             <button type="button" onClick={() => mode(false)} className={`h-9 rounded-xl ${!f.existing ? 'bg-[#7380b6] text-white' : 'text-zinc-600'}`}>New — goes on a quote</button>
             <button type="button" onClick={() => mode(true)} className={`h-9 rounded-xl ${f.existing ? 'bg-[#7380b6] text-white' : 'text-zinc-600'}`} data-testid="service-existing">Customer already has it</button>
@@ -670,7 +670,7 @@ function NewQuote({ customer, open, onClose, onDone }) {
       <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
         <DialogHeader><DialogTitle className="font-display text-xl">Quote for {customer.name}</DialogTitle>
           <DialogDescription className="text-zinc-500">Made in Odoo. The Manager approves it before it can go to the customer.</DialogDescription></DialogHeader>
-        <form onSubmit={save} className="space-y-3 mt-2">
+        <form onSubmit={save} className="space-y-3 mt-2 min-w-0">
           <ProductPicker value={f.products} onChange={(v) => setF({ ...f, products: v })} testid="quote-products" />
           <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Valid for (days)</span>
             <input type="number" min={1} max={365} className={field} value={f.validity_days} onChange={(e) => setF({ ...f, validity_days: Number(e.target.value) })} /></label>

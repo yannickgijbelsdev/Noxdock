@@ -1917,3 +1917,13 @@ def test_widget_upload_and_reply_limits(monkeypatch):
     monkeypatch.setattr(wmod, "MAX_REPLIES_HOUR", 3)
     codes = [w.post(f"/api/widget/tickets/{tid}/messages", json={"text": f"nog iets {i}"}).status_code for i in range(4)]
     assert codes == [200, 200, 429, 429]          # the opening message counts too
+
+
+def test_platform_secret_can_come_from_the_environment(monkeypatch):
+    c = setup_owner()
+    made = add_platform(c)                                   # Noxdock's own secret
+    monkeypatch.setenv("NOXDOCK_PLATFORM_SECRET_CLARA", "s" * 48)
+    assert widget(cust_token(made)).get("/api/widget/me").status_code == 401        # the environment wins
+    assert widget(cust_token("s" * 48)).get("/api/widget/me").status_code == 200
+    monkeypatch.delenv("NOXDOCK_PLATFORM_SECRET_CLARA")
+    assert widget(cust_token(made)).get("/api/widget/me").status_code == 200

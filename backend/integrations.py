@@ -62,6 +62,14 @@ def _check_url(url: str) -> str:
     return url
 
 
+def platform_secret(p: dict) -> str:
+    """NOXDOCK_PLATFORM_SECRET_<ID> in the environment wins (VDC writes it, and the same value into the platform's own
+    NOXDOCK_SECRET, so nobody ever sees it); else the secret Noxdock made when the platform was added."""
+    import os
+    env = os.environ.get(f"NOXDOCK_PLATFORM_SECRET_{str(p.get('id', '')).upper()}", "").strip()
+    return env or C.decrypt(p.get("secret", ""))
+
+
 @router.post("/platforms")
 async def add_platform(body: PlatformIn, request: Request):
     admin = await C.require_admin(request)
@@ -115,7 +123,7 @@ async def customer_from_token(raw: str) -> dict:
     if not p:
         raise HTTPException(401, "Unknown platform")
     try:
-        claims = jwt.decode(raw, C.decrypt(p["secret"]), algorithms=["HS256"], audience="noxdock-widget", issuer=p["id"],
+        claims = jwt.decode(raw, platform_secret(p), algorithms=["HS256"], audience="noxdock-widget", issuer=p["id"],
                             options={"require": ["exp", "iat", "sub"]})
     except jwt.PyJWTError:
         raise HTTPException(401, "Invalid or expired support token")
@@ -146,7 +154,7 @@ async def platform_from_request(request: Request) -> dict:
     if not p:
         raise HTTPException(401, "Unknown platform")
     body = await request.body()
-    want = sign(C.decrypt(p["secret"]), ts, request.method, request.scope["path"], body)
+    want = sign(platform_secret(p), ts, request.method, request.scope["path"], body)
     if not hmac.compare_digest(want, sig):
         raise HTTPException(401, "Bad signature")
     if (p.get("last_seen_at") or "") < C.iso(C.now() - timedelta(minutes=5)):
@@ -187,7 +195,7 @@ async def open_grant(ticket: dict, staff: dict, pid: str) -> dict:
         await C.audit(staff, "grant.opened", ticket["id"], platform=pid, tenant=tenant_id, grant=grant["id"])
     sso = jwt.encode({"aud": "noxdock-sso", "iss": "noxdock", "grant_id": grant["id"], "staff": {"name": staff.get("name"), "email": staff.get("email")},
                       "tenant": {"id": grant["tenant_id"], "name": grant["tenant_name"]}, "ticket": {"id": ticket["id"], "subject": ticket.get("subject", "")},
-                      "iat": int(C.now().timestamp()), "exp": C.now() + timedelta(seconds=60)}, C.decrypt(p["secret"]), "HS256")
+                      "iat": int(C.now().timestamp()), "exp": C.now() + timedelta(seconds=60)}, platform_secret(p), "HS256")
     return {"grant": grant, "url": f"{p['base_url']}/api/noxdock/sso?token={sso}"}
 
 

@@ -27,6 +27,11 @@ from pydantic import BaseModel, Field
 
 import core as C
 
+
+def _psecret(p):
+    from integrations import platform_secret
+    return platform_secret(p)
+
 router = APIRouter(prefix="/api", tags=["sync"])
 logger = logging.getLogger("noxdock.sync")
 SYNC_PATH = "/api/noxdock/sync"
@@ -53,7 +58,7 @@ async def _post(p: dict, payload: dict) -> Optional[str]:
         return "This platform has no web address"
     body = json.dumps(payload, default=str).encode()
     ts = int(time.time())
-    auth = f"Noxdock noxdock:{ts}:{sign(C.decrypt(p['secret']), ts, 'POST', SYNC_PATH, body)}"
+    auth = f"Noxdock noxdock:{ts}:{sign(_psecret(p), ts, 'POST', SYNC_PATH, body)}"
     try:
         async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
             r = await client.post(base + SYNC_PATH, content=body, headers={"Authorization": auth, "Content-Type": "application/json"})

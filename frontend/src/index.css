@@ -289,3 +289,8 @@ button:not(:disabled):active { transform: scale(0.97); }
 .nx-card-in { animation: nx-card-in 0.35s ease-out both; }
 .theme-dark [data-testid="vpn-check"] .bg-white { background: #18181b; }
 .theme-dark [data-testid="vpn-check"] .text-zinc-900 { color: #f4f4f5; }
+
+/* a row that scrolls sideways by itself (category chips), with a thin bar */
+.nx-scroll-x { scrollbar-width: thin; overscroll-behavior-x: contain; }
+.nx-scroll-x::-webkit-scrollbar { height: 4px; }
+.nx-scroll-x::-webkit-scrollbar-thumb { background: rgba(120, 120, 140, 0.35); border-radius: 4px; }
