@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import core as C
+import zerotier
 from auth_routes import router as auth_router
 from extras import router as extras_router
 from integrations import router as integrations_router
@@ -54,7 +55,11 @@ async def gate(request: Request, call_next):
         if not C.GATEWAY_SECRET and not C.NO_VPN:
             return JSONResponse({"detail": "Noxdock is not set up yet: GATEWAY_SECRET is missing, so everything stays closed"}, status_code=503)
         if not C.through_vpn(request.headers):
-            return JSONResponse({"detail": "Noxdock is only reachable over KOODH AUTH VPN"}, status_code=403)
+            return JSONResponse({"detail": "Noxdock is only reachable over its VPNs"}, status_code=403)
+        if zerotier.enabled() and not C.NO_VPN:
+            ok, why = await zerotier.check(zerotier.client_ip(request.headers))
+            if not ok:
+                return JSONResponse({"detail": why, "vpn": True}, status_code=403)
         if request.method in UNSAFE and request.headers.get("x-requested-with") != "XMLHttpRequest":
             return JSONResponse({"detail": "Missing request header"}, status_code=403)
     response = await call_next(request)

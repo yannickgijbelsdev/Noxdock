@@ -348,6 +348,10 @@ async def staff_socket(ws: WebSocket):
     if not C.through_vpn(ws.headers):
         await ws.close(code=4403)
         return
+    import zerotier
+    if zerotier.enabled() and not C.NO_VPN and not (await zerotier.check(zerotier.client_ip(ws.headers)))[0]:
+        await ws.close(code=4403)
+        return
     try:
         staff = await C.staff_from_session(ws.cookies.get(C.COOKIE, ""))
     except Exception:  # noqa: BLE001

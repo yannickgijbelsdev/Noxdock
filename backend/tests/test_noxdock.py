@@ -1349,3 +1349,49 @@ def test_existing_odoo_customers_are_imported_without_flows(monkeypatch):
     r = c.post("/api/odoo/sync").json()
     assert r["customers"] == {"added": 0, "updated": 1, "in_odoo": 1}
     assert c.get("/api/customers").json()["customers"][0]["email"] == "boekhouding@grk.fm"
+
+
+def test_both_zerotier_vpns_are_required_on_the_same_device(monkeypatch):
+    import time as _t
+    import zerotier
+    c = setup_owner()
+    now = int(_t.time() * 1000)
+    nets = {
+        "nox1": [{"nodeId": "aaaa", "config": {"authorized": True, "ipAssignments": ["10.150.255.10"]}},
+                 {"nodeId": "bbbb", "config": {"authorized": True, "ipAssignments": ["10.150.255.11"]}},
+                 {"nodeId": "cccc", "config": {"authorized": False, "ipAssignments": ["10.150.255.12"]}}],
+        "auth1": [{"nodeId": "aaaa", "config": {"authorized": True}, "lastSeen": now - 60_000},
+                  {"nodeId": "dddd", "config": {"authorized": True}, "lastSeen": now}],
+    }
+
+    async def fake_list(net):
+        return nets[net]
+    monkeypatch.setattr(zerotier, "_list", fake_list)
+    monkeypatch.setattr(core, "NO_VPN", False)
+    monkeypatch.setenv("NOXDOCK_ZT_NETWORK", "nox1")
+    monkeypatch.setenv("NOXDOCK_ZT_ALSO", "auth1")
+    monkeypatch.delenv("NOXDOCK_ZT_TOKEN", raising=False)
+    zerotier._ok.clear()
+
+    def me(ip):
+        zerotier._ok.clear()
+        return c.get("/api/auth/me", headers={"X-Forwarded-For": f"{ip}, 172.18.0.5"})
+
+    r = me("10.150.255.10")
+    assert r.status_code == 403 and "NOXDOCK_ZT_TOKEN" in r.json()["detail"]      # switched on without a token: closed
+    monkeypatch.setenv("NOXDOCK_ZT_TOKEN", "zt-token")
+    assert me("10.150.255.10").status_code == 200                                   # in both, online
+    r = me("10.150.255.11")
+    assert r.status_code == 403 and "not in KOODH AUTH VPN" in r.json()["detail"]   # only NOXDOCK VPN
+    assert "not in KOODH NOXDOCK VPN" in me("10.150.255.12").json()["detail"]        # not authorized there
+    assert "not in KOODH NOXDOCK VPN" in me("10.151.152.20").json()["detail"]        # some other address
+    nets["auth1"][0]["lastSeen"] = now - 3600_000
+    assert "Connect this device to KOODH AUTH VPN" in me("10.150.255.10").json()["detail"]   # authorized but offline
+    r = c.get("/api/auth/me", headers={"X-Forwarded-For": "not-an-ip"})
+    assert r.status_code == 403
+    assert c.get("/api/health").status_code == 200                                   # the public part still answers
+
+    async def broken(net):
+        raise RuntimeError("zerotier down")
+    monkeypatch.setattr(zerotier, "_list", broken)
+    assert "try again" in me("10.150.255.10").json()["detail"]                       # ZeroTier unreachable: closed
