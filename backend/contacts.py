@@ -24,6 +24,19 @@ logger = logging.getLogger("noxdock.contacts")
 router = APIRouter(prefix="/api", tags=["contacts"])
 
 FIELDS = ["id", "name", "email", "phone", "mobile", "function", "is_company", "commercial_partner_id", "parent_id", "active"]
+_have: dict = {}
+
+
+async def _fields(s: dict) -> list:
+    """Only the fields this Odoo has (Odoo 18+ dropped 'mobile' from contacts)."""
+    if "f" not in _have:
+        import odoo
+        try:
+            known = await odoo.call(s, "res.partner", "fields_get", [], {"attributes": ["type"]})
+            _have["f"] = [f for f in FIELDS if f in (known or {})] or FIELDS
+        except Exception:  # noqa: BLE001 — fall back to the fields every version has
+            return [f for f in FIELDS if f != "mobile"]
+    return _have["f"]
 ACCOUNTS_PATH = "/api/noxdock/accounts"
 PLATFORMS = ("clara", "campaigns", "vdc")
 
@@ -43,7 +56,7 @@ async def _customers_by_partner() -> dict:
 # ── mirror of Odoo contacts ───────────────────────────────────────────────
 async def sync_mirror(s: dict) -> int:
     import odoo
-    rows = await odoo.call(s, "res.partner", "search_read", [[["email", "!=", False]]], {"fields": FIELDS, "limit": 20000})
+    rows = await odoo.call(s, "res.partner", "search_read", [[["email", "!=", False]]], {"fields": await _fields(s), "limit": 20000})
     seen = []
     for p in rows or []:
         email = str(p.get("email") or "").strip().lower()
