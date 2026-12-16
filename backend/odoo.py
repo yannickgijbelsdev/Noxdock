@@ -239,67 +239,109 @@ async def sync_invoices(s: dict) -> int:
     return len(rows)
 
 
-async def sync_once() -> dict:
+SYNC_STEPS = [("products", "Products"), ("customers", "Customers"), ("people", "Contacts"), ("contacts", "Contact persons"),
+              ("invoices", "Invoices"), ("quotes", "Quotes"), ("detected", "Services from the latest invoice"), ("dates", "Next invoice dates"),
+              ("actions", "Payment rules"), ("linked", "Linking e-mails and tickets"), ("platforms", "Accounts on Clara, Campaigns, VDC")]
+progress: dict = {"running": False, "steps": [], "started_at": None, "finished_at": None, "error": None, "reason": ""}
+
+
+def _summary(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "done" if v else ""
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, (list, tuple)):
+        return f"{len(v)}"
+    if isinstance(v, dict):
+        return ", ".join(f"{x} {k.replace('_', ' ')}" for k, x in v.items() if isinstance(x, (int, float)) and not isinstance(x, bool))[:120]
+    return str(v)[:120]
+
+
+async def _tell():
+    try:
+        from realtime import hub
+        await hub.to_all_staff({"t": "odoo.sync", **progress})
+    except Exception:  # noqa: BLE001 — the bubble then catches up via /odoo/sync-status
+        pass
+
+
+async def sync_once(reason: str = "") -> dict:
     s = await odoo_settings()
     if not ready(s):
         return {"skipped": "Odoo is not set up"}
+    progress.update(running=True, started_at=C.iso(), finished_at=None, error=None, reason=reason,
+                    steps=[{"key": k, "label": l, "state": "waiting", "result": ""} for k, l in SYNC_STEPS])
+    await _tell()
     out, err = {}, None
+    import accounts
+    import contacts
+    import quotes
+    import detect
+
+    async def step(key, fn, required=False):
+        st = next(x for x in progress["steps"] if x["key"] == key)
+        st["state"] = "running"
+        await _tell()
+        try:
+            out[key] = await fn()
+            st.update(state="done", result=_summary(out[key]))
+        except OdooError as e:
+            st.update(state="failed", result=str(e)[:160])
+            if required:
+                raise
+            logger.warning("odoo %s: %s", key, e)
+            out[key] = None
+        except Exception as e:  # noqa: BLE001 — the extras never block invoices and payment rules
+            st.update(state="failed", result=str(e)[:160])
+            if required:
+                raise
+            logger.warning("odoo %s: %s", key, e)
+            out[key] = None
+        await _tell()
+
     try:
-        out["products"] = await sync_products(s)
-        try:
-            out["customers"] = await sync_customers(s)
-        except Exception as e:  # noqa: BLE001 — importing existing customers must never block invoices and payment rules
-            logger.warning("odoo customers: %s", e)
-            out["customers"] = None
-        import accounts
-        import contacts
-        try:
-            out["people"] = await contacts.sync_mirror(s)
-        except Exception as e:  # noqa: BLE001 — the people mirror is extra; never block invoices
-            logger.warning("odoo people: %s", e)
-            out["people"] = None
-        try:
-            out["contacts"] = await accounts.sync_contacts(s)
-        except Exception as e:  # noqa: BLE001 — contact persons are extra; never block invoices and payment rules
-            logger.warning("odoo contacts: %s", e)
-            out["contacts"] = None
-        out["invoices"] = await sync_invoices(s)
-        import quotes
-        try:
-            out["quotes"] = await quotes.import_from_odoo(s)
-        except Exception as e:  # noqa: BLE001 — old quotes are history; never block payment rules
-            logger.warning("odoo quotes: %s", e)
-            out["quotes"] = None
-        import detect
-        try:
-            out["detected"] = await detect.auto_fill()
-            out["dates"] = await detect.refresh_dates()
-        except Exception as e:  # noqa: BLE001 — filling in services is extra; never block payment rules
-            logger.warning("odoo detect: %s", e)
-            out["detected"] = None
-        out["actions"] = await apply_rules()
-        out["linked"] = await accounts.link_open()
-        try:
-            out["platforms"] = await contacts.link_all()
-        except Exception as e:  # noqa: BLE001 — Clara/Campaigns/VDC unreachable: try again next round
-            logger.warning("platform accounts: %s", e)
-            out["platforms"] = None
+        await step("products", lambda: sync_products(s), required=True)
+        await step("customers", lambda: sync_customers(s))
+        await step("people", lambda: contacts.sync_mirror(s))
+        await step("contacts", lambda: accounts.sync_contacts(s))
+        await step("invoices", lambda: sync_invoices(s), required=True)
+        await step("quotes", lambda: quotes.import_from_odoo(s))
+        await step("detected", detect.auto_fill)
+        await step("dates", detect.refresh_dates)
+        await step("actions", apply_rules, required=True)
+        await step("linked", accounts.link_open, required=True)
+        await step("platforms", contacts.link_all)
     except OdooError as e:
         err = str(e)
         if "refused" in err:
             await C.db().settings.update_one({"_id": "odoo"}, {"$set": {"uid": None}})
+    finally:
+        for x in progress["steps"]:
+            if x["state"] in ("waiting", "running"):
+                x["state"] = "skipped"
+        progress.update(running=False, finished_at=C.iso(), error=err)
+        await _tell()
     await C.db().settings.update_one({"_id": "odoo"}, {"$set": {"last_sync_at": C.iso(), "last_error": err}})
     return {**out, "error": err}
+
+
+@router.get("/odoo/sync-status")
+async def sync_status(request: Request):
+    await C.current_staff(request)
+    s = await odoo_settings()
+    return {**progress, "connected": ready(s), "last_sync_at": s.get("last_sync_at"), "last_error": s.get("last_error")}
 
 
 _lock = asyncio.Lock()
 REFRESH_AFTER = 60          # seconds: a page refresh within a minute of the last sync doesn't sync again
 
 
-async def sync_locked() -> dict:
-    """One sync at a time — the hourly loop, the Sync button and page refreshes share it."""
+async def sync_locked(reason: str = "") -> dict:
+    """One sync at a time — the loop every 15 minutes, the Sync button and page refreshes share it."""
     async with _lock:
-        out = await sync_once()
+        out = await sync_once(reason)
     try:
         from realtime import hub
         await hub.to_all_staff({"t": "odoo.synced", "at": C.iso(), "error": out.get("error")})
@@ -310,8 +352,8 @@ async def sync_locked() -> dict:
 
 @router.post("/odoo/sync")
 async def sync_now(request: Request):
-    await C.require_admin(request)
-    return await sync_locked()
+    staff = await C.require_admin(request)
+    return await sync_locked(f"Sync button — {staff.get('name') or staff.get('email')}")
 
 
 @router.post("/odoo/refresh")
@@ -331,13 +373,14 @@ async def refresh(request: Request):
         age = None
     if age is not None and age < REFRESH_AFTER:
         return {"started": False, "reason": "fresh", "last_sync_at": last}
-    asyncio.create_task(_bg())
+    staff = await C.current_staff(request)
+    asyncio.create_task(_bg(f"Page opened — {staff.get('name') or staff.get('email')}"))
     return {"started": True, "last_sync_at": last}
 
 
-async def _bg():
+async def _bg(reason: str):
     try:
-        await sync_locked()
+        await sync_locked(reason)
     except Exception:  # noqa: BLE001
         logger.exception("odoo refresh")
 
@@ -346,7 +389,7 @@ async def loop():
     await asyncio.sleep(40)
     while True:
         try:
-            await sync_locked()
+            await sync_locked("Every 15 minutes")
         except Exception:  # noqa: BLE001
             logger.exception("odoo sync")
         await asyncio.sleep(EVERY)

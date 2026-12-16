@@ -37,7 +37,7 @@ export default function OrderBubble() {
   const go = (o) => { setOpen(false); setPopup(false); navigate(`/orders/${o.id}`); };
   return (
     <>
-      <div className="fixed right-6 bottom-28 z-[70] flex flex-col items-end gap-2" data-testid="order-bubble">
+      <div className="flex flex-col items-end gap-2" data-testid="order-bubble">
         <AnimatePresence>
           {open && (
             <motion.div initial={{ opacity: 0, y: 12, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: 0.96 }}

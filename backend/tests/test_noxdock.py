@@ -1650,6 +1650,11 @@ def test_detect_services_from_latest_invoice(monkeypatch):
     cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
     r = c.post("/api/odoo/sync").json()
     assert r["detected"] == {"customers": 1, "services": 1}
+    st = c.get("/api/odoo/sync-status").json()
+    assert st["running"] is False and st["reason"].startswith("Sync button") and [x["key"] for x in st["steps"]][:2] == ["products", "customers"]
+    steps = {x["key"]: x for x in st["steps"]}
+    assert steps["invoices"]["state"] == "done" and steps["invoices"]["result"] == "4" and steps["detected"]["result"] == "1 customers, 1 services"
+    assert all(x["state"] in ("done", "failed") for x in st["steps"])
     # the sync filled in what the latest invoice shows: running since its first invoice, marked to check
     svcs = c.get(f"/api/customers/{cust['id']}").json()["services"]
     assert len(svcs) == 1 and svcs[0]["product_id"] == 5 and svcs[0]["status"] == "active" and svcs[0]["detected"]
@@ -1741,8 +1746,8 @@ def test_page_refresh_syncs_odoo_at_most_once_a_minute(monkeypatch):
     assert c.post("/api/odoo/refresh").json() == {"started": False, "reason": "Odoo is not set up"}
     runs = []
 
-    async def fake_sync():
-        runs.append(1)
+    async def fake_sync(reason=""):
+        runs.append(reason)
         await odoo.C.db().settings.update_one({"_id": "odoo"}, {"$set": {"last_sync_at": odoo.C.iso()}})
         return {"error": None}
     monkeypatch.setattr(odoo, "sync_once", fake_sync)
@@ -1753,6 +1758,7 @@ def test_page_refresh_syncs_odoo_at_most_once_a_minute(monkeypatch):
     assert r["started"] is True
     _a.run(odoo.sync_locked())                      # what the background task does
     assert c.post("/api/odoo/refresh").json()["reason"] == "fresh"
+    assert c.get("/api/odoo/sync-status").json()["running"] is False
     import fastapi.testclient as ftc
     anon = ftc.TestClient(c.app)
     assert anon.post("/api/odoo/refresh").status_code in (401, 403)
