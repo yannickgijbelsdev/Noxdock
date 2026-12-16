@@ -47,6 +47,69 @@ def _period_from_text(text: str) -> str | None:
     return None
 
 
+MONTHS = {"monthly": 1, "quarterly": 3, "yearly": 12}
+_sale_fields: dict = {}
+
+
+def add_period(d: date, period: str) -> date | None:
+    m = MONTHS.get(period)
+    if not m or not d:
+        return None
+    y, mo = divmod(d.month - 1 + m, 12)
+    year, month = d.year + y, mo + 1
+    last = (date(year + (month // 12), month % 12 + 1, 1) - timedelta(days=1)).day
+    return date(year, month, min(d.day, last))
+
+
+def _plan_period(plan: dict) -> str | None:
+    unit, n = (plan.get("billing_period_unit") or plan.get("recurring_rule_type") or ""), plan.get("billing_period_value") or plan.get("recurring_interval") or 1
+    months = {"month": n, "year": 12 * n}.get(unit)
+    return {1: "monthly", 3: "quarterly", 12: "yearly"}.get(months)
+
+
+async def subscriptions(s: dict, partner_id: int) -> dict:
+    """The customer's running subscriptions in Odoo, per product: next invoice date, plan and order. Empty when this
+    Odoo has no subscriptions app."""
+    import odoo
+    if "f" not in _sale_fields:
+        try:
+            _sale_fields["f"] = set(await odoo.call(s, "sale.order", "fields_get", [], {"attributes": ["type"]}) or {})
+        except Exception:  # noqa: BLE001
+            _sale_fields["f"] = set()
+    have = _sale_fields["f"]
+    if not {"is_subscription", "next_invoice_date"} <= have:
+        return {}
+    dom = [["is_subscription", "=", True], ["partner_id", "child_of", partner_id]]
+    if "subscription_state" in have:
+        dom.append(["subscription_state", "in", ["3_progress", "4_paused"]])
+    fields = ["name", "next_invoice_date", "plan_id", "start_date"] + (["subscription_state"] if "subscription_state" in have else [])
+    orders = await odoo.call(s, "sale.order", "search_read", [dom], {"fields": [f for f in fields if f in have or f == "name"], "limit": 500}) or []
+    if not orders:
+        return {}
+    plans = {}
+    plan_ids = sorted({o["plan_id"][0] for o in orders if o.get("plan_id")})
+    if plan_ids:
+        try:
+            for pl in await odoo.call(s, "sale.subscription.plan", "read", [plan_ids], {"fields": ["name", "billing_period_value", "billing_period_unit"]}) or []:
+                plans[pl["id"]] = pl
+        except Exception:  # noqa: BLE001 — the period then comes from the invoices
+            pass
+    by_order = {o["id"]: o for o in orders}
+    out = {}
+    for ln in await odoo.call(s, "sale.order.line", "search_read", [[["order_id", "in", list(by_order)], ["product_id", "!=", False]]],
+                              {"fields": ["order_id", "product_id", "price_subtotal"], "limit": 5000}) or []:
+        o = by_order.get(ln["order_id"][0])
+        if not o or not o.get("next_invoice_date"):
+            continue
+        plan = plans.get((o.get("plan_id") or [None])[0]) or {}
+        cur = out.get(ln["product_id"][0])
+        if cur and cur["next"] <= o["next_invoice_date"]:
+            continue
+        out[ln["product_id"][0]] = {"next": o["next_invoice_date"][:10], "order": o["name"], "plan": (o.get("plan_id") or [None, ""])[1] or plan.get("name", ""),
+                                    "period": _plan_period(plan), "price": ln.get("price_subtotal"), "start": (o.get("start_date") or "")[:10] or None}
+    return out
+
+
 async def proposals(c: dict) -> dict:
     import odoo
     invoices = await C.db().invoices.find({"customer_id": c["id"], "kind": "invoice"}, {"_id": 0}).sort("date", -1).to_list(MAX_INVOICES)
@@ -62,6 +125,11 @@ async def proposals(c: dict) -> dict:
                                 {"fields": ["move_id", "product_id", "name", "quantity", "price_unit", "discount"], "limit": 5000})
     except odoo.OdooError as e:
         raise HTTPException(502, str(e))
+    try:
+        subs = await subscriptions(s, c["odoo_partner_id"]) if c.get("odoo_partner_id") else {}
+    except Exception as e:  # noqa: BLE001 — without subscriptions the dates come from the invoices
+        logger.warning("subscriptions %s: %s", c.get("name"), e)
+        subs = {}
     latest = invoices[0]
     cutoff = (_day(latest["date"]) or date.today()) - timedelta(days=400)
     seen: dict = {}
@@ -89,6 +157,9 @@ async def proposals(c: dict) -> dict:
         guessed = period is None
         if guessed:
             period = "once" if prod.get("type") and prod.get("type") != "service" else "quarterly"
+        sub = subs.get(pid)
+        if sub and sub.get("period"):
+            period, guessed = sub["period"], False
         qty = last_ln.get("quantity") or 1
         price = round((last_ln.get("price_unit") or 0) * qty * (1 - (last_ln.get("discount") or 0) / 100), 2)
         why = [f"on {last_inv['number']} ({last_inv['date']})" if on_latest else f"on {len(recent)} invoices this past year, not on the latest"]
@@ -97,13 +168,53 @@ async def proposals(c: dict) -> dict:
         out.append({
             "product_id": pid, "product_name": prod.get("name") or name, "known_product": bool(prod), "code": prod.get("code") or "",
             "price": price, "qty": qty, "period": period, "period_guessed": guessed, "start_date": days[0].isoformat() if days else latest["date"],
-            "last_invoice": last_inv["number"], "invoices": len(days), "on_latest": on_latest, "already": pid in running,
+            "last_invoice": last_inv["number"], "last_invoice_date": last_inv["date"], "invoices": len(days),
+            **_next(sub, last_inv["date"], period), "on_latest": on_latest, "already": pid in running,
             "suggest": on_latest and pid not in running and bool(prod) and period != "once",
             "platform": (single_platform or {}).get("platform", ""), "tenant_id": (single_platform or {}).get("tenant_id", ""),
             "tenant_name": (single_platform or {}).get("tenant_name", ""), "why": " · ".join(why)})
     out.sort(key=lambda x: (not x["on_latest"], x["already"], x["product_name"].lower()))
     return {"invoice": {"number": latest["number"], "date": latest["date"], "total": latest.get("total"), "odoo_id": latest["odoo_id"]},
             "services": out, "note": ""}
+
+
+def _next(sub: dict | None, last_day: str, period: str) -> dict:
+    """When the next invoice comes: Odoo's subscription says it; otherwise the last invoice plus the period."""
+    if sub:
+        return {"next_invoice": sub["next"], "next_source": "subscription", "subscription": sub["order"], "plan": sub["plan"]}
+    nxt = add_period(_day(last_day), period)
+    return {"next_invoice": nxt.isoformat() if nxt else None, "next_source": "invoices" if nxt else None, "subscription": None, "plan": ""}
+
+
+async def refresh_dates(cid: str | None = None) -> dict:
+    """Every running service of an Odoo customer gets its recurring date, refreshed on every sync."""
+    n = 0
+    q = {"odoo_partner_id": {"$ne": None}, "services.status": {"$in": ["active", "paused"]}, **({"id": cid} if cid else {})}
+    for c in await C.db().customers.find(q, {"_id": 0}).to_list(5000):
+        try:
+            found = {p["product_id"]: p for p in (await proposals(c))["services"]}
+        except Exception as e:  # noqa: BLE001 — one customer never blocks the rest
+            logger.warning("dates %s: %s", c.get("name"), e)
+            continue
+        services, changed = c.get("services") or [], False
+        for x in services:
+            p = found.get(x.get("product_id"))
+            if x.get("status") not in ("active", "paused") or not p:
+                continue
+            fresh = {"next_invoice": p["next_invoice"], "next_source": p["next_source"], "subscription": p["subscription"], "plan": p["plan"],
+                     "last_invoice": p["last_invoice"], "last_invoice_date": p["last_invoice_date"]}
+            if p["next_source"] != "subscription" and x.get("period") != p["period"]:   # staff set another period: count with theirs
+                nxt = add_period(_day(p["last_invoice_date"]), x.get("period"))
+                fresh.update(next_invoice=nxt.isoformat() if nxt else None, next_source="invoices" if nxt else None)
+            if x.get("detected") and p["next_source"] == "subscription" and p["period"] != x.get("period"):
+                fresh.update(period=p["period"], period_guessed=False)                     # the subscription knows the period
+            if any(x.get(k) != v for k, v in fresh.items()):
+                x.update(fresh)
+                changed = True
+                n += 1
+        if changed:
+            await C.db().customers.update_one({"id": c["id"]}, {"$set": {"services": services}})
+    return {"services": n}
 
 
 @router.get("/customers/{cid}/detect-services")
@@ -137,7 +248,8 @@ async def auto_fill() -> dict:
             new.append({"id": C.new_id(), "product_id": p["product_id"], "product_name": p["product_name"], "code": p["code"], "platform": p["platform"],
                         "tenant_id": p["tenant_id"], "tenant_name": p["tenant_name"], "price": p["price"], "period": p["period"],
                         "note": f"Detected from {p['last_invoice']}", "logins": [], "status": "active", "existing": True, "detected": True,
-                        "period_guessed": p["period_guessed"], "starts_on": p["start_date"], "since": since.strftime("%Y-%m-%dT00:00:00+00:00"),
+                        "period_guessed": p["period_guessed"], "starts_on": p["start_date"], "next_invoice": p["next_invoice"], "next_source": p["next_source"],
+                        "subscription": p["subscription"], "plan": p["plan"], "last_invoice": p["last_invoice"], "last_invoice_date": p["last_invoice_date"], "since": since.strftime("%Y-%m-%dT00:00:00+00:00"),
                         "history": [{"at": C.iso(), "status": "active", "by": "Noxdock",
                                      "reason": f"Detected from invoice {found['invoice']['number']} — runs since {p['start_date']}, no quote"}]})
         upd = {"$set": {"services_detected_at": C.iso(), "services_detected": len(new), "updated_at": C.iso()}}

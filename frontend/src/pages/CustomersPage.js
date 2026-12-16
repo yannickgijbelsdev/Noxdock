@@ -245,7 +245,7 @@ function DetectServices({ customer, onClose, onDone }) {
                     <input type="checkbox" className="accent-[#7380b6] mt-1" checked={!!r.pick && !off} disabled={off} onChange={(e) => set(i, { pick: e.target.checked })} />
                     <span className="flex-1 min-w-0">
                       <span className="text-[13px] text-zinc-900 font-medium">{r.product_name}</span>{r.code ? <span className="text-[12px] text-zinc-400"> [{r.code}]</span> : null}
-                      <span className="block text-[11.5px] text-zinc-500">{r.why}{r.already ? ' · already in the services' : ''}{!r.known_product ? ' · not a product you sell in Odoo (sale_ok off), can\'t be added' : ''}</span>
+                      <span className="block text-[11.5px] text-zinc-500">{r.next_invoice ? <>Next invoice <b className="text-zinc-700">{new Date(r.next_invoice).toLocaleDateString('nl-BE')}</b>{r.subscription ? ` (Odoo subscription ${r.subscription})` : ''} · </> : null}{r.why}{r.already ? ' · already in the services' : ''}{!r.known_product ? ' · not a product you sell in Odoo (sale_ok off), can\'t be added' : ''}</span>
                     </span>
                   </label>
                   {!off && r.pick && (
@@ -433,6 +433,13 @@ function Detail({ id }) {
                   <p className="text-[12px] text-zinc-500">{eur(s.price)} {PERIOD[s.period]}{s.tenant_name ? ` · ${PLATFORM_LABEL[s.platform] || s.platform} — ${s.tenant_name}` : ''}
                     {s.status === 'quoted' ? ` · waiting for the customer to sign${s.starts_on ? ` · starts ${s.starts_on}` : ''}` : s.starts_on ? ` · since ${new Date(s.starts_on).toLocaleDateString('nl-BE')}` : ` · since ${ago(s.since)}`}
                     {s.existing && !s.detected ? ' · already had it (no quote)' : ''}{s.platform_result && s.platform_result !== 'done' ? ` · ${s.platform_result}` : ''}</p>
+                  {s.next_invoice && (
+                    <p className={`text-[12px] mt-0.5 ${s.next_invoice < new Date().toISOString().slice(0, 10) ? 'text-amber-600' : 'text-zinc-600'}`} data-testid="service-next">
+                      Next invoice <b>{new Date(s.next_invoice).toLocaleDateString('nl-BE')}</b>
+                      {s.next_source === 'subscription' ? ` · Odoo subscription ${s.subscription}${s.plan ? ` (${s.plan})` : ''}` : ` · expected: ${s.last_invoice} + 1 period`}
+                      {s.next_invoice < new Date().toISOString().slice(0, 10) ? ' · overdue?' : ''}
+                    </p>
+                  )}
                   <p className="text-[11.5px] text-zinc-400 mt-0.5">{(s.logins || []).length ? `Logins: ${s.logins.map((l) => `${l.name || l.email}${l.platform ? ` (${PLATFORM_LABEL[l.platform] || l.platform})` : ''}`).join(', ')}` : 'No logins linked'}
                     {' · '}<button type="button" className="text-[#5f6ca3] hover:underline" onClick={() => setLoginsFor(s)} data-testid="service-logins-edit">Logins</button></p>
                 </div>

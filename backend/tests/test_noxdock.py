@@ -1654,6 +1654,7 @@ def test_detect_services_from_latest_invoice(monkeypatch):
     svcs = c.get(f"/api/customers/{cust['id']}").json()["services"]
     assert len(svcs) == 1 and svcs[0]["product_id"] == 5 and svcs[0]["status"] == "active" and svcs[0]["detected"]
     assert svcs[0]["period"] == "quarterly" and svcs[0]["price"] == 120 and svcs[0]["since"].startswith("2026-04-01")
+    assert svcs[0]["next_invoice"] == "2027-01-01" and svcs[0]["next_source"] == "invoices" and svcs[0]["last_invoice"] == "INV/2026/0003"
     r = c.get(f"/api/customers/{cust['id']}/detect-services").json()
     assert r["invoice"]["number"] == "INV/2026/0003"
     got = {x["product_id"]: x for x in r["services"]}
@@ -1679,3 +1680,55 @@ def test_detect_period_helpers():
     assert detect._period_from_text("Hosting — per maand") == "monthly"
     assert detect._period_from_text("Domeinnaam jaarlijks") == "yearly"
     assert detect._period_from_text("Installatie") is None
+
+
+def test_detect_uses_odoo_subscription_dates(monkeypatch):
+    """With Odoo's subscriptions app, the recurring date and the period come from the subscription itself."""
+    import odoo
+    import detect
+    detect._sale_fields.clear()
+    c = setup_owner()
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "product.product":
+            return [{"id": 5, "display_name": "Clara Site", "list_price": 120, "type": "service", "active": True}]
+        if model == "account.move" and meth == "search_read":
+            return [{"id": 901, "name": "INV/2026/0003", "partner_id": [41, "GRK"], "commercial_partner_id": [41, "GRK"], "invoice_date": "2026-11-05",
+                     "amount_total": 40, "amount_residual": 0, "payment_state": "paid", "move_type": "out_invoice", "currency_id": [1, "EUR"]}]
+        if model == "account.move.line":
+            return [{"move_id": [901, "x"], "product_id": [5, "Clara Site"], "name": "Clara Site", "quantity": 1, "price_unit": 40, "discount": 0}]
+        if model == "sale.order" and meth == "fields_get":
+            return {"is_subscription": {}, "next_invoice_date": {}, "plan_id": {}, "subscription_state": {}, "start_date": {}}
+        if model == "sale.order" and meth == "search_read":
+            if ["is_subscription", "=", True] in a[0]:
+                assert ["partner_id", "child_of", 41] in a[0]
+                return [{"id": 70, "name": "S00070", "next_invoice_date": "2026-12-05", "plan_id": [2, "Maandelijks"], "start_date": "2025-06-05", "subscription_state": "3_progress"}]
+            return []
+        if model == "sale.subscription.plan":
+            return [{"id": 2, "name": "Maandelijks", "billing_period_value": 1, "billing_period_unit": "month"}]
+        if model == "sale.order.line":
+            return [{"order_id": [70, "S00070"], "product_id": [5, "Clara Site"], "price_subtotal": 40}]
+        if model in ("res.partner", "res.country"):
+            return [] if meth == "search_read" else [{"id": a[0][0], "name": "GRK"}]
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
+    cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
+    r = c.post("/api/odoo/sync").json()
+    assert r["detected"]["services"] == 1
+    s = c.get(f"/api/customers/{cust['id']}").json()["services"][0]
+    assert s["period"] == "monthly" and not s["period_guessed"]          # one invoice only, but the subscription knows
+    assert s["next_invoice"] == "2026-12-05" and s["next_source"] == "subscription" and s["subscription"] == "S00070" and s["plan"] == "Maandelijks"
+    detect._sale_fields.clear()
+
+
+def test_add_period_keeps_month_ends():
+    import detect
+    from datetime import date
+    assert detect.add_period(date(2026, 1, 31), "monthly") == date(2026, 2, 28)
+    assert detect.add_period(date(2026, 11, 30), "quarterly") == date(2027, 2, 28)
+    assert detect.add_period(date(2024, 2, 29), "yearly") == date(2025, 2, 28)
+    assert detect.add_period(date(2026, 5, 1), "once") is None

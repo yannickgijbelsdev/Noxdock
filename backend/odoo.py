@@ -273,6 +273,7 @@ async def sync_once() -> dict:
         import detect
         try:
             out["detected"] = await detect.auto_fill()
+            out["dates"] = await detect.refresh_dates()
         except Exception as e:  # noqa: BLE001 — filling in services is extra; never block payment rules
             logger.warning("odoo detect: %s", e)
             out["detected"] = None
@@ -687,6 +688,13 @@ async def add_service(cid: str, body: ServiceIn, request: Request):
                    history=[{"at": C.iso(), "status": "quoted", "by": staff["name"], "reason": f"On quote {q['name']} — switches on when the customer signs"}])
     await C.db().customers.update_one({"id": cid}, {"$push": {"services": svc}, "$set": {"updated_at": C.iso()}})
     await C.audit(staff, "service.added", svc["product_name"], customer=cid, existing=body.existing, quote=svc.get("quote_name"))
+    if body.existing and c.get("odoo_partner_id"):
+        import detect
+        try:
+            await detect.refresh_dates(cid)                 # the recurring date right away, from the invoices / subscription
+            svc = next((x for x in (await C.db().customers.find_one({"id": cid}, {"_id": 0, "services": 1}))["services"] if x["id"] == svc["id"]), svc)
+        except Exception as e:  # noqa: BLE001 — the next sync fills it in
+            logger.warning("dates after add: %s", e)
     return svc
 
 
