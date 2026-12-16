@@ -202,6 +202,85 @@ function LoginsDialog({ customer, service, onClose, onDone }) {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+/* Proposals read live from the customer's Odoo invoices: the latest invoice says what runs, earlier ones the period and start. */
+function DetectServices({ customer, onClose, onDone }) {
+  const [d, setD] = useState(null);
+  const [rows, setRows] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!customer) return;
+    setD(null);
+    api.get(`/customers/${customer.id}/detect-services`)
+      .then(({ data }) => { setD(data); setRows(data.services.map((s) => ({ ...s, pick: s.suggest }))); })
+      .catch((e) => { toast.error(errText(e)); onClose(); });
+  }, [customer]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!customer) return null;
+  const set = (i, patch) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const picked = rows.filter((r) => r.pick && !r.already && r.known_product);
+  const add = async () => {
+    setBusy(true);
+    let ok = 0;
+    for (const r of picked) {
+      try {
+        await api.post(`/customers/${customer.id}/services`, { product_id: r.product_id, price: Number(r.price), period: r.period, existing: true, start_date: r.start_date,
+          platform: r.platform, tenant_id: r.tenant_id, tenant_name: r.tenant_name, note: `Detected from ${r.last_invoice}`, logins: [] });
+        ok += 1;
+      } catch (e) { toast.error(`${r.product_name}: ${errText(e)}`); }
+    }
+    setBusy(false);
+    if (ok) { toast.success(`${ok} service${ok > 1 ? 's' : ''} added — link the logins per service`); onDone(); onClose(); }
+  };
+  return (
+    <Dialog open={!!customer} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-2xl rounded-[28px] p-6 max-h-[92vh] overflow-y-auto">
+        <DialogHeader><DialogTitle className="font-display text-xl">Services from the invoices</DialogTitle>
+          <DialogDescription className="text-zinc-500">{d?.invoice ? <>Based on the latest invoice <b className="text-zinc-800">{d.invoice.number}</b> ({d.invoice.date}) — earlier invoices give how often and since when. Check, adjust, then add.</> : 'Reading the invoices in Odoo…'}</DialogDescription></DialogHeader>
+        {!d ? <div className="h-32 rounded-2xl clara-skel mt-2" /> : rows.length === 0 ? <p className="text-[13px] text-zinc-500 py-4">{d.note || 'No products on the invoices that look like a running service.'}</p> : (
+          <ul className="mt-2 space-y-2" data-testid="detect-rows">
+            {rows.map((r, i) => {
+              const off = r.already || !r.known_product;
+              return (
+                <li key={r.product_id} className={`rounded-2xl bg-zinc-100 px-3 py-2.5 ${off ? 'opacity-60' : ''}`}>
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input type="checkbox" className="accent-[#7380b6] mt-1" checked={!!r.pick && !off} disabled={off} onChange={(e) => set(i, { pick: e.target.checked })} />
+                    <span className="flex-1 min-w-0">
+                      <span className="text-[13px] text-zinc-900 font-medium">{r.product_name}</span>{r.code ? <span className="text-[12px] text-zinc-400"> [{r.code}]</span> : null}
+                      <span className="block text-[11.5px] text-zinc-500">{r.why}{r.already ? ' · already in the services' : ''}{!r.known_product ? ' · not a product you sell in Odoo (sale_ok off), can\'t be added' : ''}</span>
+                    </span>
+                  </label>
+                  {!off && r.pick && (
+                    <div className="grid grid-cols-[1fr_1fr_1.2fr] gap-2 mt-2 pl-6">
+                      <input className={field} type="number" step="0.01" min="0" value={r.price} onChange={(e) => set(i, { price: e.target.value })} title="Price per period" />
+                      <Select value={r.period} onValueChange={(v) => set(i, { period: v, period_guessed: false })}>
+                        <SelectTrigger className={`h-10 rounded-2xl border-0 text-[13px] ${r.period_guessed ? 'bg-amber-500/15' : 'bg-white/60'}`} title={r.period_guessed ? 'Guessed — only one invoice, check this' : ''}><SelectValue /></SelectTrigger>
+                        <SelectContent>{Object.entries(PERIOD).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+                      </Select>
+                      <input className={field} type="date" value={r.start_date} onChange={(e) => set(i, { start_date: e.target.value })} title="Active since" />
+                      {(customer.platforms || []).length > 0 && (
+                        <div className="col-span-3">
+                          <Select value={`${r.platform}|${r.tenant_id}`} onValueChange={(v) => { const p = customer.platforms.find((x) => `${x.platform}|${x.tenant_id}` === v); set(i, { platform: p?.platform || '', tenant_id: p?.tenant_id || '', tenant_name: p?.tenant_name || '' }); }}>
+                            <SelectTrigger className="h-9 rounded-2xl bg-white/60 border-0 text-[12.5px]"><SelectValue placeholder="Platform (optional)" /></SelectTrigger>
+                            <SelectContent><SelectItem value="|">No platform</SelectItem>{customer.platforms.map((p) => <SelectItem key={`${p.platform}|${p.tenant_id}`} value={`${p.platform}|${p.tenant_id}`}>{PLATFORM_LABEL[p.platform]} · {p.tenant_name}</SelectItem>)}</SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                      {r.period_guessed && <p className="col-span-3 text-[11px] text-amber-600">Only on one invoice — the period is a guess, check it.</p>}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="flex justify-end gap-2 mt-3"><button type="button" className={softBtn} onClick={onClose}>Close</button>
+          <button type="button" className={primary} onClick={add} disabled={busy || picked.length === 0} data-testid="detect-add">
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}Add {picked.length || ''} as running services</button></div>
+        <p className="text-[11px] text-zinc-400 mt-1">Added as "customer already has it": no quote, active since the date shown.</p>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function AddService({ customer, onClose, onDone }) {
   const [products, setProducts] = useState([]);
   const [f, setF] = useState(null);
@@ -315,6 +394,7 @@ function Detail({ id }) {
   const [edit, setEdit] = useState(null);
   const [svcFor, setSvcFor] = useState(null);
   const [loginsFor, setLoginsFor] = useState(null);
+  const [detectFor, setDetectFor] = useState(null);
   const load = useCallback(() => api.get(`/customers/${id}`).then(({ data }) => setC(data)).catch((e) => toast.error(errText(e))), [id]);
   useEffect(() => { setC(null); load(); }, [load]);
   if (!c) return <div className={`${card} h-[60vh] clara-skel`} />;
@@ -342,8 +422,9 @@ function Detail({ id }) {
       </div>
       <div className={card}>
         <div className="flex items-center mb-2"><p className="text-[14px] font-semibold text-zinc-900 flex-1">Services</p>
+          {c.odoo_partner_id && <button type="button" className={`${softBtn} mr-2`} onClick={() => setDetectFor(c)} data-testid="service-detect"><Search className="w-4 h-4" />Detect from invoices</button>}
           <button type="button" className={softBtn} onClick={() => setSvcFor(c)} data-testid="service-add"><Plus className="w-4 h-4" />Service</button></div>
-        {(c.services || []).length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No services yet.</p> : (
+        {(c.services || []).length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No services yet.{c.odoo_partner_id ? ' Use "Detect from invoices" to read them from the latest Odoo invoice.' : ''}</p> : (
           <ul className="divide-y divide-zinc-100">
             {c.services.map((s) => (
               <li key={s.id} className="py-3 flex items-center gap-3 flex-wrap">
@@ -384,6 +465,7 @@ function Detail({ id }) {
       <CustomerForm value={edit} onClose={() => setEdit(null)} onSaved={load} />
       <AddService customer={svcFor} onClose={() => setSvcFor(null)} onDone={load} />
       <LoginsDialog customer={c} service={loginsFor} onClose={() => setLoginsFor(null)} onDone={load} />
+      <DetectServices customer={detectFor} onClose={() => setDetectFor(null)} onDone={load} />
       <button type="button" className="hidden" onClick={() => navigate('/customers')} />
     </div>
   );

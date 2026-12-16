@@ -1613,3 +1613,63 @@ def test_odoo_history_and_existing_or_quoted_services(monkeypatch):
     _a.run(quotes.follow_all())
     svc = {x["id"]: x for x in c.get(f"/api/customers/{cust['id']}").json()["services"]}
     assert svc[s2["id"]]["status"] == "active" and svc[s1["id"]]["status"] == "active"
+
+
+def test_detect_services_from_latest_invoice(monkeypatch):
+    """The latest invoice says which services run; earlier invoices give the period and the start date."""
+    import odoo
+    c = setup_owner()
+    inv = [(901, "INV/2026/0003", "2026-10-01"), (902, "INV/2026/0007", "2026-07-01"), (903, "INV/2026/0001", "2026-04-01"), (904, "INV/2025/0099", "2025-03-15")]
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "product.product":
+            return [{"id": 5, "display_name": "Clara Site", "list_price": 120, "type": "service", "active": True},
+                    {"id": 6, "display_name": "Domeinnaam .be", "list_price": 15, "type": "service", "active": True},
+                    {"id": 7, "display_name": "Installatie", "list_price": 300, "type": "service", "active": True}]
+        if model == "account.move" and meth == "search_read":
+            return [{"id": i, "name": n, "partner_id": [41, "GRK"], "commercial_partner_id": [41, "GRK"], "invoice_date": d, "amount_total": 100,
+                     "amount_residual": 0, "payment_state": "paid", "move_type": "out_invoice", "currency_id": [1, "EUR"]} for i, n, d in inv]
+        if model == "account.move.line":
+            assert ["display_type", "=", "product"] in a[0]
+            return [{"move_id": [901, "x"], "product_id": [5, "Clara Site"], "name": "Clara Site", "quantity": 1, "price_unit": 120, "discount": 0},
+                    {"move_id": [902, "x"], "product_id": [5, "Clara Site"], "name": "Clara Site", "quantity": 1, "price_unit": 110, "discount": 0},
+                    {"move_id": [903, "x"], "product_id": [5, "Clara Site"], "name": "Clara Site", "quantity": 1, "price_unit": 110, "discount": 0},
+                    {"move_id": [901, "x"], "product_id": [8, "Iets onbekends"], "name": "x", "quantity": 1, "price_unit": 5, "discount": 0},
+                    {"move_id": [904, "x"], "product_id": [6, "Domeinnaam .be"], "name": "Domeinnaam .be — jaar", "quantity": 2, "price_unit": 15, "discount": 10},
+                    {"move_id": [903, "x"], "product_id": [7, "Installatie"], "name": "Installatie", "quantity": 1, "price_unit": 300, "discount": 0}]
+        if model == "sale.order":
+            return []
+        if model in ("res.partner", "res.country"):
+            return [] if meth == "search_read" else [{"id": a[0][0], "name": "GRK"}]
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
+    cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
+    c.post("/api/odoo/sync")
+    r = c.get(f"/api/customers/{cust['id']}/detect-services").json()
+    assert r["invoice"]["number"] == "INV/2026/0003"
+    got = {x["product_id"]: x for x in r["services"]}
+    assert set(got) == {5, 8}                       # 6: once, >1 year ago · 7: once, not on the latest invoice
+    clara = got[5]
+    assert clara["period"] == "quarterly" and not clara["period_guessed"] and clara["start_date"] == "2026-04-01"
+    assert clara["price"] == 120 and clara["suggest"] and clara["on_latest"] and clara["invoices"] == 3
+    assert not got[8]["known_product"] and not got[8]["suggest"]
+    # confirm it → it runs since its first invoice; detecting again shows it as already there
+    s = c.post(f"/api/customers/{cust['id']}/services", json={"product_id": 5, "price": 120, "period": "quarterly", "existing": True, "start_date": "2026-04-01"}).json()
+    assert s["status"] == "active" and s["since"].startswith("2026-04-01")
+    again = {x["product_id"]: x for x in c.get(f"/api/customers/{cust['id']}/detect-services").json()["services"]}
+    assert again[5]["already"] and not again[5]["suggest"]
+
+
+def test_detect_period_helpers():
+    import detect
+    from datetime import date
+    assert detect._period_from_gaps([date(2026, 1, 1), date(2026, 2, 1), date(2026, 3, 3)]) == "monthly"
+    assert detect._period_from_gaps([date(2024, 1, 1), date(2025, 1, 3)]) == "yearly"
+    assert detect._period_from_gaps([date(2026, 1, 1)]) is None
+    assert detect._period_from_text("Hosting — per maand") == "monthly"
+    assert detect._period_from_text("Domeinnaam jaarlijks") == "yearly"
+    assert detect._period_from_text("Installatie") is None
