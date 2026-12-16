@@ -1463,3 +1463,67 @@ def test_invoice_detail_lines_payments_and_pdf(monkeypatch):
     r = c.get("/api/invoices/501/pdf")
     assert r.status_code == 200 and r.content == pdf and r.headers["content-type"] == "application/pdf"
     assert c.get("/api/invoices/999").status_code == 404                  # only invoices Noxdock knows
+
+
+def test_odoo_contacts_tickets_and_platform_accounts(monkeypatch):
+    import asyncio as _a
+    import odoo
+    import contacts
+    import tickets as T
+    c = setup_owner()
+    add_platform(c, "clara", "https://clr.koodh.com")
+    add_platform(c, "vdc", "https://vdc.koodh.com")
+    made = {}
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "res.partner" and meth == "search_read" and a[0] == [["email", "!=", False]]:
+            return [{"id": 41, "name": "Radio GRK vzw", "email": "info@grk.fm", "is_company": True, "commercial_partner_id": [41, "Radio GRK vzw"]},
+                    {"id": 42, "name": "Jan Peeters", "email": "Jan@grk.fm", "is_company": False, "function": "Programmaleider",
+                     "commercial_partner_id": [41, "Radio GRK vzw"], "parent_id": [41, "Radio GRK vzw"]}]
+        if model == "res.partner" and meth == "read":
+            return [{"id": a[0][0], "name": "Radio GRK vzw"}]
+        if model == "res.partner" and meth == "create":
+            made.update(a[0]); return 77
+        if model == "res.partner" and meth == "search_read":
+            return []
+        if model in ("product.product", "account.move", "res.country"):
+            return []
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+
+    async def fake_ask(p, emails):
+        if p["id"] == "clara":
+            return [{"email": "jan@grk.fm", "name": "Jan", "tenants": [{"tenant_id": "site-grk", "tenant_name": "GRK", "role": "admin"}]}]
+        raise RuntimeError("vdc: HTTP 404")
+    monkeypatch.setattr(contacts, "_ask", fake_ask)
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
+    cust = c.post("/api/customers", json={"name": "Radio GRK vzw", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
+    r = c.post("/api/odoo/sync").json()
+    assert r["people"] == 2
+    found = c.get("/api/contacts", params={"q": "jan grk"}).json()["contacts"]
+    assert [x["name"] for x in found] == ["Jan Peeters"] and found[0]["customer"]["id"] == cust["id"]
+    # the customer's people with their Clara account and site; VDC down is reported, not fatal
+    ppl = c.get(f"/api/customers/{cust['id']}/people").json()
+    jan = [p for p in ppl["people"] if p["email"] == "jan@grk.fm"][0]
+    assert jan["accounts"] == [{"platform": "clara", "tenant_id": "site-grk", "tenant_name": "GRK", "role": "admin"}] and "vdc" in ppl["error"]
+    cu = c.get(f"/api/customers/{cust['id']}").json()
+    assert {"platform": "clara", "tenant_id": "site-grk", "tenant_name": "GRK", "auto": True} in cu["platforms"]
+    # a ticket from a known contact: the contact shows; from an unknown address: a proposal (nothing is made by itself)
+    staff = _a.run(core.db().staff.find_one({}))
+    t1 = _a.run(T.create_ticket(subject="Stream valt weg", text="x", by=staff, customer={"name": "Jan", "email": "jan@grk.fm"}))
+    t2 = _a.run(T.create_ticket(subject="Vraag", text="x", by=staff, customer={"name": "Els Vos", "email": "els@grk.fm"}))
+    k1 = c.get(f"/api/tickets/{t1['id']}/contact").json()
+    assert k1["contact"]["name"] == "Jan Peeters" and k1["contact"]["customer"]["id"] == cust["id"] and k1["suggest"] is None
+    k2 = c.get(f"/api/tickets/{t2['id']}/contact").json()
+    assert k2["contact"] is None and k2["suggest"]["email"] == "els@grk.fm" and k2["suggest"]["customer"]["id"] == cust["id"]
+    assert not made
+    r = c.post("/api/contacts", json={"name": "Els Vos", "email": "els@grk.fm", "customer_id": cust["id"]})
+    assert r.status_code == 200 and made["parent_id"] == 41 and made["email"] == "els@grk.fm"
+    assert c.post("/api/contacts", json={"name": "Els", "email": "ELS@grk.fm", "customer_id": cust["id"]}).status_code == 409
+    assert c.get(f"/api/tickets/{t2['id']}/contact").json()["contact"]["odoo_id"] == 77
+    # pick another contact by hand: the ticket follows that contact's customer
+    r = c.put(f"/api/tickets/{t1['id']}/contact", json={"odoo_id": 77}).json()
+    assert r["contact"]["name"] == "Els Vos" and r["account"]["id"] == cust["id"]

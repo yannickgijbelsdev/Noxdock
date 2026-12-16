@@ -11,6 +11,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
 import { CategoryPill, NewTaskDialog, TaskRow } from './TasksPage';
 import AccountCard from '../components/AccountCard';
+import ContactCard from '../components/ContactCard';
 import TemplatePicker from '../components/TemplatePicker';
 import {
   Search, Ticket, Plus, Send, Paperclip, NotePencil, ExternalLink, ShieldCheck, ShieldOff, Globe, User, Loader2, History, X, Phone, MessageCircle, Server, Mail,
@@ -248,6 +249,7 @@ export function TicketDetail({ id, onChanged }) {
       </div>
 
       <div className="space-y-5">
+        <ContactCard ticket={t} onChanged={load} />
         <AccountCard ticket={t} onChanged={load} />
         <div className={card}>
           <p className="text-[12px] font-medium text-zinc-400 mb-2">Category</p>

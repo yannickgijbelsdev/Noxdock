@@ -186,6 +186,43 @@ function AddService({ customer, onClose, onDone }) {
   );
 }
 
+function People({ customer, onLinked }) {
+  const [d, setD] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api.get(`/customers/${customer.id}/people`).then(({ data }) => setD(data)).catch(() => setD({ people: [], other_accounts: [] })), [customer.id]);
+  useEffect(() => { setD(null); load(); }, [load]);
+  const relink = async () => {
+    setBusy(true);
+    try { const { data } = await api.post(`/customers/${customer.id}/link-platforms`); toast.success(`${data.accounts || 0} accounts found on Clara, Campaigns and VDC${data.added ? ` · ${data.added} site(s) linked` : ''}`); load(); onLinked?.(); }
+    catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className={card} data-testid="customer-people">
+      <div className="flex items-center mb-1">
+        <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 flex-1">People<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
+        <button type="button" className={softBtn} onClick={relink} disabled={busy} data-testid="people-relink">{busy ? 'Checking…' : 'Check Clara, Campaigns, VDC'}</button>
+      </div>
+      <p className="text-[12px] text-zinc-500 mb-2">The Odoo contacts of {customer.name} and their accounts on Clara, Clara Campaigns and VDC.{d?.checked_at ? ` Checked ${ago(d.checked_at)}.` : ''}{d?.error ? ` Not reachable: ${d.error}` : ''}</p>
+      {!d ? <div className="h-16 rounded-2xl clara-skel" /> : d.people.length === 0 ? <p className="text-[13px] text-zinc-400 py-2">No Odoo contacts with an e-mail address yet.</p> : (
+        <ul className="divide-y divide-zinc-100">
+          {d.people.map((p) => (
+            <li key={p.odoo_id} className="py-2.5 flex items-start gap-3 flex-wrap">
+              <div className="flex-1 min-w-[180px]">
+                <p className="text-[13.5px] text-zinc-900">{p.name}{p.is_company ? <span className="text-[11.5px] text-zinc-400"> · company</span> : p.function ? <span className="text-[11.5px] text-zinc-400"> · {p.function}</span> : null}</p>
+                <p className="text-[12px] text-zinc-500">{p.email}{p.phone ? ` · ${p.phone}` : ''}</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 justify-end">
+                {p.accounts.length === 0 ? <span className="text-[11.5px] text-zinc-400">No platform account</span>
+                  : p.accounts.map((a, i) => <PlatformPill key={i} platform={a.platform} name={`${a.tenant_name || a.tenant_id}${a.role ? ` · ${a.role}` : ''}`} />)}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Detail({ id }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -239,6 +276,7 @@ function Detail({ id }) {
           </ul>
         )}
       </div>
+      <People customer={c} onLinked={load} />
       <Quotes customerId={c.id} customer={c} />
       <Conversation customer={c} />
       <div className="grid lg:grid-cols-2 gap-5">

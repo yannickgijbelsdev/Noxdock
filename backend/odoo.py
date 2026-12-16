@@ -254,6 +254,12 @@ async def sync_once() -> dict:
             logger.warning("odoo customers: %s", e)
             out["customers"] = None
         import accounts
+        import contacts
+        try:
+            out["people"] = await contacts.sync_mirror(s)
+        except Exception as e:  # noqa: BLE001 — the people mirror is extra; never block invoices
+            logger.warning("odoo people: %s", e)
+            out["people"] = None
         try:
             out["contacts"] = await accounts.sync_contacts(s)
         except Exception as e:  # noqa: BLE001 — contact persons are extra; never block invoices and payment rules
@@ -262,6 +268,11 @@ async def sync_once() -> dict:
         out["invoices"] = await sync_invoices(s)
         out["actions"] = await apply_rules()
         out["linked"] = await accounts.link_open()
+        try:
+            out["platforms"] = await contacts.link_all()
+        except Exception as e:  # noqa: BLE001 — Clara/Campaigns/VDC unreachable: try again next round
+            logger.warning("platform accounts: %s", e)
+            out["platforms"] = None
     except OdooError as e:
         err = str(e)
         if "refused" in err:
