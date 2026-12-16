@@ -162,6 +162,8 @@ async def reset_2fa(staff_id: str, request: Request):
         raise HTTPException(404, "Not found")
     if C.is_manager(target) and not C.is_manager(admin):
         raise HTTPException(403, "Only the Manager can reset the Manager's 2FA")
+    if target.get("role") == "owner" and admin.get("role") != "owner":
+        raise HTTPException(403, "Only an owner can reset an owner's 2FA")
     await C.db().staff.update_one({"id": staff_id}, {"$set": {"totp_enabled": False}, "$unset": {"totp_secret": "", "totp_pending": ""}})
     await C.db().sessions.update_many({"staff_id": staff_id}, {"$set": {"active": False}})
     await C.audit(admin, "staff.2fa_reset", target["email"])

@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -36,6 +37,14 @@ def sign_in(c, email, password):
     else:
         assert c.post("/api/auth/mfa", json={"token": r["mfa_token"], "code": pyotp.TOTP(c._totp).now()}).status_code == 200
     return c
+
+
+@contextmanager
+def cust_ws(c, token):
+    """The widget's socket: the token is the first message, never part of the URL."""
+    with c.websocket_connect("/api/widget/ws") as w:
+        w.send_text(json.dumps({"t": "auth", "token": token}))
+        yield w
 
 
 def add_platform(c, pid="clara", url="https://clr.koodh.com"):
@@ -158,7 +167,7 @@ def test_live_chat_rings_available_staff_and_first_accept_wins():
     w = widget(cust_token(secret))
     with staff_ws(c) as sws:
         assert json.loads(sws.receive_text())["t"] == "queue"
-        with c.websocket_connect(f"/api/widget/ws?token={cust_token(secret)}") as cws:
+        with cust_ws(c, cust_token(secret)) as cws:
             hello = json.loads(cws.receive_text())
             assert hello["t"] == "hello" and hello["available"]["chat"] is True
             cws.send_text(json.dumps({"t": "chat.start", "text": "Hallo, mijn site is traag"}))
@@ -182,7 +191,7 @@ def test_chat_without_available_staff_becomes_a_ticket():
     c = setup_owner()
     secret = add_platform(c)
     w = widget(cust_token(secret))
-    with c.websocket_connect(f"/api/widget/ws?token={cust_token(secret)}") as cws:
+    with cust_ws(c, cust_token(secret)) as cws:
         _until(cws, "hello")
         cws.send_text(json.dumps({"t": "chat.start", "text": "Iemand daar?"}))
         msg = _until(cws, "chat.no_agent")
@@ -195,7 +204,7 @@ def test_browser_call_signalling_only_between_the_two_parties():
     secret = add_platform(c)
     c.put("/api/me/presence", json={"status": "online", "calls": True})
     w = widget(cust_token(secret))
-    with staff_ws(c) as sws, c.websocket_connect(f"/api/widget/ws?token={cust_token(secret)}") as cws:
+    with staff_ws(c) as sws, cust_ws(c, cust_token(secret)) as cws:
         _until(sws, "queue"); _until(cws, "hello")
         cws.send_text(json.dumps({"t": "call.start"}))
         call_id = _until(sws, "call.ringing")["call"]["id"]
@@ -207,7 +216,7 @@ def test_browser_call_signalling_only_between_the_two_parties():
         sws.send_text(json.dumps({"t": "call.signal", "call_id": call_id, "data": {"type": "answer", "sdp": "v=0"}}))
         assert _until(cws, "call.signal")["data"]["type"] == "answer"
         # a different customer cannot inject signals into this call
-        with c.websocket_connect(f"/api/widget/ws?token={cust_token(secret, sub='u9')}") as ows:
+        with cust_ws(c, cust_token(secret, sub='u9')) as ows:
             _until(ows, "hello")
             ows.send_text(json.dumps({"t": "call.signal", "call_id": call_id, "data": {"type": "offer", "sdp": "evil"}}))
         cws.send_text(json.dumps({"t": "call.end", "call_id": call_id}))
@@ -1762,3 +1771,149 @@ def test_page_refresh_syncs_odoo_at_most_once_a_minute(monkeypatch):
     import fastapi.testclient as ftc
     anon = ftc.TestClient(c.app)
     assert anon.post("/api/odoo/refresh").status_code in (401, 403)
+
+
+def test_sender_check_reads_authentication_results():
+    import mail
+
+    def m(sender, *results):
+        return {"from": {"emailAddress": {"address": sender}}, "internetMessageHeaders": [{"name": "Authentication-Results", "value": r} for r in results]}
+    ok = "spf=pass (sender IP is 1.2.3.4) smtp.mailfrom=grk.fm; dkim=pass (signature was verified) header.d=grk.fm;dmarc=pass action=none header.from=grk.fm;compauth=pass reason=100"
+    assert mail.sender_check(m("info@grk.fm", ok))["verdict"] == "pass"
+    spoof = "spf=pass smtp.mailfrom=evil.example; dkim=pass header.d=evil.example; dmarc=fail action=quarantine header.from=grk.fm;compauth=fail reason=000"
+    assert mail.sender_check(m("info@grk.fm", spoof))["verdict"] == "fail"
+    # no DMARC record on the From domain: SPF/DKIM passing for another domain proves nothing
+    nodmarc = "spf=pass smtp.mailfrom=evil.example; dkim=pass header.d=evil.example; dmarc=none action=none header.from=grk.fm"
+    assert mail.sender_check(m("info@grk.fm", nodmarc))["verdict"] == "unknown"
+    aligned = "spf=pass smtp.mailfrom=bounce.grk.fm; dkim=none; dmarc=none action=none header.from=grk.fm"
+    assert mail.sender_check(m("info@grk.fm", aligned))["verdict"] == "pass"
+    assert mail.sender_check(m("info@grk.fm"))["verdict"] == "unknown"
+
+
+def test_unverified_mail_is_not_linked_to_a_customer(monkeypatch):
+    import asyncio as _a
+    import mail
+    c = setup_owner()
+    cust = c.post("/api/customers", json={"name": "Radio GRK", "email": "info@grk.fm"}).json()
+    s = {"mailboxes": [{"address": "info@koodh.com", "enabled": True}]}
+
+    async def graph(*a, **k):
+        return {}
+    monkeypatch.setattr(mail, "graph", graph)
+    base = {"subject": "Wijzig het e-mailadres van mijn account", "body": {"content": "Graag naar hacker@evil.example"}, "conversationId": "conv-1",
+            "from": {"emailAddress": {"address": "info@grk.fm", "name": "GRK"}}, "hasAttachments": False}
+    spoof = {**base, "id": "m1", "internetMessageId": "<m1>", "internetMessageHeaders": [{"name": "Authentication-Results",
+             "value": "spf=fail smtp.mailfrom=grk.fm; dkim=none; dmarc=fail action=none header.from=grk.fm;compauth=fail reason=000"}]}
+    tid = _a.run(mail.import_message(s, s["mailboxes"][0], spoof, {"info@koodh.com"}))
+    t = c.get(f"/api/tickets/{tid}").json()
+    t = t.get("ticket", t)
+    assert t["account"] is None and t["sender_unverified"]
+    assert c.get(f"/api/tickets/{tid}/contact").json()["contact"] is None
+    import accounts
+    _a.run(accounts.link_open())
+    t2 = c.get(f"/api/tickets/{tid}").json()
+    assert t2.get("ticket", t2)["account"] is None                # the background linking leaves it alone too
+    r = c.post(f"/api/tickets/{tid}/sender-verified").json()       # a colleague checked by phone
+    assert r["account"]["id"] == cust["id"]
+    ok = {**base, "id": "m2", "internetMessageId": "<m2>", "conversationId": "conv-2", "internetMessageHeaders": [{"name": "Authentication-Results",
+          "value": "spf=pass smtp.mailfrom=grk.fm; dkim=pass header.d=grk.fm; dmarc=pass action=none header.from=grk.fm"}]}
+    tid2 = _a.run(mail.import_message(s, s["mailboxes"][0], ok, {"info@koodh.com"}))
+    t3 = c.get(f"/api/tickets/{tid2}").json()
+    assert t3.get("ticket", t3)["account"]["id"] == cust["id"]
+
+
+def test_agent_only_trusts_reading_verbs_at_the_start():
+    import asyncio as _a
+    import agent
+    import core
+    for name in ("set_status", "update_status", "delete_list", "reset_info", "check_and_fix"):
+        assert not agent.READ_ONLY.search(name), name
+    for name in ("get_status", "list_sites", "search_content", "read_article"):
+        assert agent.READ_ONLY.search(name), name
+    _a.run(core.db().connectors.insert_one({"id": "k1", "tools": [{"name": "set_status", "policy": "auto"}, {"name": "get_user", "policy": "auto"},
+                                                                   {"name": "publish_article", "policy": "auto"}]}))
+    assert _a.run(agent.review_policies()) == 1
+    tools = {x["name"]: x for x in _a.run(core.db().connectors.find_one({"id": "k1"}))["tools"]}
+    assert tools["set_status"]["policy"] == "ask" and tools["set_status"]["new"]
+    assert tools["get_user"]["policy"] == "auto" and tools["publish_article"]["policy"] == "auto"   # a Manager's own choice stays
+    assert _a.run(agent.review_policies()) == 0                                                    # only once
+
+
+def test_host_header_cannot_open_the_vpn_gate():
+    c = TestClient(server.app, base_url="https://testserver")
+    for host in ("testserver/api/health?", "testserver/api/widget?", "x/api/integrations/ping#"):
+        r = c.get("/api/auth/me", headers={"Host": host})
+        assert r.status_code == 403 and "VPN" in r.json()["detail"], host
+        assert c.post("/api/odoo/refresh", headers={"Host": host}).status_code == 403
+
+
+def _invite(owner, email, role):
+    inv = owner.post("/api/staff/invite", json={"email": email, "name": email.split("@")[0].title(), "role": role}).json()
+    tok = inv["invite_url"].rsplit("/", 1)[1]
+    assert staff_client().post("/api/staff/invite/accept", json={"token": tok, "password": "Nog-Een-Sterk-1"}).status_code == 200
+    return sign_in(staff_client(), email, "Nog-Een-Sterk-1")
+
+
+def test_only_an_owner_resets_an_owners_2fa():
+    owner = setup_owner()
+    other_owner = _invite(owner, "chiel@koodh.com", "owner")
+    admin = _invite(owner, "lien@koodh.com", "admin")
+    ids = {s["email"]: s["id"] for s in owner.get("/api/staff").json()["staff"]}
+    assert admin.post(f"/api/staff/{ids['chiel@koodh.com']}/reset-2fa").status_code == 403
+    assert other_owner.get("/api/auth/me").status_code == 200                        # still signed in
+    assert owner.post(f"/api/staff/{ids['chiel@koodh.com']}/reset-2fa").status_code == 200
+
+
+def test_login_limits_ignore_spoofed_ip_headers():
+    setup_owner()
+    c = staff_client()
+    codes = [c.post("/api/auth/login", json={"email": "yannick@koodh.com", "password": "fout"}, headers={"X-Real-IP": f"10.9.9.{i}"}).status_code
+             for i in range(10)]
+    assert codes[:8] == [401] * 8 and codes[8:] == [429, 429]                         # X-Real-IP doesn't give a fresh limit
+    # from many real addresses at once: the account itself locks after 20 wrong tries
+    codes = [c.post("/api/auth/login", json={"email": "yannick@koodh.com", "password": "fout"}, headers={"X-Forwarded-For": f"10.8.{i}.1"}).status_code
+             for i in range(14)]
+    assert 429 in codes and "account" in c.post("/api/auth/login", json={"email": "yannick@koodh.com", "password": "fout"},
+                                                headers={"X-Forwarded-For": "10.7.7.7"}).json()["detail"]
+
+
+def test_widget_socket_needs_the_token_as_first_message():
+    from starlette.websockets import WebSocketDisconnect
+    c = setup_owner()
+    secret = add_platform(c)
+    for url in (f"/api/widget/ws?token={cust_token(secret)}",):     # the old way: token in the URL → refused
+        with c.websocket_connect(url) as w:
+            w.send_text(json.dumps({"t": "ping"}))
+            try:
+                w.receive_text()
+                assert False, "should have been closed"
+            except WebSocketDisconnect as e:
+                assert e.code == 4401
+    with cust_ws(c, cust_token(secret)) as w:
+        assert json.loads(w.receive_text())["t"] == "hello"
+
+
+def test_unicode_file_names_download():
+    import asyncio as _a
+    import files
+    meta = _a.run(files.save_bytes(b"%PDF-1.4 test", "Factuur €50 ✅\r\nX-Evil: 1.pdf", "application/pdf", {"kind": "staff", "id": "x"}))
+    r = _a.run(files.file_response(meta["id"]))
+    cd = r.headers["content-disposition"]
+    assert "\r" not in cd and "\n" not in cd and "X-Evil: 1" not in r.headers
+    assert "filename*=UTF-8''Factuur%20%E2%82%AC50%20%E2%9C%85X-Evil%3A%201.pdf" in cd
+
+
+def test_widget_upload_and_reply_limits(monkeypatch):
+    import widget as wmod
+    c = setup_owner()
+    secret = add_platform(c)
+    w = widget(cust_token(secret))
+    monkeypatch.setattr(wmod, "MAX_UPLOADS_HOUR", 2)
+    for i in range(2):
+        assert w.post("/api/widget/files", files={"file": (f"a{i}.png", b"\x89PNG....", "image/png")}).status_code == 200
+    assert w.post("/api/widget/files", files={"file": ("a3.png", b"\x89PNG....", "image/png")}).status_code == 429
+    t = w.post("/api/widget/tickets", json={"subject": "Hulp", "text": "Mijn site is traag"}).json()
+    tid = t.get("id") or t["ticket"]["id"]
+    monkeypatch.setattr(wmod, "MAX_REPLIES_HOUR", 3)
+    codes = [w.post(f"/api/widget/tickets/{tid}/messages", json={"text": f"nog iets {i}"}).status_code for i in range(4)]
+    assert codes == [200, 200, 429, 429]          # the opening message counts too

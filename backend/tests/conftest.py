@@ -36,4 +36,6 @@ def fresh_db():
     core.set_db(core.client[f"t_{os.urandom(4).hex()}"])
     from realtime import hub
     hub.staff.clear(); hub.customers.clear()
+    import auth_routes
+    auth_routes._attempts.clear()
     yield

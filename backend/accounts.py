@@ -86,7 +86,7 @@ async def link_open() -> int:
     """Tickets, chats and calls that came in before their customer existed (or before a contact was added)."""
     n = 0
     for coll in ("tickets", "chats", "calls"):
-        q = {"account": None} if coll != "tickets" else {"account": None, "status": {"$in": ["open", "in_progress", "waiting"]}}
+        q = {"account": None} if coll != "tickets" else {"account": None, "status": {"$in": ["open", "in_progress", "waiting"]}, "sender_unverified": {"$ne": True}}
         for x in await C.db()[coll].find(q, {"_id": 0, "id": 1, "platform": 1, "tenant_id": 1, "customer_email": 1}).to_list(2000):
             a = await match(platform=x.get("platform", ""), tenant_id=x.get("tenant_id", ""), email=x.get("customer_email", ""))
             if a:

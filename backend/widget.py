@@ -18,6 +18,9 @@ from files import file_response, save_upload
 from realtime import hub, ring_settings
 
 router = APIRouter(prefix="/api/widget", tags=["widget"])
+MAX_REPLIES_HOUR = 60                        # per customer: messages on tickets
+MAX_UPLOADS_HOUR = 30                        # per customer: files
+MAX_UPLOAD_BYTES_DAY = 300 * 1024 * 1024     # per customer: bytes uploaded in 24 hours
 
 
 async def customer(request: Request) -> dict:
@@ -105,6 +108,11 @@ async def reply(tid: str, body: Reply, request: Request):
     t = await _own(c, tid)
     if t["status"] == "closed":
         raise HTTPException(400, "This ticket is closed — open a new one")
+    since = C.iso(C.now() - timedelta(hours=1))
+    mine = await C.db().tickets.aggregate([{"$match": _mine(c)}, {"$unwind": "$messages"},
+                                           {"$match": {"messages.by_kind": "customer", "messages.at": {"$gt": since}}}, {"$count": "n"}]).to_list(1)
+    if (mine[0]["n"] if mine else 0) >= MAX_REPLIES_HOUR:
+        raise HTTPException(429, "You sent many messages in the last hour — try again a bit later")
     files = await T._own_files(body.attachments, _key(c))
     if not body.text.strip() and not files:
         raise HTTPException(400, "Write a message or attach a file")
@@ -123,7 +131,15 @@ async def mark_solved(tid: str, request: Request):
 @router.post("/files")
 async def upload(request: Request, file: UploadFile = File(...)):
     c = await customer(request)
-    return await save_upload(file, {**c, "id": _key(c)})
+    key = _key(c)
+    hour = await C.db().files.count_documents({"by_id": key, "by_kind": "customer", "at": {"$gt": C.iso(C.now() - timedelta(hours=1))}})
+    if hour >= MAX_UPLOADS_HOUR:
+        raise HTTPException(429, "You uploaded many files in the last hour — try again later")
+    day = await C.db().files.aggregate([{"$match": {"by_id": key, "by_kind": "customer", "at": {"$gt": C.iso(C.now() - timedelta(days=1))}}},
+                                        {"$group": {"_id": None, "b": {"$sum": "$size"}}}]).to_list(1)
+    if (day[0]["b"] if day else 0) >= MAX_UPLOAD_BYTES_DAY:
+        raise HTTPException(429, "You reached today's upload limit — try again tomorrow, or send a link")
+    return await save_upload(file, {**c, "id": key})
 
 
 @router.get("/files/{fid}")

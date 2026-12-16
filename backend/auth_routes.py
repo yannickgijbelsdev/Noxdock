@@ -22,24 +22,33 @@ import core as C
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
-_attempts: dict = defaultdict(deque)   # (email, ip) → timestamps of failed tries
-MAX_FAILS, WINDOW = 8, 15 * 60
+_attempts: dict = defaultdict(deque)   # (account, ip) → timestamps of failed tries (fast, per process)
+MAX_FAILS, WINDOW = 8, 15 * 60         # per account and address
+ACCOUNT_FAILS = 20                     # per account from any address — stored, so it survives restarts and IP hopping
 
 
 def _ip(request: Request) -> str:
-    return (request.headers.get("x-real-ip") or (request.client.host if request.client else "") or "")[:64]
+    """The address Traefik saw (first X-Forwarded-For hop; Traefik drops what clients send themselves).
+    Never X-Real-IP: a client can set that header and get a fresh limit on every try."""
+    import zerotier
+    return zerotier.client_ip(request.headers, request.client.host if request.client else "")[:64]
 
 
-def _throttle(key: tuple):
+async def _throttle(key: tuple):
     q = _attempts[key]
     while q and q[0] < time.time() - WINDOW:
         q.popleft()
     if len(q) >= MAX_FAILS:
         raise HTTPException(429, "Too many attempts — wait 15 minutes")
+    since = time.time() - WINDOW
+    if await C.db().login_fails.count_documents({"account": key[0], "at": {"$gte": since}}) >= ACCOUNT_FAILS:
+        raise HTTPException(429, "Too many wrong attempts on this account — wait 15 minutes")
 
 
-def _fail(key: tuple):
+async def _fail(key: tuple):
     _attempts[key].append(time.time())
+    await C.db().login_fails.insert_one({"account": key[0], "ip": key[1], "at": time.time()})
+    await C.db().login_fails.delete_many({"at": {"$lt": time.time() - 2 * WINDOW}})
 
 
 def hash_password(pw: str) -> str:
@@ -75,9 +84,9 @@ async def setup_first_owner(body: SetupIn, request: Request):
     if await C.db().staff.count_documents({}) > 0:
         raise HTTPException(409, "Noxdock is already set up")
     key = ("setup", _ip(request))
-    _throttle(key)
+    await _throttle(key)
     if not C.env("SETUP_TOKEN") or not C.same(body.token, C.env("SETUP_TOKEN")):
-        _fail(key)
+        await _fail(key)
         raise HTTPException(403, "Wrong setup token")
     if C.MANAGER_EMAIL and body.email.strip().lower() != C.MANAGER_EMAIL:
         raise HTTPException(400, f"The first account is the Manager account: {C.MANAGER_EMAIL}")
@@ -98,10 +107,10 @@ class LoginIn(BaseModel):
 async def login(body: LoginIn, request: Request):
     email = body.email.strip().lower()
     key = (email, _ip(request))
-    _throttle(key)
+    await _throttle(key)
     staff = await C.db().staff.find_one({"email": email})
     if not staff or staff.get("disabled") or not check_password(body.password, staff.get("password_hash", "")):
-        _fail(key)
+        await _fail(key)
         raise HTTPException(401, "Wrong email or password")
     mfa = C.make_jwt({"typ": "mfa", "sub": staff["id"]}, 5)
     return {"mfa_token": mfa, "setup_required": not staff.get("totp_enabled")}
@@ -147,10 +156,10 @@ class MfaIn(BaseModel):
 async def mfa_enable(body: MfaIn, request: Request, response: Response):
     staff = await _staff_for_mfa(body.token)
     key = (staff["email"], _ip(request))
-    _throttle(key)
+    await _throttle(key)
     secret = C.decrypt(staff.get("totp_pending", ""))
     if not secret or not pyotp.TOTP(secret).verify(body.code.strip(), valid_window=1):
-        _fail(key)
+        await _fail(key)
         raise HTTPException(401, "Wrong code")
     await C.db().staff.update_one({"id": staff["id"]}, {"$set": {"totp_secret": C.encrypt(secret), "totp_enabled": True},
                                                         "$unset": {"totp_pending": ""}})
@@ -162,11 +171,11 @@ async def mfa_enable(body: MfaIn, request: Request, response: Response):
 async def mfa_verify(body: MfaIn, request: Request, response: Response):
     staff = await _staff_for_mfa(body.token)
     key = (staff["email"], _ip(request))
-    _throttle(key)
+    await _throttle(key)
     secret = C.decrypt(staff.get("totp_secret", ""))
     code = body.code.strip()
     if not secret or not pyotp.TOTP(secret).verify(code, valid_window=1) or staff.get("last_totp") == code:
-        _fail(key)
+        await _fail(key)
         raise HTTPException(401, "Wrong code")
     await C.db().staff.update_one({"id": staff["id"]}, {"$set": {"last_totp": code}})  # a code works once
     return await _start_session(staff, request, response)

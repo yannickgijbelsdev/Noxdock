@@ -51,11 +51,13 @@ export default function WidgetPage() {
   useEffect(() => {
     if (!token) return undefined;
     const base = (API || window.location.origin).replace(/^http/, 'ws');
-    const sock = new WebSocket(`${base}/api/widget/ws?token=${encodeURIComponent(token)}`);
+    const sock = new WebSocket(`${base}/api/widget/ws`);   // the token goes in the first message, never in the URL (logs)
     ws.current = sock;
+    sock.onopen = () => sock.send(JSON.stringify({ t: 'auth', token }));
     sock.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === 'hello' && m.chat) setChat(m.chat);
+      if (m.t === 'chat.slow') setChat((c) => c && { ...c, note: m.text });
       if (m.t === 'chat.state') setChat(m.chat);
       if (m.t === 'chat.accepted') setChat((c) => c && { ...c, status: 'active', agent: m.agent });
       if (m.t === 'chat.msg') setChat((c) => c && { ...c, messages: [...(c.messages || []).filter((x) => x.id !== m.message.id), m.message] });
@@ -189,6 +191,7 @@ function ChatView({ chat, send, onTicket }) {
   return (
     <div className="flex flex-col h-full">
       <p className="text-[12px] text-zinc-500 mb-3">{chat.status === 'waiting' ? 'Looking for a colleague…' : live ? `You are chatting with ${chat.agent || chat.agent_name || 'Koodh Support'}` : chat.status === 'missed' ? (chat.note || 'Nobody could answer.') : 'The chat has ended.'}</p>
+      {live && chat.note && <p className="text-[12px] text-amber-600 -mt-2 mb-3">{chat.note}</p>}
       <div className="flex-1 space-y-2">
         {(chat.messages || []).map((m) => (
           <div key={m.id} className={`flex ${m.by_kind === 'customer' ? 'justify-end' : ''}`}>

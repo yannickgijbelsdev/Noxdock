@@ -54,7 +54,8 @@ async def settings() -> dict:
 
 
 async def create_ticket(*, subject: str, text: str, by: dict, customer: dict, channel="ticket", priority="normal",
-                        page_url="", diagnostics=None, attachments=None, assign_to: Optional[dict] = None, queue: Optional[str] = None) -> dict:
+                        page_url="", diagnostics=None, attachments=None, assign_to: Optional[dict] = None, queue: Optional[str] = None,
+                        sender_check: Optional[dict] = None) -> dict:
     t = {"id": C.new_id(), "number": await next_number(), "subject": subject.strip()[:200] or "(no subject)",
          "status": "open", "priority": priority if priority in PRIORITIES else "normal", "channel": channel,
          "platform": customer.get("platform", ""), "platform_name": customer.get("platform_name", ""),
@@ -67,7 +68,12 @@ async def create_ticket(*, subject: str, text: str, by: dict, customer: dict, ch
          "created_at": C.iso(), "updated_at": C.iso(), "queue": queue or "all"}
     # which Koodh customer this is (platform, e-mail, contact or company domain)
     import accounts
-    t["account"] = await accounts.match(platform=t["platform"], tenant_id=t["tenant_id"], email=t["customer_email"])
+    if sender_check and sender_check.get("verdict") != "pass":
+        # an e-mail whose sender can't be proven: never tied to a customer (or their platform accounts) by itself
+        t.update(account=None, sender_unverified=True, sender_check=sender_check)
+        t["events"].append({"at": C.iso(), "by": "Noxdock", "text": f"Sender not verified ({sender_check.get('detail')}) — not linked to a customer automatically"})
+    else:
+        t["account"] = await accounts.match(platform=t["platform"], tenant_id=t["tenant_id"], email=t["customer_email"])
     if t["account"]:
         t["events"].append({"at": C.iso(), "by": "Noxdock", "text": f"Customer: {t['account']['name']} (by {t['account']['match']})"})
     # categories: keywords in the subject or text pick one; a category with a fixed person sends it to them
@@ -94,8 +100,10 @@ async def create_ticket(*, subject: str, text: str, by: dict, customer: dict, ch
     return t
 
 
-async def add_message(t: dict, by: dict, text: str, internal=False, attachments=None) -> dict:
+async def add_message(t: dict, by: dict, text: str, internal=False, attachments=None, extra: Optional[dict] = None) -> dict:
     m = _msg(by, text, internal, attachments)
+    if extra:
+        m.update(extra)
     upd = {"updated_at": C.iso()}
     if by.get("kind") == "customer":
         upd["unread_staff"] = True

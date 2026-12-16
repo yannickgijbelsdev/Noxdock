@@ -146,7 +146,7 @@ async def platform_from_request(request: Request) -> dict:
     if not p:
         raise HTTPException(401, "Unknown platform")
     body = await request.body()
-    want = sign(C.decrypt(p["secret"]), ts, request.method, request.url.path, body)
+    want = sign(C.decrypt(p["secret"]), ts, request.method, request.scope["path"], body)
     if not hmac.compare_digest(want, sig):
         raise HTTPException(401, "Bad signature")
     if (p.get("last_seen_at") or "") < C.iso(C.now() - timedelta(minutes=5)):

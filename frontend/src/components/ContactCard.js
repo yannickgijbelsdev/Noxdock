@@ -63,6 +63,23 @@ export default function ContactCard({ ticket, onChanged }) {
   };
   const c = d.contact;
   const s = d.suggest;
+  if (d.unverified) {
+    const confirm = async () => {
+      try { const { data } = await api.post(`/tickets/${ticket.id}/sender-verified`); toast.success(data.account ? `Linked to ${data.account.name}` : 'Sender confirmed'); load(); onChanged?.(); }
+      catch (e) { toast.error(errText(e)); }
+    };
+    return (
+      <div className={`${card} space-y-2 ring-1 ring-red-200`} data-testid="sender-unverified">
+        <p className="text-[13px] font-semibold text-red-600">Sender not verified</p>
+        <p className="text-[12px] text-zinc-600 leading-relaxed">
+          This e-mail says it is from <b>{ticket.customer_email}</b>, but that couldn't be proven{typeof d.unverified === 'string' ? ` (${d.unverified})` : ''}.
+          Anyone can put any address in "From". It is <b>not</b> linked to a customer or their accounts. Don't change accounts, passwords or e-mail addresses
+          on the strength of this mail alone.</p>
+        <button type="button" className={`${softBtn} w-full justify-center`} onClick={confirm} data-testid="sender-confirm">
+          <Check className="w-4 h-4" />I checked it with the customer — link it</button>
+      </div>
+    );
+  }
   return (
     <div className={`${card} space-y-2`} data-testid="contact-card">
       <div className="flex items-center gap-2">

@@ -146,9 +146,13 @@ async def create_contact(body: ContactIn, request: Request):
 async def ticket_contact(tid: str, request: Request):
     """The Odoo contact behind the ticket's e-mail address, or a proposal to make one."""
     await C.require_page(request, "tickets")
-    t = await C.db().tickets.find_one({"id": tid}, {"_id": 0, "id": 1, "customer_email": 1, "customer_name": 1, "account": 1, "contact_odoo_id": 1})
+    t = await C.db().tickets.find_one({"id": tid}, {"_id": 0, "id": 1, "customer_email": 1, "customer_name": 1, "account": 1, "contact_odoo_id": 1,
+                                                    "sender_unverified": 1, "sender_check": 1})
     if not t:
         raise HTTPException(404, "Not found")
+    if t.get("sender_unverified") and not t.get("contact_odoo_id"):
+        # never show (or propose) a customer's contact for a sender who could be anyone
+        return {"contact": None, "suggest": None, "unverified": (t.get("sender_check") or {}).get("detail") or True}
     by_p = await _customers_by_partner()
     if t.get("contact_odoo_id"):
         c = await C.db().contacts.find_one({"odoo_id": t["contact_odoo_id"]}, {"_id": 0})
@@ -168,6 +172,24 @@ async def ticket_contact(tid: str, request: Request):
 
 class TicketContactIn(BaseModel):
     odoo_id: Optional[int] = None
+
+
+@router.post("/tickets/{tid}/sender-verified")
+async def sender_verified(tid: str, request: Request):
+    """A colleague checked (by phone, say) that this e-mail really came from that sender: link it like any other."""
+    staff = await C.require_page(request, "tickets")
+    t = await C.db().tickets.find_one({"id": tid}, {"_id": 0})
+    if not t or not t.get("sender_unverified"):
+        raise HTTPException(404, "Not found")
+    import accounts
+    acc = await accounts.match(platform=t.get("platform", ""), tenant_id=t.get("tenant_id", ""), email=t.get("customer_email", ""))
+    ev = {"at": C.iso(), "by": staff["name"], "text": f"Sender confirmed by {staff['name']}" + (f" — customer: {acc['name']}" if acc else "")}
+    await C.db().tickets.update_one({"id": tid}, {"$set": {"sender_unverified": False, "account": acc or t.get("account"), "updated_at": C.iso()}, "$push": {"events": ev}})
+    await C.audit(staff, "ticket.sender_confirmed", tid, email=t.get("customer_email"))
+    t = await C.db().tickets.find_one({"id": tid}, {"_id": 0})
+    from realtime import hub
+    await hub.ticket_changed(t, "ticket.updated")
+    return {"ok": True, "account": acc}
 
 
 @router.put("/tickets/{tid}/contact")

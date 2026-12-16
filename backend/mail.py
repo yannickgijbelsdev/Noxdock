@@ -115,6 +115,43 @@ def is_automatic(msg: dict, own: set) -> bool:
     return False
 
 
+def _org(domain: str) -> str:
+    """Rough organisational domain: the last two labels (three for co.uk-style endings)."""
+    parts = [x for x in (domain or "").lower().strip(".").split(".") if x]
+    n = 3 if len(parts) > 2 and len(parts[-2]) <= 3 and len(parts[-1]) == 2 and parts[-2] in ("co", "com", "org", "net", "ac", "gov") else 2
+    return ".".join(parts[-n:])
+
+
+def sender_check(msg: dict) -> dict:
+    """Is the From address really the sender? Read from the Authentication-Results that Microsoft 365 writes.
+    pass: DMARC/compauth pass, or SPF/DKIM pass for the From domain itself. fail: DMARC or compauth fail.
+    unknown: no usable results. Only 'pass' links a mail to a customer by itself."""
+    sender, _ = _addr(msg.get("from"))
+    from_dom = sender.rsplit("@", 1)[-1] if "@" in sender else ""
+    results = " ; ".join((x.get("value") or "") for x in msg.get("internetMessageHeaders") or []
+                         if (x.get("name") or "").lower() in ("authentication-results", "arc-authentication-results")).lower()
+    if not results:
+        return {"verdict": "unknown", "detail": "no SPF/DKIM/DMARC results in the mail"}
+
+    def res(name):
+        m = re.search(rf"\b{name}=(\w+)", results)
+        return m.group(1) if m else "none"
+
+    def val(name):
+        m = re.search(rf"\b{re.escape(name)}=([^\s;]+)", results)
+        return m.group(1).strip('"').lower() if m else ""
+    spf, dkim, dmarc, comp = res("spf"), res("dkim"), res("dmarc"), res("compauth")
+    mailfrom = val("smtp.mailfrom").rsplit("@", 1)[-1]
+    dkim_d = val("header.d")
+    detail = f"SPF {spf}, DKIM {dkim}, DMARC {dmarc}" + (f", compauth {comp}" if comp != "none" else "")
+    aligned = lambda d: bool(d) and bool(from_dom) and _org(d) == _org(from_dom)  # noqa: E731
+    if dmarc == "fail" or comp == "fail":
+        return {"verdict": "fail", "detail": detail}
+    if dmarc in ("pass", "bestguesspass") or comp == "pass" or (spf == "pass" and aligned(mailfrom)) or (dkim == "pass" and aligned(dkim_d)):
+        return {"verdict": "pass", "detail": detail}
+    return {"verdict": "fail" if "fail" in (spf, dkim) else "unknown", "detail": detail}
+
+
 def clean_text(body: str) -> str:
     """Plain text of the mail, without the long quoted history below a reply."""
     text = (body or "").replace("\r\n", "\n")
@@ -159,15 +196,17 @@ async def import_message(s: dict, box: dict, msg: dict, own: set) -> Optional[st
     if skipped:
         text += f"\n\n[Not imported: {', '.join(skipped)} — open the mail in Outlook ({mailbox})]"
     customer = {"kind": "customer", "id": sender, "name": name or sender, "email": sender}
+    check = sender_check(msg)
     t = await C.db().tickets.find_one({"mail.conversation_id": msg.get("conversationId"), "mail.mailbox": mailbox}, {"_id": 0})
     if t and t["status"] != "closed":
-        await add_message(t, customer, text, attachments=files)
+        await add_message(t, customer, text, attachments=files,
+                          extra=None if check["verdict"] == "pass" else {"unverified": True, "auth": check["detail"]})
         await C.db().tickets.update_one({"id": t["id"]}, {"$set": {"mail.last_message_id": msg["id"]}})
         return t["id"]
     t = await create_ticket(subject=msg.get("subject") or "(no subject)", text=text, by=customer, channel="email",
                             customer={"platform": "email", "platform_name": f"E-mail · {mailbox}", "id": sender, "name": name or sender,
                                       "email": sender, "tenant_id": "", "tenant_name": ""},
-                            attachments=files, queue=box.get("queue") or "all")
+                            attachments=files, queue=box.get("queue") or "all", sender_check=check)
     await C.db().tickets.update_one({"id": t["id"]}, {"$set": {"mail": {"mailbox": mailbox, "conversation_id": msg.get("conversationId"),
                                                                         "last_message_id": msg["id"]}}})
     return t["id"]

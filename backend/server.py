@@ -52,7 +52,7 @@ WIDGET_ORIGINS = C.env("WIDGET_ORIGIN_REGEX", r"^https://([a-z0-9-]+\.)*(koodh\.
 
 @app.middleware("http")
 async def gate(request: Request, call_next):
-    path = request.url.path
+    path = request.scope["path"]          # the path that is routed — request.url is rebuilt from the Host header and can lie
     if path.startswith("/api/") and not PUBLIC.match(path):
         if not C.GATEWAY_SECRET and not C.NO_VPN:
             return JSONResponse({"detail": "Noxdock is not set up yet: GATEWAY_SECRET is missing, so everything stays closed"}, status_code=503)

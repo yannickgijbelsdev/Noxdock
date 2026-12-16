@@ -11,8 +11,9 @@ Calls: same pattern with call.start / call.ringing / call.accept; then call.sign
 """
 import asyncio
 import json
+import time
 import logging
-from collections import defaultdict
+from collections import deque, defaultdict
 from typing import Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -413,15 +414,23 @@ async def _staff_message(ws: WebSocket, staff: dict, msg: dict):
                 await ws.send_text('{"t":"pong"}')
 
 
+MAX_CUSTOMER_MSGS_10S = 300     # everything on the socket, call signalling included
+MAX_CHAT_MSGS_MINUTE = 30       # chat lines a customer can type
+
+
 async def customer_socket(ws: WebSocket):
     from integrations import customer_from_token
+    # The token comes as the first message, not in the URL: URLs end up in proxy and server logs.
+    await ws.accept()
     try:
-        cust = await customer_from_token(ws.query_params.get("token", ""))
-    except Exception:  # noqa: BLE001
+        first = json.loads(await asyncio.wait_for(ws.receive_text(), timeout=10))
+        if not isinstance(first, dict) or first.get("t") != "auth":
+            raise ValueError("no auth")
+        cust = await customer_from_token(str(first.get("token") or ""))
+    except Exception:  # noqa: BLE001 — wrong, late or missing token
         await ws.close(code=4401)
         return
     key = f"{cust['platform']}:{cust['id']}"
-    await ws.accept()
     hub.customers[key].add(ws)
     who = {**cust, "key": key}
     try:
@@ -429,11 +438,26 @@ async def customer_socket(ws: WebSocket):
         open_chat = await C.db().chats.find_one({"customer_key": key, "status": {"$in": ["waiting", "active"]}}, {"_id": 0})
         await ws.send_text(json.dumps({"t": "hello", "chat": open_chat, "available": {"chat": bool(await hub.available("chat", cust["platform"])),
                                        "calls": bool(await hub.available("calls", cust["platform"]))}, "ice_servers": rs["ice_servers"]}, default=str))
+        seen, chats = deque(), deque()
         while True:
             try:
                 msg = json.loads(await ws.receive_text())
             except ValueError:
                 continue
+            now = time.monotonic()
+            seen.append(now)
+            while seen and seen[0] < now - 10:
+                seen.popleft()
+            if len(seen) > MAX_CUSTOMER_MSGS_10S:              # flooding the socket (signalling included)
+                await ws.close(code=4429)
+                break
+            if isinstance(msg, dict) and msg.get("t") in ("chat.start", "chat.msg"):
+                chats.append(now)
+                while chats and chats[0] < now - 60:
+                    chats.popleft()
+                if len(chats) > MAX_CHAT_MSGS_MINUTE:
+                    await ws.send_text(json.dumps({"t": "chat.slow", "text": "You're sending messages very fast — wait a moment."}))
+                    continue
             try:
                 await _customer_message(ws, cust, who, key, msg)
             except (WebSocketDisconnect, RuntimeError):

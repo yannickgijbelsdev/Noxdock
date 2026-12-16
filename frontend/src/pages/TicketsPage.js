@@ -215,6 +215,7 @@ export function TicketDetail({ id, onChanged }) {
                     {m.text}
                     {(m.attachments || []).length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{m.attachments.map((f, i) => (f.id ? <FileChip key={f.id} f={f} /> : <span key={i} className="text-[11.5px] opacity-70">{f.name}</span>))}</div>}
                   </div>
+                  {m.unverified && <p className="mt-1 text-[11px] text-red-600" data-testid="msg-unverified" title={m.auth}>⚠ Sender of this e-mail not verified{m.auth ? ` — ${m.auth}` : ''}</p>}
                   {m.mail && <p className={`mt-1 text-[11px] ${m.mail.sent ? 'text-zinc-400' : 'text-amber-700'}`} data-testid="mail-note"><Mail className="w-3 h-3 inline mr-1" />{m.mail.note}</p>}
                 </div>
               </div>
