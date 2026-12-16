@@ -53,12 +53,10 @@ const THEME_LABEL = { auto: 'Auto', light: 'Light', dark: 'Dark' };
 const isActive = (pathname, item) => (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + '/'));
 
 function LogoTile() {
-  const [p, , auto] = usePresence();
-  const dot = shownStatus(p.status, auto).dot;
+  // the tile is always white, so the black "n" stays black in the dark theme too (no nx-logo inversion here)
   return (
-    <div className="relative w-[46px] h-[46px] rounded-[15px] flex items-center justify-center bg-white clara-logo-tile" data-testid="rail-logo">
-      <img src="/brand/noxdock-mark.png" alt="Noxdock" className="w-[22px] h-[22px] object-contain nx-logo" draggable="false" />
-      <span className={`absolute -right-1 -bottom-1 w-4 h-4 rounded-full ${dot} ring-2 ring-white`} />
+    <div className="w-[46px] h-[46px] rounded-[15px] flex items-center justify-center bg-white clara-logo-tile" data-testid="rail-logo">
+      <img src="/brand/noxdock-mark.png" alt="Noxdock" className="w-[20px] h-[24px] object-contain" draggable="false" />
     </div>
   );
 }

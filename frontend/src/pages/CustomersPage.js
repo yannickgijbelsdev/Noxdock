@@ -10,7 +10,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLive } from '../lib/live';
-import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Paperclip, Send, NotePencil, Lock, Loader2 } from '../lib/icons';
+import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Paperclip, Send, NotePencil, Lock, Loader2, ChevronDown } from '../lib/icons';
 import BrandMark from '../components/BrandMark';
 import ProductPicker from '../components/ProductPicker';
 import ProductSearch from '../components/ProductSearch';
@@ -19,6 +19,20 @@ import TemplatePicker from '../components/TemplatePicker';
 /* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
 export const eur = (n) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(n || 0);
 export const PAY = { paid: ['Paid', 'green'], open: ['Open', 'blue'], late: ['Late', 'red'] };
+/* "[KDH-CLR-CAMPAIGNS] Koodh Clara Campaigns – nieuwsbrieven & campagnes (add-in)" → "Clara Campaigns" */
+const shortName = (n) => String(n || '').replace(/^\[[^\]]*\]\s*/, '').replace(/^Koodh\s+/i, '').split(/\s+[–—-]\s+/)[0].replace(/\s*\([^)]*\)\s*$/, '').trim() || n;
+const PERIOD_SHORT = { monthly: '/ month', quarterly: '/ quarter', yearly: '/ year', once: 'once' };
+const DOT = { green: 'bg-emerald-500', amber: 'bg-amber-500', zinc: 'bg-zinc-300', violet: 'bg-violet-500', red: 'bg-red-500' };
+const nlDay = (v) => (v ? new Date(v.length === 10 ? `${v}T12:00:00` : v).toLocaleDateString('nl-BE') : '');
+const svcSince = (s) => nlDay(s.starts_on || s.since);
+/* Until: the day before the next invoice (paid up to then); a stopped service: the day it stopped. */
+const svcUntil = (s) => {
+  if (s.status === 'stopped') return nlDay([...(s.history || [])].reverse().find((h) => h.status === 'stopped')?.at || s.since);
+  if (!s.next_invoice) return '';
+  const d = new Date(`${s.next_invoice}T12:00:00`);
+  d.setDate(d.getDate() - 1);
+  return d.toLocaleDateString('nl-BE');
+};
 const SVC = { active: ['Active', 'green'], paused: ['Paused', 'amber'], stopped: ['Stopped', 'zinc'], quoted: ['On quote', 'violet'] };
 const PERIOD = { monthly: 'per month', quarterly: 'per quarter', yearly: 'per year', once: 'once' };
 const blank = { name: '', company: true, email: '', phone: '', vat: '', street: '', zip: '', city: '', country: 'BE', platforms: [], no_auto_actions: false, products: [] };
@@ -395,6 +409,7 @@ function Detail({ id }) {
   const [edit, setEdit] = useState(null);
   const [svcFor, setSvcFor] = useState(null);
   const [loginsFor, setLoginsFor] = useState(null);
+  const [svcOpen, setSvcOpen] = useState(null);
   const [detectFor, setDetectFor] = useState(null);
   const load = useCallback(() => api.get(`/customers/${id}`).then(({ data }) => setC(data)).catch((e) => toast.error(errText(e))), [id]);
   useLive(useCallback((m) => { if (m.t === 'odoo.synced') load(); }, [load]));
@@ -427,37 +442,48 @@ function Detail({ id }) {
           {c.odoo_partner_id && <button type="button" className={`${softBtn} mr-2`} onClick={() => setDetectFor(c)} data-testid="service-detect"><Search className="w-4 h-4" />Detect from invoices</button>}
           <button type="button" className={softBtn} onClick={() => setSvcFor(c)} data-testid="service-add"><Plus className="w-4 h-4" />Service</button></div>
         {(c.services || []).length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No services yet.{c.odoo_partner_id ? ' Use "Detect from invoices" to read them from the latest Odoo invoice.' : ''}</p> : (
-          <ul className="divide-y divide-zinc-100">
-            {c.services.map((s) => (
-              <li key={s.id} className="py-3 flex items-center gap-3 flex-wrap">
-                <div className="flex-1 min-w-[200px]">
-                  <p className="text-[13.5px] font-medium text-zinc-900">{s.product_name}</p>
-                  <p className="text-[12px] text-zinc-500">{eur(s.price)} {PERIOD[s.period]}{s.tenant_name ? ` · ${PLATFORM_LABEL[s.platform] || s.platform} — ${s.tenant_name}` : ''}
-                    {s.status === 'quoted' ? ` · waiting for the customer to sign${s.starts_on ? ` · starts ${s.starts_on}` : ''}` : s.starts_on ? ` · since ${new Date(s.starts_on).toLocaleDateString('nl-BE')}` : ` · since ${ago(s.since)}`}
-                    {s.existing && !s.detected ? ' · already had it (no quote)' : ''}{s.platform_result && s.platform_result !== 'done' ? ` · ${s.platform_result}` : ''}</p>
-                  {s.next_invoice && (
-                    <p className={`text-[12px] mt-0.5 ${s.next_invoice < new Date().toISOString().slice(0, 10) ? 'text-amber-600' : 'text-zinc-600'}`} data-testid="service-next">
-                      Next invoice <b>{new Date(s.next_invoice).toLocaleDateString('nl-BE')}</b>
-                      {s.next_source === 'subscription' ? ` · Odoo subscription ${s.subscription}${s.plan ? ` (${s.plan})` : ''}` : ` · expected: ${s.last_invoice} + 1 period`}
-                      {s.next_invoice < new Date().toISOString().slice(0, 10) ? ' · overdue?' : ''}
-                    </p>
+          <ul className="divide-y divide-zinc-100" data-testid="service-list">
+            {c.services.map((s) => {
+              const open = svcOpen === s.id;
+              const st = SVC[s.status] || SVC.active;
+              const until = svcUntil(s);
+              return (
+                <li key={s.id} className={s.status === 'stopped' ? 'opacity-55' : ''}>
+                  <button type="button" onClick={() => setSvcOpen(open ? null : s.id)} className="w-full grid grid-cols-[1fr_auto_auto_16px] items-center gap-4 py-2.5 text-left" data-testid="service-row">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${DOT[st[1]] || 'bg-zinc-300'}`} title={st[0]} />
+                      <span className="text-[13.5px] font-medium text-zinc-900 truncate" title={s.product_name}>{shortName(s.product_name)}</span>
+                      {s.detected && <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" title="Detected from an invoice — check it" />}
+                    </span>
+                    <span className="text-[13px] text-zinc-800 tabular-nums text-right whitespace-nowrap">{eur(s.price)}<span className="text-zinc-400 text-[12px]"> {PERIOD_SHORT[s.period] || ''}</span></span>
+                    <span className="text-[12.5px] text-zinc-500 tabular-nums whitespace-nowrap w-[170px] text-right">{svcSince(s)} – {until || '…'}</span>
+                    <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+                  </button>
+                  {open && (
+                    <div className="pb-3 pl-4 space-y-2" data-testid="service-details">
+                      <p className="text-[12px] text-zinc-500">{s.product_name}{s.tenant_name ? ` · ${PLATFORM_LABEL[s.platform] || s.platform} — ${s.tenant_name}` : ''} · {st[0]}{s.quote_name ? ` ${s.quote_name}` : ''}{s.paused_by_rule ? ' · payment rule' : ''}</p>
+                      {s.next_invoice && (
+                        <p className={`text-[12px] ${s.next_invoice < new Date().toISOString().slice(0, 10) ? 'text-amber-600' : 'text-zinc-500'}`} data-testid="service-next">
+                          Next invoice {new Date(s.next_invoice).toLocaleDateString('nl-BE')}
+                          {s.next_source === 'subscription' ? ` · Odoo subscription ${s.subscription}${s.plan ? ` (${s.plan})` : ''}` : ` · expected: ${s.last_invoice} + 1 period`}
+                          {s.next_invoice < new Date().toISOString().slice(0, 10) ? ' · overdue?' : ''}</p>
+                      )}
+                      <p className="text-[12px] text-zinc-500">{(s.logins || []).length ? `Logins: ${s.logins.map((l) => `${l.name || l.email}${l.platform ? ` (${PLATFORM_LABEL[l.platform] || l.platform})` : ''}`).join(', ')}` : 'No logins linked'}</p>
+                      <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                        <button type="button" className={softBtn} onClick={() => setLoginsFor(s)} data-testid="service-logins-edit">Logins</button>
+                        {s.detected && (
+                          <button type="button" className={softBtn} data-testid="service-detected" onClick={async () => { try { await api.post(`/customers/${c.id}/services/${s.id}/checked`); load(); } catch (e) { toast.error(errText(e)); } }}>
+                            <Check className="w-4 h-4" />{s.period_guessed ? 'Period checked — looks right' : 'Looks right'}</button>
+                        )}
+                        {isAdmin && !['active', 'quoted'].includes(s.status) && <button type="button" className={softBtn} onClick={() => state(s, 'active')}>Switch on</button>}
+                        {isAdmin && s.status === 'active' && <button type="button" className={softBtn} onClick={() => state(s, 'paused')}>Pause</button>}
+                        {isAdmin && s.status !== 'stopped' && <button type="button" className="text-[12px] text-red-600 hover:underline px-2" onClick={() => state(s, 'stopped')}>Stop</button>}
+                      </div>
+                    </div>
                   )}
-                  <p className="text-[11.5px] text-zinc-400 mt-0.5">{(s.logins || []).length ? `Logins: ${s.logins.map((l) => `${l.name || l.email}${l.platform ? ` (${PLATFORM_LABEL[l.platform] || l.platform})` : ''}`).join(', ')}` : 'No logins linked'}
-                    {' · '}<button type="button" className="text-[#5f6ca3] hover:underline" onClick={() => setLoginsFor(s)} data-testid="service-logins-edit">Logins</button></p>
-                </div>
-                {s.detected && (
-                  <span className="flex items-center gap-1.5" data-testid="service-detected">
-                    <Pill tone="amber">{s.period_guessed ? 'Detected — check period' : 'Detected — check'}</Pill>
-                    <button type="button" className={softBtn} onClick={async () => { try { await api.post(`/customers/${c.id}/services/${s.id}/checked`); load(); } catch (e) { toast.error(errText(e)); } }}>
-                      <Check className="w-4 h-4" />Looks right</button>
-                  </span>
-                )}
-                <Pill tone={(SVC[s.status] || SVC.active)[1]}>{(SVC[s.status] || SVC.active)[0]}{s.quote_name ? ` ${s.quote_name}` : ''}{s.paused_by_rule ? ' · payment rule' : ''}</Pill>
-                {isAdmin && !['active', 'quoted'].includes(s.status) && <button type="button" className={softBtn} onClick={() => state(s, 'active')}>Switch on</button>}
-                {isAdmin && s.status === 'active' && <button type="button" className={softBtn} onClick={() => state(s, 'paused')}>Pause</button>}
-                {isAdmin && s.status !== 'stopped' && <button type="button" className="text-[12px] text-red-600 hover:underline" onClick={() => state(s, 'stopped')}>Stop</button>}
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
@@ -700,6 +726,13 @@ function Quotes({ customerId, customer }) {
   );
 }
 
+/* The invoice line's own text without the repeated "[CODE] product" line: e.g. "3 Maanden 25-07-2026 t/m 30-09-2026". */
+const lineNote = (l) => {
+  if (!l.product || !l.name || l.name === l.product) return '';
+  return l.name.split('\n').map((x) => x.trim()).filter((x) => x && !/^\[[^\]]+\]/.test(x) && x !== l.product).join(' · ');
+};
+const vatShort = (taxes) => (taxes || []).map((x) => (String(x).match(/\d+(?:[.,]\d+)?\s*%/) || [x])[0].replace(/\s/g, '')).join(', ') || '—';
+
 function InvoiceDialog({ id, onClose }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState('');
@@ -728,9 +761,9 @@ function InvoiceDialog({ id, onClose }) {
   const paidAll = d && d.open <= 0;
   return (
     <Dialog open={!!id} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-2xl rounded-[28px] p-6" data-testid="invoice-dialog">
-        <DialogHeader>
-          <DialogTitle className="font-display text-xl flex items-center gap-2 flex-wrap">
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 w-[calc(100vw-2rem)] max-w-3xl max-h-[88vh] rounded-[28px] p-0 flex flex-col overflow-hidden" data-testid="invoice-dialog">
+        <DialogHeader className="px-6 pt-6 pb-3 shrink-0">
+          <DialogTitle className="font-display text-xl flex items-center gap-2 flex-wrap pr-8">
             <BrandMark brand="odoo" className="w-4 h-4" />{d?.number || 'Invoice'}
             {d && (d.kind === 'refund' ? <Pill>Credit note</Pill> : paidAll ? <Pill tone="green">Paid</Pill> : (d.days_late || 0) > 0 ? <Pill tone="red">{eur(d.open)} · {d.days_late} d late</Pill> : <Pill tone="blue">{eur(d.open)} due {d.due}</Pill>)}
           </DialogTitle>
@@ -738,58 +771,64 @@ function InvoiceDialog({ id, onClose }) {
             {d ? `${d.partner_name} · ${d.date || ''}${d.due ? ` · due ${d.due}` : ''}${d.origin ? ` · ${d.origin}` : ''}` : 'Reading from Odoo…'}
           </DialogDescription>
         </DialogHeader>
-        {err && <p className="text-[13px] text-red-600">{err}</p>}
-        {!d && !err && <div className="h-40 rounded-2xl clara-skel" />}
-        {d && (
-          <div className="space-y-4 mt-1">
-            <div className="rounded-2xl bg-zinc-50 vdc-soft-panel overflow-hidden">
-              <table className="w-full text-[13px]">
-                <thead><tr className="text-[11.5px] text-zinc-500 text-left">
-                  <th className="px-3 py-2 font-medium">Product</th><th className="px-2 py-2 font-medium text-right">Qty</th>
-                  <th className="px-2 py-2 font-medium text-right">Price</th><th className="px-2 py-2 font-medium">VAT</th><th className="px-3 py-2 font-medium text-right">Amount</th>
-                </tr></thead>
-                <tbody className="divide-y divide-zinc-100">
-                  {d.lines.map((l, i) => (l.kind !== 'product' ? (
-                    <tr key={i}><td colSpan={5} className={`px-3 py-1.5 ${l.kind === 'line_section' ? 'font-semibold text-zinc-800' : 'text-zinc-500 italic'}`}>{l.name}</td></tr>
-                  ) : (
-                    <tr key={i} className="bg-white">
-                      <td className="px-3 py-2"><span className="block text-zinc-900">{l.product || l.name}</span>{l.product && l.name && l.name !== l.product && <span className="block text-[11.5px] text-zinc-500 whitespace-pre-line">{l.name}</span>}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{l.qty}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{eur(l.price)}{l.discount ? <span className="block text-[11px] text-zinc-500">−{l.discount}%</span> : null}</td>
-                      <td className="px-2 py-2 text-[12px] text-zinc-500">{l.taxes.join(', ')}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{eur(l.subtotal)}</td>
-                    </tr>
-                  )))}
-                  {products.length === 0 && <tr><td colSpan={5} className="px-3 py-3 text-zinc-500">No product lines.</td></tr>}
-                </tbody>
-              </table>
-              <div className="px-3 py-2.5 text-[13px] space-y-0.5 border-t border-zinc-200 bg-white">
-                <div className="flex justify-between text-zinc-500"><span>Excl. VAT</span><span className="tabular-nums">{eur(d.untaxed)}</span></div>
-                <div className="flex justify-between text-zinc-500"><span>VAT</span><span className="tabular-nums">{eur(d.tax)}</span></div>
-                <div className="flex justify-between font-semibold text-zinc-900"><span>Total</span><span className="tabular-nums">{eur(d.total)}</span></div>
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-2">
+          {err && <p className="text-[13px] text-red-600">{err}</p>}
+          {!d && !err && <div className="h-40 rounded-2xl clara-skel" />}
+          {d && (
+            <div className="space-y-5">
+              <div className="rounded-2xl bg-zinc-50 vdc-soft-panel overflow-hidden">
+                <table className="w-full table-fixed text-[13px]">
+                  <colgroup><col /><col className="w-[52px]" /><col className="w-[96px]" /><col className="w-[60px]" /><col className="w-[104px]" /></colgroup>
+                  <thead><tr className="text-[11.5px] text-zinc-500 text-left">
+                    <th className="px-4 py-2.5 font-medium">Product</th><th className="px-2 py-2.5 font-medium text-right">Qty</th>
+                    <th className="px-2 py-2.5 font-medium text-right">Price</th><th className="px-2 py-2.5 font-medium text-right">VAT</th><th className="px-4 py-2.5 font-medium text-right">Amount</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {d.lines.map((l, i) => (l.kind !== 'product' ? (
+                      <tr key={i}><td colSpan={5} className={`px-4 py-2 text-[12px] ${l.kind === 'line_section' ? 'font-semibold text-zinc-800' : 'text-zinc-500 italic'}`}>{l.name}</td></tr>
+                    ) : (
+                      <tr key={i} className="bg-white align-top">
+                        <td className="px-4 py-2.5 min-w-0">
+                          <span className="block text-zinc-900 font-medium truncate" title={l.product || l.name}>{shortName(l.product || l.name)}</span>
+                          {lineNote(l) && <span className="block text-[11.5px] text-zinc-500 truncate" title={l.name}>{lineNote(l)}</span>}
+                        </td>
+                        <td className="px-2 py-2.5 text-right tabular-nums">{l.qty}</td>
+                        <td className="px-2 py-2.5 text-right tabular-nums whitespace-nowrap">{eur(l.price)}{l.discount ? <span className="block text-[11px] text-zinc-500">−{l.discount}%</span> : null}</td>
+                        <td className="px-2 py-2.5 text-right text-[12px] text-zinc-500 whitespace-nowrap" title={l.taxes.join(', ')}>{vatShort(l.taxes)}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{eur(l.subtotal)}</td>
+                      </tr>
+                    )))}
+                    {products.length === 0 && <tr><td colSpan={5} className="px-4 py-3 text-zinc-500">No product lines.</td></tr>}
+                  </tbody>
+                </table>
+                <div className="px-4 py-3 text-[13px] space-y-1 border-t border-zinc-200 bg-white">
+                  <div className="flex justify-between text-zinc-500"><span>Excl. VAT</span><span className="tabular-nums">{eur(d.untaxed)}</span></div>
+                  <div className="flex justify-between text-zinc-500"><span>VAT</span><span className="tabular-nums">{eur(d.tax)}</span></div>
+                  <div className="flex justify-between font-semibold text-zinc-900 pt-1"><span>Total</span><span className="tabular-nums">{eur(d.total)}</span></div>
+                </div>
+              </div>
+              <div>
+                <p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Payments</p>
+                {d.payments.length === 0 ? <p className="text-[13px] text-zinc-500 px-1">{paidAll ? 'Marked as paid in Odoo.' : 'Nothing paid yet.'}</p> : (
+                  <ul className="rounded-2xl bg-zinc-50 vdc-soft-panel divide-y divide-zinc-100" data-testid="invoice-payments">
+                    {d.payments.map((p, i) => (
+                      <li key={i} className="px-4 py-2.5 grid grid-cols-[92px_1fr_auto] items-center gap-3 text-[13px]">
+                        <span className="text-zinc-500 tabular-nums">{p.date}</span>
+                        <span className="min-w-0 truncate" title={[p.journal, p.method, p.ref].filter(Boolean).join(' · ')}>{p.journal}{p.method ? ` · ${p.method}` : ''}{p.ref ? <span className="text-zinc-400"> · {p.ref}</span> : null}</span>
+                        <span className="tabular-nums text-emerald-700">{eur(p.amount)}</span>
+                      </li>
+                    ))}
+                    <li className="px-4 py-2.5 flex justify-between text-[13px] font-medium"><span>{paidAll ? 'Fully paid' : 'Still open'}</span><span className="tabular-nums">{eur(d.open)}</span></li>
+                  </ul>
+                )}
               </div>
             </div>
-            <div>
-              <p className="text-[12px] font-medium text-zinc-500 mb-1 px-1">Payments</p>
-              {d.payments.length === 0 ? <p className="text-[13px] text-zinc-500 px-1">{paidAll ? 'Marked as paid in Odoo.' : 'Nothing paid yet.'}</p> : (
-                <ul className="rounded-2xl bg-zinc-50 vdc-soft-panel divide-y divide-zinc-100" data-testid="invoice-payments">
-                  {d.payments.map((p, i) => (
-                    <li key={i} className="px-3 py-2 flex items-center gap-3 text-[13px]">
-                      <span className="text-zinc-500 tabular-nums w-[92px] shrink-0">{p.date}</span>
-                      <span className="flex-1 min-w-0 truncate">{p.journal}{p.method ? ` · ${p.method}` : ''}{p.ref ? <span className="text-zinc-400"> · {p.ref}</span> : null}</span>
-                      <span className="tabular-nums text-emerald-700">{eur(p.amount)}</span>
-                    </li>
-                  ))}
-                  <li className="px-3 py-2 flex justify-between text-[13px] font-medium"><span>{paidAll ? 'Fully paid' : 'Still open'}</span><span className="tabular-nums">{eur(d.open)}</span></li>
-                </ul>
-              )}
-            </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" className={softBtn} onClick={onClose}>Close</button>
-              <button type="button" className={primary} onClick={openPdf} disabled={pdfBusy} data-testid="invoice-pdf"><Download className="w-4 h-4" />{pdfBusy ? 'Getting PDF…' : 'Open PDF'}</button>
-            </div>
-          </div>
-        )}
+          )}
+        </div>
+        <div className="shrink-0 px-6 py-4 flex justify-end gap-2 border-t border-zinc-100">
+          <button type="button" className={softBtn} onClick={onClose}>Close</button>
+          <button type="button" className={primary} onClick={openPdf} disabled={pdfBusy || !d} data-testid="invoice-pdf"><Download className="w-4 h-4" />{pdfBusy ? 'Getting PDF…' : 'Open PDF'}</button>
+        </div>
       </DialogContent>
     </Dialog>
   );
