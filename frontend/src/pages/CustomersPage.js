@@ -19,7 +19,7 @@ import TemplatePicker from '../components/TemplatePicker';
 /* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
 export const eur = (n) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(n || 0);
 export const PAY = { paid: ['Paid', 'green'], open: ['Open', 'blue'], late: ['Late', 'red'] };
-const SVC = { active: ['Active', 'green'], paused: ['Paused', 'amber'], stopped: ['Stopped', 'zinc'] };
+const SVC = { active: ['Active', 'green'], paused: ['Paused', 'amber'], stopped: ['Stopped', 'zinc'], quoted: ['On quote', 'violet'] };
 const PERIOD = { monthly: 'per month', quarterly: 'per quarter', yearly: 'per year', once: 'once' };
 const blank = { name: '', company: true, email: '', phone: '', vat: '', street: '', zip: '', city: '', country: 'BE', platforms: [], no_auto_actions: false, products: [] };
 
@@ -144,29 +144,102 @@ function CustomerForm({ value, onClose, onSaved }) {
   );
 }
 
+/* The customer's own people (Odoo contacts) and their accounts on Clara, Campaigns and VDC — to pick the logins of a service. */
+const loginKey = (x) => `${x.email}|${x.platform || ''}|${x.tenant_id || ''}`;
+function LoginPicker({ customerId, value, onChange }) {
+  const [d, setD] = useState(null);
+  useEffect(() => { api.get(`/customers/${customerId}/people`).then(({ data }) => setD(data)).catch(() => setD({ people: [], other_accounts: [] })); }, [customerId]);
+  if (!d) return <div className="h-14 rounded-2xl clara-skel" />;
+  const options = [];
+  d.people.forEach((p) => {
+    if (p.accounts.length === 0) options.push({ email: p.email, name: p.name, platform: '', tenant_id: '', tenant_name: '', label: p.name, sub: p.email });
+    p.accounts.forEach((a) => options.push({ email: p.email, name: p.name, platform: a.platform, tenant_id: a.tenant_id, tenant_name: a.tenant_name || '', label: p.name, sub: p.email }));
+  });
+  (d.other_accounts || []).forEach((a) => options.push({ email: a.email, name: a.name || '', platform: a.platform, tenant_id: a.tenant_id, tenant_name: a.tenant_name || '', label: a.name || a.email, sub: a.email }));
+  const chosen = new Set(value.map(loginKey));
+  const toggle = (o) => {
+    const k = loginKey(o);
+    onChange(chosen.has(k) ? value.filter((x) => loginKey(x) !== k) : [...value, { email: o.email, name: o.name, platform: o.platform, tenant_id: o.tenant_id, tenant_name: o.tenant_name }]);
+  };
+  if (options.length === 0) return <p className="text-[12px] text-zinc-400 px-1">No Odoo contacts with an e-mail address for this customer yet.</p>;
+  return (
+    <ul className="max-h-44 overflow-y-auto rounded-2xl bg-zinc-100 divide-y divide-zinc-200/60" data-testid="service-logins">
+      {options.map((o) => (
+        <li key={loginKey(o)}>
+          <label className="flex items-center gap-2.5 px-3 py-2 cursor-pointer text-[12.5px]">
+            <input type="checkbox" checked={chosen.has(loginKey(o))} onChange={() => toggle(o)} className="accent-[#7380b6]" />
+            <span className="flex-1 min-w-0"><span className="text-zinc-900">{o.label}</span> <span className="text-zinc-500">· {o.sub}</span></span>
+            {o.platform ? <PlatformPill platform={o.platform} name={o.tenant_name || o.tenant_id} /> : <span className="text-[11px] text-zinc-400">no platform login yet</span>}
+          </label>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function LoginsDialog({ customer, service, onClose, onDone }) {
+  const [v, setV] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setV(service?.logins || []); }, [service]);
+  if (!service) return null;
+  const save = async () => {
+    setBusy(true);
+    try { await api.put(`/customers/${customer.id}/services/${service.id}/logins`, { logins: v }); toast.success('Logins saved'); onDone(); onClose(); }
+    catch (e) { toast.error(errText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={!!service} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
+        <DialogHeader><DialogTitle className="font-display text-xl">Logins for {service.product_name}</DialogTitle>
+          <DialogDescription className="text-zinc-500">Which of {customer.name}'s people use this service.</DialogDescription></DialogHeader>
+        <div className="mt-2"><LoginPicker customerId={customer.id} value={v} onChange={setV} /></div>
+        <div className="flex justify-end gap-2 mt-3"><button type="button" className={softBtn} onClick={onClose}>Cancel</button>
+          <button type="button" className={primary} onClick={save} disabled={busy}>Save</button></div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
 function AddService({ customer, onClose, onDone }) {
   const [products, setProducts] = useState([]);
   const [f, setF] = useState(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!customer) return;
     const p0 = customer.platforms?.[0];
-    setF({ product_id: '', platform: p0?.platform || '', tenant_id: p0?.tenant_id || '', tenant_name: p0?.tenant_name || '', price: '', period: 'quarterly', note: '' });
+    setF({ product_id: '', platform: p0?.platform || '', tenant_id: p0?.tenant_id || '', tenant_name: p0?.tenant_name || '', price: '', period: 'quarterly', note: '',
+      existing: false, start_date: '', logins: [] });
     api.get('/products').then(({ data }) => setProducts(data.products)).catch(() => {});
   }, [customer]);
   if (!customer || !f) return null;
   const pick = products.find((p) => String(p.odoo_id) === String(f.product_id));
   const save = async (e) => {
     e.preventDefault();
-    try { await api.post(`/customers/${customer.id}/services`, { ...f, product_id: Number(f.product_id), price: f.price === '' ? null : Number(f.price) }); toast.success('Service added'); onDone(); onClose(); }
-    catch (err) { toast.error(errText(err)); }
+    setBusy(true);
+    try {
+      const { data } = await api.post(`/customers/${customer.id}/services`, { ...f, product_id: Number(f.product_id), price: f.price === '' ? null : Number(f.price), start_date: f.start_date || null });
+      toast.success(data.quote_name ? `On quote ${data.quote_name} — waits for the Manager, switches on when signed` : 'Service added');
+      onDone(); onClose();
+    } catch (err) { toast.error(errText(err)); } finally { setBusy(false); }
   };
+  const mode = (existing) => setF({ ...f, existing, start_date: existing && !f.start_date ? today() : f.start_date });
   return (
     <Dialog open={!!customer} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6 max-h-[92vh] overflow-y-auto">
         <DialogHeader><DialogTitle className="font-display text-xl">Service for {customer.name}</DialogTitle><DialogDescription className="text-zinc-500">A product from Odoo, on one of the customer's platforms.</DialogDescription></DialogHeader>
         <form onSubmit={save} className="space-y-3 mt-2">
+          <div className="grid grid-cols-2 gap-1 rounded-2xl bg-zinc-100 p-1 text-[12.5px]" data-testid="service-mode">
+            <button type="button" onClick={() => mode(false)} className={`h-9 rounded-xl ${!f.existing ? 'bg-[#7380b6] text-white' : 'text-zinc-600'}`}>New — goes on a quote</button>
+            <button type="button" onClick={() => mode(true)} className={`h-9 rounded-xl ${f.existing ? 'bg-[#7380b6] text-white' : 'text-zinc-600'}`} data-testid="service-existing">Customer already has it</button>
+          </div>
+          <p className="text-[11.5px] text-zinc-500 px-1">{f.existing
+            ? 'No quote. The service is active from the date below.'
+            : customer.odoo_partner_id ? 'Noxdock makes an Odoo quote with this product. The Manager approves it; the service switches on when the customer signs.'
+              : 'This customer is not in Odoo yet, so no quote can be made — choose "Customer already has it" or save them in Odoo first.'}</p>
           <ProductSearch onPick={(p) => { setProducts((ps) => (ps.some((x) => x.odoo_id === p.odoo_id) ? ps : [...ps, p])); setF({ ...f, product_id: String(p.odoo_id) }); }}
-            selected={f.product_id ? [Number(f.product_id)] : []} height="max-h-52" autoFocus testid="service-product" />
+            selected={f.product_id ? [Number(f.product_id)] : []} height="max-h-44" autoFocus testid="service-product" />
           {pick && <p className="text-[12px] text-zinc-500 px-1">Chosen: <span className="text-zinc-900 font-medium">{pick.name}</span> · {eur(pick.price)}</p>}
           <Select value={`${f.platform}|${f.tenant_id}`} onValueChange={(v) => { const p = customer.platforms.find((x) => `${x.platform}|${x.tenant_id}` === v); setF({ ...f, platform: p?.platform || '', tenant_id: p?.tenant_id || '', tenant_name: p?.tenant_name || '' }); }}>
             <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue placeholder="Platform" /></SelectTrigger>
@@ -179,7 +252,17 @@ function AddService({ customer, onClose, onDone }) {
               <SelectContent>{Object.entries(PERIOD).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
             </Select>
           </div>
-          <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={onClose}>Cancel</button><button type="submit" className={primary} disabled={!f.product_id}><Plus className="w-4 h-4" />Add</button></div>
+          <label className="block">
+            <span className="block text-[12px] text-zinc-500 px-1 mb-1">{f.existing ? 'Active since (required)' : 'Start from (optional — otherwise when signed)'}</span>
+            <input className={field} type="date" value={f.start_date} required={f.existing} onChange={(e) => setF({ ...f, start_date: e.target.value })} data-testid="service-start" />
+          </label>
+          <div>
+            <span className="block text-[12px] text-zinc-500 px-1 mb-1">Customer logins for this service</span>
+            <LoginPicker customerId={customer.id} value={f.logins} onChange={(logins) => setF({ ...f, logins })} />
+          </div>
+          <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={onClose}>Cancel</button>
+            <button type="submit" className={primary} disabled={busy || !f.product_id || (f.existing && !f.start_date) || (!f.existing && !customer.odoo_partner_id)} data-testid="service-save">
+              <Plus className="w-4 h-4" />{f.existing ? 'Add' : 'Add & make quote'}</button></div>
         </form>
       </DialogContent>
     </Dialog>
@@ -231,6 +314,7 @@ function Detail({ id }) {
   const [c, setC] = useState(null);
   const [edit, setEdit] = useState(null);
   const [svcFor, setSvcFor] = useState(null);
+  const [loginsFor, setLoginsFor] = useState(null);
   const load = useCallback(() => api.get(`/customers/${id}`).then(({ data }) => setC(data)).catch((e) => toast.error(errText(e))), [id]);
   useEffect(() => { setC(null); load(); }, [load]);
   if (!c) return <div className={`${card} h-[60vh] clara-skel`} />;
@@ -265,10 +349,14 @@ function Detail({ id }) {
               <li key={s.id} className="py-3 flex items-center gap-3 flex-wrap">
                 <div className="flex-1 min-w-[200px]">
                   <p className="text-[13.5px] font-medium text-zinc-900">{s.product_name}</p>
-                  <p className="text-[12px] text-zinc-500">{eur(s.price)} {PERIOD[s.period]}{s.tenant_name ? ` · ${PLATFORM_LABEL[s.platform] || s.platform} — ${s.tenant_name}` : ''} · since {ago(s.since)}{s.platform_result && s.platform_result !== 'done' ? ` · ${s.platform_result}` : ''}</p>
+                  <p className="text-[12px] text-zinc-500">{eur(s.price)} {PERIOD[s.period]}{s.tenant_name ? ` · ${PLATFORM_LABEL[s.platform] || s.platform} — ${s.tenant_name}` : ''}
+                    {s.status === 'quoted' ? ` · waiting for the customer to sign${s.starts_on ? ` · starts ${s.starts_on}` : ''}` : s.starts_on ? ` · since ${new Date(s.starts_on).toLocaleDateString('nl-BE')}` : ` · since ${ago(s.since)}`}
+                    {s.existing ? ' · already had it (no quote)' : ''}{s.platform_result && s.platform_result !== 'done' ? ` · ${s.platform_result}` : ''}</p>
+                  <p className="text-[11.5px] text-zinc-400 mt-0.5">{(s.logins || []).length ? `Logins: ${s.logins.map((l) => `${l.name || l.email}${l.platform ? ` (${PLATFORM_LABEL[l.platform] || l.platform})` : ''}`).join(', ')}` : 'No logins linked'}
+                    {' · '}<button type="button" className="text-[#5f6ca3] hover:underline" onClick={() => setLoginsFor(s)} data-testid="service-logins-edit">Logins</button></p>
                 </div>
-                <Pill tone={SVC[s.status][1]}>{SVC[s.status][0]}{s.paused_by_rule ? ' · payment rule' : ''}</Pill>
-                {isAdmin && s.status !== 'active' && <button type="button" className={softBtn} onClick={() => state(s, 'active')}>Switch on</button>}
+                <Pill tone={(SVC[s.status] || SVC.active)[1]}>{(SVC[s.status] || SVC.active)[0]}{s.quote_name ? ` ${s.quote_name}` : ''}{s.paused_by_rule ? ' · payment rule' : ''}</Pill>
+                {isAdmin && !['active', 'quoted'].includes(s.status) && <button type="button" className={softBtn} onClick={() => state(s, 'active')}>Switch on</button>}
                 {isAdmin && s.status === 'active' && <button type="button" className={softBtn} onClick={() => state(s, 'paused')}>Pause</button>}
                 {isAdmin && s.status !== 'stopped' && <button type="button" className="text-[12px] text-red-600 hover:underline" onClick={() => state(s, 'stopped')}>Stop</button>}
               </li>
@@ -295,12 +383,14 @@ function Detail({ id }) {
       </div>
       <CustomerForm value={edit} onClose={() => setEdit(null)} onSaved={load} />
       <AddService customer={svcFor} onClose={() => setSvcFor(null)} onDone={load} />
+      <LoginsDialog customer={c} service={loginsFor} onClose={() => setLoginsFor(null)} onDone={load} />
       <button type="button" className="hidden" onClick={() => navigate('/customers')} />
     </div>
   );
 }
 
 const QSTATE = { draft: ['Draft', 'zinc'], sent: ['Sent — waiting for the customer', 'blue'], signed: ['Signed', 'green'], cancelled: ['Cancelled', 'zinc'] };
+const day = (v) => (v ? new Date(v.includes('T') ? v : v.replace(' ', 'T') + (v.length > 10 ? 'Z' : '')).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const dt = (v) => (v ? new Date(v.includes('T') ? v : v.replace(' ', 'T') + 'Z').toLocaleString('nl-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
 function FileChip({ f, signed }) {
@@ -400,6 +490,7 @@ function Conversation({ customer }) {
 /* Quotes made in Odoo by Noxdock (flows): state, the customer's replies, the signed PDF. */
 export function ApprovalPill({ q }) {
   const a = q.approval || {};
+  if (q.from_odoo) return <Pill>Made in Odoo</Pill>;
   if (q.state === 'signed' || q.state === 'cancelled') return null;
   if (a.state === 'approved') return <Pill tone="green">Approved by {a.by}</Pill>;
   if (a.state === 'refused') return <Pill tone="red">Refused by {a.by}{a.comment ? `: ${a.comment}` : ''}</Pill>;
@@ -411,7 +502,7 @@ export function QuoteActions({ q, onDone }) {
   const { staff } = useAuth();
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
-  if (q.state === 'signed' || q.state === 'cancelled') return null;
+  if (q.from_odoo || q.state === 'signed' || q.state === 'cancelled') return null;
   const decide = async (approve, send = false) => {
     let comment = '';
     if (!approve) { comment = window.prompt(`Why is ${q.name} refused? (the colleague sees this)`) ?? null; if (comment === null) return; }
@@ -488,7 +579,7 @@ function Quotes({ customerId, customer }) {
             <li key={q.id} className="py-3">
               <div className="flex items-center gap-3 flex-wrap">
                 <span className="font-mono text-[12.5px] text-zinc-700">{q.name}</span>
-                <span className="flex-1 min-w-[160px] text-[12.5px] text-zinc-500 truncate">{q.lines.map((l) => `${l.qty} × ${l.name}`).join(', ')}</span>
+                <span className="flex-1 min-w-[160px] text-[12.5px] text-zinc-500 truncate">{(q.lines || []).map((l) => `${l.qty} × ${l.name}`).join(', ')}</span>
                 <span className="text-[13px] tabular-nums text-zinc-900">{eur(q.amount)}</span>
                 <Pill tone={st[1]}>{st[0]}</Pill>
                 <ApprovalPill q={q} />
@@ -496,8 +587,8 @@ function Quotes({ customerId, customer }) {
                 <a href={`https://koodh.odoo.com/odoo/sales/${q.odoo_id}`} target="_blank" rel="noopener noreferrer" className="text-[12px] text-[#5f6ca3] hover:underline inline-flex items-center gap-1">Odoo<ExternalLink className="w-3 h-3" /></a>
               </div>
               <p className="text-[11.5px] text-zinc-400 mt-0.5">
-                Made {ago(q.created_at)} by {q.created_by}{q.sent_at ? ` · sent ${ago(q.sent_at)}` : ''}{q.validity ? ` · valid until ${q.validity}` : ''}
-                {q.signed_by ? ` · signed by ${q.signed_by} on ${dt(q.signed_on)}` : ''}
+                Made {q.from_odoo ? day(q.created_at) : ago(q.created_at)} by {q.created_by}{q.sent_at ? ` · sent ${ago(q.sent_at)}` : ''}{q.validity ? ` · valid until ${q.validity}` : ''}
+                {q.signed_by ? ` · signed by ${q.signed_by}${q.signed_on ? ` on ${day(q.signed_on)}` : ''}` : ''}
               </p>
               {q.sent_unapproved && <p className="mt-1 text-[12px] text-red-600">Sent from Odoo without the Manager's approval.</p>}
               {q.approval?.reason && q.approval.state === 'pending' && <p className="mt-1 text-[12px] text-amber-700">{q.approval.reason}</p>}

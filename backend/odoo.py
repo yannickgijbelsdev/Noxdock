@@ -216,9 +216,7 @@ def _day(v) -> Optional[str]:
 
 
 async def sync_invoices(s: dict) -> int:
-    since = (datetime.now(timezone.utc) - timedelta(days=550)).strftime("%Y-%m-%d")
-    domain = [["move_type", "in", ["out_invoice", "out_refund"]], ["state", "=", "posted"],
-              "|", ["invoice_date", ">=", since], ["payment_state", "in", ["not_paid", "partial"]]]
+    domain = [["move_type", "in", ["out_invoice", "out_refund"]], ["state", "=", "posted"]]   # all of them: the customer's full history
     rows = await call(s, "account.move", "search_read", [domain], {"fields": INVOICE_FIELDS, "limit": 5000, "order": "invoice_date desc"})
     customers = {c["odoo_partner_id"]: c for c in await C.db().customers.find({"odoo_partner_id": {"$ne": None}}, {"_id": 0, "id": 1, "odoo_partner_id": 1}).to_list(5000)}
     before = {i["odoo_id"]: i.get("payment_state") for i in await C.db().invoices.find({"odoo_id": {"$in": [m["id"] for m in rows]}}, {"_id": 0, "odoo_id": 1, "payment_state": 1}).to_list(10000)}
@@ -266,6 +264,12 @@ async def sync_once() -> dict:
             logger.warning("odoo contacts: %s", e)
             out["contacts"] = None
         out["invoices"] = await sync_invoices(s)
+        import quotes
+        try:
+            out["quotes"] = await quotes.import_from_odoo(s)
+        except Exception as e:  # noqa: BLE001 — old quotes are history; never block payment rules
+            logger.warning("odoo quotes: %s", e)
+            out["quotes"] = None
         out["actions"] = await apply_rules()
         out["linked"] = await accounts.link_open()
         try:
@@ -388,7 +392,7 @@ async def get_customer(cid: str, request: Request):
     c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(404, "Not found")
-    inv = await C.db().invoices.find({"customer_id": cid}, {"_id": 0}).sort("date", -1).to_list(200)
+    inv = await C.db().invoices.find({"customer_id": cid}, {"_id": 0}).sort("date", -1).to_list(1000)
     for i in inv:
         i["days_late"] = _days_late(i)
     tickets = await C.db().tickets.find({"$or": [{"tenant_id": {"$in": [p["tenant_id"] for p in c.get("platforms") or [] if p.get("tenant_id")] or ["-"]}},
@@ -593,6 +597,14 @@ async def invoice_pdf(odoo_id: int, request: Request):
 
 
 # ── services ──────────────────────────────────────────────────────────────
+class ServiceLogin(BaseModel):
+    email: str = Field(min_length=3, max_length=200)
+    name: str = Field("", max_length=160)
+    platform: str = Field("", max_length=20)
+    tenant_id: str = Field("", max_length=80)
+    tenant_name: str = Field("", max_length=160)
+
+
 class ServiceIn(BaseModel):
     product_id: int                                  # Odoo product.product id
     platform: str = Field("", max_length=20)
@@ -601,24 +613,109 @@ class ServiceIn(BaseModel):
     price: Optional[float] = Field(None, ge=0)
     period: str = "quarterly"
     note: str = Field("", max_length=500)
+    existing: bool = False                           # the customer already has it: no quote, it runs from start_date
+    start_date: Optional[str] = Field(None, max_length=10)   # YYYY-MM-DD
+    logins: List[ServiceLogin] = Field(default_factory=list, max_length=40)
+
+
+def _start(day: Optional[str]) -> datetime:
+    try:
+        d = datetime.strptime(day or "", "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise HTTPException(400, "Fill in the date the service started (or starts)")
+    if not (datetime(2000, 1, 1, tzinfo=timezone.utc) <= d <= datetime.now(timezone.utc) + timedelta(days=366)):
+        raise HTTPException(400, "That start date is out of range")
+    return d
+
+
+async def _check_logins(c: dict, logins: list) -> list:
+    """Only the customer's own people: its Odoo contacts, its e-mail and the accounts found on Clara, Campaigns and VDC."""
+    known = {(c.get("email") or "").lower(), *(e.lower() for e in c.get("contact_emails") or []),
+             *((a.get("email") or "").lower() for a in c.get("platform_accounts") or [])}
+    if c.get("odoo_partner_id"):
+        known |= {r["email"].lower() for r in await C.db().contacts.find({"company_odoo_id": c["odoo_partner_id"]}, {"_id": 0, "email": 1}).to_list(500) if r.get("email")}
+    out, seen = [], set()
+    for x in logins:
+        e = x.email.strip().lower()
+        if e not in known:
+            raise HTTPException(400, f"{x.email} is not one of {c['name']}'s contacts")
+        key = (e, x.platform, x.tenant_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"email": e, "name": x.name.strip(), "platform": x.platform, "tenant_id": x.tenant_id, "tenant_name": x.tenant_name})
+    return out
 
 
 @router.post("/customers/{cid}/services")
 async def add_service(cid: str, body: ServiceIn, request: Request):
+    """New service → it goes on a quote (Manager approval, as every quote) and switches on once the customer signs.
+    A service the customer already has → no quote; it runs from the start date given."""
     staff = await C.require_page(request, "customers")
-    if not await C.db().customers.find_one({"id": cid}):
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
+    if not c:
         raise HTTPException(404, "Not found")
     p = await C.db().products.find_one({"odoo_id": body.product_id}, {"_id": 0})
     if not p:
         raise HTTPException(400, "Unknown product — sync the products from Odoo first")
     if body.period not in PERIODS:
         raise HTTPException(400, "Unknown period")
+    logins = await _check_logins(c, body.logins)
+    price = body.price if body.price is not None else p.get("price")
     svc = {"id": C.new_id(), "product_id": p["odoo_id"], "product_name": p["name"], "code": p.get("code"), "platform": body.platform,
-           "tenant_id": body.tenant_id, "tenant_name": body.tenant_name, "price": body.price if body.price is not None else p.get("price"),
-           "period": body.period, "note": body.note, "status": "active", "since": C.iso(), "history": [{"at": C.iso(), "status": "active", "by": staff["name"]}]}
+           "tenant_id": body.tenant_id, "tenant_name": body.tenant_name, "price": price, "period": body.period, "note": body.note, "logins": logins}
+    if body.existing:
+        start = _start(body.start_date)
+        svc.update(status="active", existing=True, starts_on=start.strftime("%Y-%m-%d"), since=C.iso(start),
+                   history=[{"at": C.iso(), "status": "active", "by": staff["name"], "reason": f"Customer already has it — runs since {start.strftime('%d/%m/%Y')}, no quote"}])
+    else:
+        if body.start_date:
+            svc["starts_on"] = _start(body.start_date).strftime("%Y-%m-%d")
+        import quotes
+        try:
+            q = await quotes.create_quote(cid, [{"odoo_id": p["odoo_id"], "qty": 1, "price": price}], staff["name"],
+                                          note=f"{p['name']}{' — ' + body.tenant_name if body.tenant_name else ''}{(' — ' + body.note) if body.note else ''}")
+        except quotes.QuoteError as e:
+            raise HTTPException(400, f"Couldn't make the quote: {e}")
+        svc.update(status="quoted", quote_id=q["id"], quote_name=q["name"], since=C.iso(),
+                   history=[{"at": C.iso(), "status": "quoted", "by": staff["name"], "reason": f"On quote {q['name']} — switches on when the customer signs"}])
     await C.db().customers.update_one({"id": cid}, {"$push": {"services": svc}, "$set": {"updated_at": C.iso()}})
-    await C.audit(staff, "service.added", svc["product_name"], customer=cid)
+    await C.audit(staff, "service.added", svc["product_name"], customer=cid, existing=body.existing, quote=svc.get("quote_name"))
     return svc
+
+
+class LoginsIn(BaseModel):
+    logins: List[ServiceLogin] = Field(default_factory=list, max_length=40)
+
+
+@router.put("/customers/{cid}/services/{sid}/logins")
+async def service_logins(cid: str, sid: str, body: LoginsIn, request: Request):
+    staff = await C.require_page(request, "customers")
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
+    if not c or not any(x["id"] == sid for x in c.get("services") or []):
+        raise HTTPException(404, "Service not found")
+    logins = await _check_logins(c, body.logins)
+    await _mark(cid, sid, logins=logins)
+    await C.audit(staff, "service.logins", sid, customer=cid, logins=[x["email"] for x in logins])
+    return {"logins": logins}
+
+
+async def quote_decided(q: dict, signed: bool):
+    """A quote with services on it was signed (they switch on) or cancelled (they stop)."""
+    c = await C.db().customers.find_one({"id": q["customer_id"]}, {"_id": 0}) or {}
+    for s in [x for x in c.get("services") or [] if x.get("quote_id") == q["id"] and x.get("status") == "quoted"]:
+        if signed:
+            await set_service(c["id"], s["id"], "active", "Noxdock", f"Quote {q['name']} signed")
+            since = s.get("starts_on") and _start(s["starts_on"])
+            await _mark(c["id"], s["id"], since=C.iso(since) if since and since > C.now() else C.iso())
+        else:
+            await _mark(c["id"], s["id"], status="stopped", since=C.iso())
+            c2 = await C.db().customers.find_one({"id": c["id"]}, {"_id": 0, "services": 1})
+            services = c2.get("services") or []
+            for x in services:
+                if x["id"] == s["id"]:
+                    x.setdefault("history", []).append({"at": C.iso(), "status": "stopped", "by": "Noxdock", "reason": f"Quote {q['name']} cancelled"})
+            await C.db().customers.update_one({"id": c["id"]}, {"$set": {"services": services}})
 
 
 class ServiceStateIn(BaseModel):

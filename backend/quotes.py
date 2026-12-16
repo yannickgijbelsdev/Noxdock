@@ -83,7 +83,7 @@ async def _lines(products: list) -> list:
             continue
         if not await C.db().products.find_one({"odoo_id": pid}):
             raise QuoteError(f"Product {pid} is not in Odoo's product list")
-        out.append((pid, qty))
+        out.append((pid, qty, p.get("price")))
     if not out:
         raise QuoteError("No products chosen")
     return out
@@ -93,16 +93,18 @@ async def _lines(products: list) -> list:
 async def create_quote(cid: str, products: list, by: str, validity_days: int = 30, note: str = "") -> dict:
     c = await _customer(cid)
     lines = await _lines(products)
-    vals = {"partner_id": c["odoo_partner_id"], "order_line": [[0, 0, {"product_id": pid, "product_uom_qty": qty}] for pid, qty in lines]}
+    vals = {"partner_id": c["odoo_partner_id"], "order_line": [[0, 0, {"product_id": pid, "product_uom_qty": qty, **({"price_unit": float(price)} if price is not None else {})}]
+                                                               for pid, qty, price in lines]}
     if validity_days:
         vals["validity_date"] = (C.now() + timedelta(days=int(validity_days))).strftime("%Y-%m-%d")
     if note:
         vals["note"] = note[:4000]
     oid = _id(await _call("sale.order", "create", [vals]))
     o = (await _call("sale.order", "read", [[oid]], {"fields": QUOTE_FIELDS}))[0]
-    names = {p["odoo_id"]: p for p in await C.db().products.find({"odoo_id": {"$in": [pid for pid, _ in lines]}}, {"_id": 0}).to_list(200)}
+    names = {p["odoo_id"]: p for p in await C.db().products.find({"odoo_id": {"$in": [pid for pid, _, _ in lines]}}, {"_id": 0}).to_list(200)}
     q = {"id": C.new_id(), "odoo_id": oid, "name": o.get("name"), "customer_id": cid, "customer_name": c["name"], "partner_id": c["odoo_partner_id"],
-         "lines": [{"odoo_id": pid, "name": names.get(pid, {}).get("name", str(pid)), "qty": qty, "price": names.get(pid, {}).get("price")} for pid, qty in lines],
+         "lines": [{"odoo_id": pid, "name": names.get(pid, {}).get("name", str(pid)), "qty": qty, "price": price if price is not None else names.get(pid, {}).get("price")}
+                   for pid, qty, price in lines],
          "amount": o.get("amount_total") or 0, "currency": (o.get("currency_id") or [None, "EUR"])[1], "state": STATE.get(o.get("state"), "draft"),
          "validity": o.get("validity_date") or None, "signed_by": None, "signed_on": None, "sent_at": None, "messages": [], "files": [],
          "seen_message_ids": [], "invoice_ids": [], "created_by": by, "created_at": C.iso(), "updated_at": C.iso(),
@@ -294,7 +296,7 @@ async def follow_all() -> int:
     """Quotes still open, and signed ones in their first days (for the signed PDF and late replies)."""
     since = C.iso(C.now() - timedelta(days=120))
     recent = C.iso(C.now() - timedelta(days=14))
-    rows = await C.db().quotes.find({"gone": {"$ne": True}, "created_at": {"$gte": since},
+    rows = await C.db().quotes.find({"gone": {"$ne": True}, "from_odoo": {"$ne": True}, "created_at": {"$gte": since},
                                      "$or": [{"state": {"$in": ["draft", "sent"]}}, {"updated_at": {"$gte": recent}}]}, {"_id": 0}).to_list(500)
     import flows
     from realtime import hub
@@ -307,6 +309,12 @@ async def follow_all() -> int:
             continue
         for kind, data in events:
             n += 1
+            if kind in ("quote_signed", "quote_cancelled"):   # services that were waiting on this quote
+                import odoo
+                try:
+                    await odoo.quote_decided(data["quote"], kind == "quote_signed")
+                except Exception:  # noqa: BLE001 — never block the order and the flows
+                    logger.exception("services of %s", data["quote"].get("name"))
             if kind == "quote_signed":        # a signed quote becomes an order to set up and deliver
                 import orders
                 await orders.create_from_quote(data["quote"], data.get("signed_pdf"))
@@ -318,6 +326,59 @@ async def follow_all() -> int:
             await hub.to_all_staff({"t": "quote." + kind.split("_", 1)[1], "quote": data["quote"]["name"], "customer": data["customer"].get("name"),
                                     "customer_id": data["customer"].get("id"), "text": (data.get("message") or {}).get("text", "")[:300]})
     return n
+
+
+# ── quotes made in Odoo itself ────────────────────────────────────────────
+def _odoo_time(v) -> Optional[str]:
+    """Odoo's '2026-03-02 14:05:00' (UTC) → ISO."""
+    if not isinstance(v, str) or not v:
+        return None
+    return v.replace(" ", "T") + ("+00:00" if len(v) > 10 else "T00:00:00+00:00")
+
+
+async def import_from_odoo(s: dict) -> dict:
+    """Every quote and sales order in Odoo of a Noxdock customer shows up on that customer — also the ones made in
+    Odoo itself or before Noxdock existed. They are history: no Manager approval, no flows, no orders. Quotes that
+    Noxdock made itself are followed by follow() and left alone here."""
+    import odoo
+    customers = {c["odoo_partner_id"]: c for c in await C.db().customers.find({"odoo_partner_id": {"$ne": None}},
+                                                                               {"_id": 0, "id": 1, "name": 1, "odoo_partner_id": 1}).to_list(10000)}
+    if not customers:
+        return {"quotes": 0}
+    company_of = {r["odoo_id"]: r.get("company_odoo_id") for r in await C.db().contacts.find({}, {"_id": 0, "odoo_id": 1, "company_odoo_id": 1}).to_list(50000)}
+    rows = await odoo.call(s, "sale.order", "search_read", [[]], {"fields": QUOTE_FIELDS + ["user_id"], "limit": 5000, "order": "date_order desc"})
+    mine = []
+    for o in rows or []:
+        pid = (o.get("partner_id") or [None])[0]
+        cust = customers.get(pid) or customers.get(company_of.get(pid))
+        if cust:
+            mine.append((o, cust))
+    known = {q["odoo_id"]: q for q in await C.db().quotes.find({"odoo_id": {"$in": [o["id"] for o, _ in mine]}},
+                                                               {"_id": 0, "id": 1, "odoo_id": 1, "from_odoo": 1, "state": 1}).to_list(10000)}
+    todo = [(o, c) for o, c in mine if not (o["id"] in known and not known[o["id"]].get("from_odoo"))]
+    lines: dict = {}
+    if todo:
+        for ln in await odoo.call(s, "sale.order.line", "search_read", [[["order_id", "in", [o["id"] for o, _ in todo]]]],
+                                  {"fields": ["order_id", "product_id", "name", "product_uom_qty", "price_unit", "display_type"], "limit": 20000}) or []:
+            if ln.get("display_type"):
+                continue
+            prod = ln.get("product_id") or [None, ""]
+            lines.setdefault(ln["order_id"][0], []).append({"odoo_id": prod[0], "name": prod[1] or (ln.get("name") or "").split("\n")[0][:160],
+                                                           "qty": ln.get("product_uom_qty") or 0, "price": ln.get("price_unit")})
+    added = updated = 0
+    for o, cust in todo:
+        doc = {"odoo_id": o["id"], "name": o.get("name"), "customer_id": cust["id"], "customer_name": cust["name"], "partner_id": (o.get("partner_id") or [None])[0],
+               "lines": lines.get(o["id"], []), "amount": o.get("amount_total") or 0, "currency": (o.get("currency_id") or [None, "EUR"])[1],
+               "state": STATE.get(o.get("state"), "draft"), "validity": o.get("validity_date") or None, "signed_by": o.get("signed_by") or None,
+               "signed_on": o.get("signed_on") or None, "invoice_ids": o.get("invoice_ids") or [], "from_odoo": True, "approval": {"state": "imported"},
+               "created_by": (o.get("user_id") or [None, "Odoo"])[1] or "Odoo", "created_at": _odoo_time(o.get("date_order")) or C.iso(), "synced_at": C.iso()}
+        if o["id"] in known:
+            await C.db().quotes.update_one({"odoo_id": o["id"]}, {"$set": doc})
+            updated += 1
+        else:
+            await C.db().quotes.insert_one({"id": C.new_id(), **doc, "sent_at": None, "messages": [], "files": [], "seen_message_ids": [], "updated_at": C.iso()})
+            added += 1
+    return {"quotes": len(mine), "added": added, "updated": updated}
 
 
 # ── routes ────────────────────────────────────────────────────────────────

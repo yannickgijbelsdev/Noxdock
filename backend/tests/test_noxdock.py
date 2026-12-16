@@ -704,7 +704,7 @@ def test_odoo_customers_products_invoices_and_payment_rules(monkeypatch):
     r = c.post("/api/odoo/sync").json()
     assert r["products"] == 1 and r["invoices"] == 1 and r["actions"]["done"] == 1      # 45 days late: the reminder goes out by itself
     assert c.get("/api/products").json()["products"][0]["price"] == 120.0
-    svc = c.post(f"/api/customers/{cust['id']}/services", json={"product_id": 11, "platform": "clara", "tenant_id": "site-bs", "tenant_name": "Bakkerij Smets"}).json()
+    svc = c.post(f"/api/customers/{cust['id']}/services", json={"product_id": 11, "platform": "clara", "tenant_id": "site-bs", "tenant_name": "Bakkerij Smets", "existing": True, "start_date": "2025-06-01"}).json()
     assert svc["price"] == 120.0 and svc["status"] == "active"
     # now there is a service: the pause is proposed (not done); stop (60 days) not yet
     r = c.post("/api/odoo/sync").json()
@@ -1527,3 +1527,89 @@ def test_odoo_contacts_tickets_and_platform_accounts(monkeypatch):
     # pick another contact by hand: the ticket follows that contact's customer
     r = c.put(f"/api/tickets/{t1['id']}/contact", json={"odoo_id": 77}).json()
     assert r["contact"]["name"] == "Els Vos" and r["account"]["id"] == cust["id"]
+
+
+def test_odoo_history_and_existing_or_quoted_services(monkeypatch):
+    """All invoices and quotes of a customer come from Odoo; a service is either already running (date, no quote)
+    or goes on a quote and switches on when signed; logins are the customer's own people only."""
+    import asyncio as _a
+    import odoo
+    import quotes
+    import contacts
+    c = setup_owner()
+    calls = []
+    state = {"so": "draft"}
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        calls.append((model, meth, a))
+        if model == "res.partner" and meth == "search_read" and a[0] == [["email", "!=", False]]:
+            return [{"id": 41, "name": "Radio GRK vzw", "email": "info@grk.fm", "is_company": True, "commercial_partner_id": [41, "Radio GRK vzw"]},
+                    {"id": 42, "name": "Jan Peeters", "email": "jan@grk.fm", "commercial_partner_id": [41, "Radio GRK vzw"], "parent_id": [41, "Radio GRK vzw"]}]
+        if model == "res.partner" and meth == "read":
+            return [{"id": a[0][0], "name": "Radio GRK vzw"}]
+        if model == "res.partner" and meth == "search_read":
+            return []
+        if model == "product.product":
+            return [{"id": 5, "display_name": "Clara Site", "list_price": 120, "type": "service", "active": True}]
+        if model == "account.move" and meth == "search_read":
+            assert a[0] == [["move_type", "in", ["out_invoice", "out_refund"]], ["state", "=", "posted"]]   # no date limit any more
+            return [{"id": 900, "name": "INV/2019/0001", "partner_id": [42, "Jan"], "commercial_partner_id": [41, "Radio GRK vzw"], "invoice_date": "2019-02-01",
+                     "amount_total": 99, "amount_residual": 0, "payment_state": "paid", "move_type": "out_invoice", "currency_id": [1, "EUR"]}]
+        if model == "sale.order" and meth == "search_read":
+            return [{"id": 300, "name": "S00012", "state": "sale", "amount_total": 484, "partner_id": [42, "Jan Peeters"], "date_order": "2021-05-04 10:00:00",
+                     "user_id": [2, "Yannick"], "signed_by": "Jan"},
+                    {"id": 301, "name": "S00013", "state": "draft", "amount_total": 10, "partner_id": [999, "Someone else"], "date_order": "2022-01-01 10:00:00"}]
+        if model == "sale.order.line":
+            return [{"order_id": [300, "S00012"], "product_id": [5, "Clara Site"], "name": "Clara Site", "product_uom_qty": 4, "price_unit": 100},
+                    {"order_id": [300, "S00012"], "display_type": "line_section", "name": "Section"}]
+        if model == "sale.order" and meth == "create":
+            assert a[0]["order_line"][0][2] == {"product_id": 5, "product_uom_qty": 1, "price_unit": 90.0}
+            return 400
+        if model == "sale.order" and meth == "read":
+            return [{"id": 400, "name": "S00400", "state": state["so"], "amount_total": 108.9, "partner_id": [41, "Radio GRK vzw"], "signed_by": "Jan" if state["so"] == "sale" else False}]
+        if model in ("res.country", "ir.attachment", "mail.message"):
+            return []
+        if model == "sale.order" and meth == "write":
+            return True
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+
+    async def no_ask(p, emails):
+        return []
+    monkeypatch.setattr(contacts, "_ask", no_ask)
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
+    cust = c.post("/api/customers", json={"name": "Radio GRK vzw", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
+    r = c.post("/api/odoo/sync").json()
+    assert r["quotes"] == {"quotes": 1, "added": 1, "updated": 0}
+    cu = c.get(f"/api/customers/{cust['id']}").json()
+    assert [i["number"] for i in cu["invoices"]] == ["INV/2019/0001"]
+    qs = c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"]
+    assert len(qs) == 1 and qs[0]["name"] == "S00012" and qs[0]["from_odoo"] and qs[0]["state"] == "signed"
+    assert qs[0]["lines"] == [{"odoo_id": 5, "name": "Clara Site", "qty": 4, "price": 100}] and qs[0]["created_at"].startswith("2021-05-04")
+    assert c.get("/api/quotes", params={"approval": "pending"}).json()["quotes"] == []        # history: nothing for the Manager
+    assert c.post("/api/odoo/sync").json()["quotes"]["updated"] == 1                            # second round: updated, not doubled
+    # a service the customer already has: no quote, needs a date, logins only of the customer's own people
+    base = {"product_id": 5, "period": "quarterly", "existing": True}
+    assert c.post(f"/api/customers/{cust['id']}/services", json=base).status_code == 400
+    bad = c.post(f"/api/customers/{cust['id']}/services", json={**base, "start_date": "2024-01-01", "logins": [{"email": "evil@x.com"}]})
+    assert bad.status_code == 400 and "not one of" in bad.json()["detail"]
+    n_quotes = len([x for x in calls if x[:2] == ("sale.order", "create")])
+    s1 = c.post(f"/api/customers/{cust['id']}/services", json={**base, "start_date": "2024-01-01",
+                                                               "logins": [{"email": "Jan@grk.fm", "name": "Jan", "platform": "clara", "tenant_id": "grk"}]}).json()
+    assert s1["status"] == "active" and s1["since"].startswith("2024-01-01") and s1["starts_on"] == "2024-01-01" and "quote_id" not in s1
+    assert s1["logins"] == [{"email": "jan@grk.fm", "name": "Jan", "platform": "clara", "tenant_id": "grk", "tenant_name": ""}]
+    assert len([x for x in calls if x[:2] == ("sale.order", "create")]) == n_quotes
+    r = c.put(f"/api/customers/{cust['id']}/services/{s1['id']}/logins", json={"logins": [{"email": "info@grk.fm"}, {"email": "jan@grk.fm"}]})
+    assert [x["email"] for x in r.json()["logins"]] == ["info@grk.fm", "jan@grk.fm"]
+    # a new service: on a quote (custom price), waits for signing, then switches on
+    s2 = c.post(f"/api/customers/{cust['id']}/services", json={"product_id": 5, "period": "quarterly", "price": 90}).json()
+    assert s2["status"] == "quoted" and s2["quote_name"] == "S00400"
+    q = [x for x in c.get(f"/api/customers/{cust['id']}/quotes").json()["quotes"] if x["name"] == "S00400"][0]
+    assert q["approval"]["state"] == "pending" and not q.get("from_odoo")
+    state["so"] = "sale"
+    _a.run(quotes.follow_all())
+    svc = {x["id"]: x for x in c.get(f"/api/customers/{cust['id']}").json()["services"]}
+    assert svc[s2["id"]]["status"] == "active" and svc[s1["id"]]["status"] == "active"
