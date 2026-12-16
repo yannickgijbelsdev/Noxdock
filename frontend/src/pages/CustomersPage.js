@@ -432,10 +432,17 @@ function Detail({ id }) {
                   <p className="text-[13.5px] font-medium text-zinc-900">{s.product_name}</p>
                   <p className="text-[12px] text-zinc-500">{eur(s.price)} {PERIOD[s.period]}{s.tenant_name ? ` · ${PLATFORM_LABEL[s.platform] || s.platform} — ${s.tenant_name}` : ''}
                     {s.status === 'quoted' ? ` · waiting for the customer to sign${s.starts_on ? ` · starts ${s.starts_on}` : ''}` : s.starts_on ? ` · since ${new Date(s.starts_on).toLocaleDateString('nl-BE')}` : ` · since ${ago(s.since)}`}
-                    {s.existing ? ' · already had it (no quote)' : ''}{s.platform_result && s.platform_result !== 'done' ? ` · ${s.platform_result}` : ''}</p>
+                    {s.existing && !s.detected ? ' · already had it (no quote)' : ''}{s.platform_result && s.platform_result !== 'done' ? ` · ${s.platform_result}` : ''}</p>
                   <p className="text-[11.5px] text-zinc-400 mt-0.5">{(s.logins || []).length ? `Logins: ${s.logins.map((l) => `${l.name || l.email}${l.platform ? ` (${PLATFORM_LABEL[l.platform] || l.platform})` : ''}`).join(', ')}` : 'No logins linked'}
                     {' · '}<button type="button" className="text-[#5f6ca3] hover:underline" onClick={() => setLoginsFor(s)} data-testid="service-logins-edit">Logins</button></p>
                 </div>
+                {s.detected && (
+                  <span className="flex items-center gap-1.5" data-testid="service-detected">
+                    <Pill tone="amber">{s.period_guessed ? 'Detected — check period' : 'Detected — check'}</Pill>
+                    <button type="button" className={softBtn} onClick={async () => { try { await api.post(`/customers/${c.id}/services/${s.id}/checked`); load(); } catch (e) { toast.error(errText(e)); } }}>
+                      <Check className="w-4 h-4" />Looks right</button>
+                  </span>
+                )}
                 <Pill tone={(SVC[s.status] || SVC.active)[1]}>{(SVC[s.status] || SVC.active)[0]}{s.quote_name ? ` ${s.quote_name}` : ''}{s.paused_by_rule ? ' · payment rule' : ''}</Pill>
                 {isAdmin && !['active', 'quoted'].includes(s.status) && <button type="button" className={softBtn} onClick={() => state(s, 'active')}>Switch on</button>}
                 {isAdmin && s.status === 'active' && <button type="button" className={softBtn} onClick={() => state(s, 'paused')}>Pause</button>}

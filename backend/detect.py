@@ -113,3 +113,49 @@ async def detect_services(cid: str, request: Request):
     if not c:
         raise HTTPException(404, "Not found")
     return await proposals(c)
+
+
+async def auto_fill() -> dict:
+    """Customers in Odoo with no services yet get the services their latest invoice shows — once per customer, so a
+    service you remove later is not added again. Marked 'detected' so staff can check them; nothing on a platform changes."""
+    done, added = 0, 0
+    rows = await C.db().customers.find({"odoo_partner_id": {"$ne": None}, "services_detected_at": None}, {"_id": 0}).to_list(5000)
+    for c in rows:
+        if c.get("services"):
+            await C.db().customers.update_one({"id": c["id"]}, {"$set": {"services_detected_at": C.iso(), "services_detected": 0}})
+            continue
+        try:
+            found = await proposals(c)
+        except Exception as e:  # noqa: BLE001 — one customer never blocks the rest
+            logger.warning("detect %s: %s", c.get("name"), e)
+            continue
+        if not found["invoice"]:
+            continue                                   # no invoices yet: look again on a later sync
+        new = []
+        for p in [x for x in found["services"] if x["suggest"]]:
+            since = datetime.strptime(p["start_date"], "%Y-%m-%d")
+            new.append({"id": C.new_id(), "product_id": p["product_id"], "product_name": p["product_name"], "code": p["code"], "platform": p["platform"],
+                        "tenant_id": p["tenant_id"], "tenant_name": p["tenant_name"], "price": p["price"], "period": p["period"],
+                        "note": f"Detected from {p['last_invoice']}", "logins": [], "status": "active", "existing": True, "detected": True,
+                        "period_guessed": p["period_guessed"], "starts_on": p["start_date"], "since": since.strftime("%Y-%m-%dT00:00:00+00:00"),
+                        "history": [{"at": C.iso(), "status": "active", "by": "Noxdock",
+                                     "reason": f"Detected from invoice {found['invoice']['number']} — runs since {p['start_date']}, no quote"}]})
+        upd = {"$set": {"services_detected_at": C.iso(), "services_detected": len(new), "updated_at": C.iso()}}
+        if new:
+            upd["$push"] = {"services": {"$each": new}}
+        await C.db().customers.update_one({"id": c["id"], "services.0": {"$exists": False}}, upd)
+        await C.audit({"name": "Noxdock", "kind": "system"}, "service.detected", c["name"], customer=c["id"], services=[x["product_name"] for x in new])
+        done += 1
+        added += len(new)
+    return {"customers": done, "services": added}
+
+
+@router.post("/customers/{cid}/services/{sid}/checked")
+async def mark_checked(cid: str, sid: str, request: Request):
+    """Staff looked at a detected service and it is right."""
+    staff = await C.require_page(request, "customers")
+    r = await C.db().customers.update_one({"id": cid, "services.id": sid}, {"$unset": {"services.$.detected": "", "services.$.period_guessed": ""}})
+    if not r.matched_count:
+        raise HTTPException(404, "Service not found")
+    await C.audit(staff, "service.checked", sid, customer=cid)
+    return {"ok": True}

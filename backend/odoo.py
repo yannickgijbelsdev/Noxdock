@@ -270,6 +270,12 @@ async def sync_once() -> dict:
         except Exception as e:  # noqa: BLE001 — old quotes are history; never block payment rules
             logger.warning("odoo quotes: %s", e)
             out["quotes"] = None
+        import detect
+        try:
+            out["detected"] = await detect.auto_fill()
+        except Exception as e:  # noqa: BLE001 — filling in services is extra; never block payment rules
+            logger.warning("odoo detect: %s", e)
+            out["detected"] = None
         out["actions"] = await apply_rules()
         out["linked"] = await accounts.link_open()
         try:

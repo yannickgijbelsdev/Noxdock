@@ -1648,20 +1648,26 @@ def test_detect_services_from_latest_invoice(monkeypatch):
     monkeypatch.setattr(odoo, "_rpc", fake_rpc)
     c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
     cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
-    c.post("/api/odoo/sync")
+    r = c.post("/api/odoo/sync").json()
+    assert r["detected"] == {"customers": 1, "services": 1}
+    # the sync filled in what the latest invoice shows: running since its first invoice, marked to check
+    svcs = c.get(f"/api/customers/{cust['id']}").json()["services"]
+    assert len(svcs) == 1 and svcs[0]["product_id"] == 5 and svcs[0]["status"] == "active" and svcs[0]["detected"]
+    assert svcs[0]["period"] == "quarterly" and svcs[0]["price"] == 120 and svcs[0]["since"].startswith("2026-04-01")
     r = c.get(f"/api/customers/{cust['id']}/detect-services").json()
     assert r["invoice"]["number"] == "INV/2026/0003"
     got = {x["product_id"]: x for x in r["services"]}
     assert set(got) == {5, 8}                       # 6: once, >1 year ago · 7: once, not on the latest invoice
     clara = got[5]
     assert clara["period"] == "quarterly" and not clara["period_guessed"] and clara["start_date"] == "2026-04-01"
-    assert clara["price"] == 120 and clara["suggest"] and clara["on_latest"] and clara["invoices"] == 3
+    assert clara["price"] == 120 and clara["already"] and not clara["suggest"] and clara["invoices"] == 3
     assert not got[8]["known_product"] and not got[8]["suggest"]
-    # confirm it → it runs since its first invoice; detecting again shows it as already there
-    s = c.post(f"/api/customers/{cust['id']}/services", json={"product_id": 5, "price": 120, "period": "quarterly", "existing": True, "start_date": "2026-04-01"}).json()
-    assert s["status"] == "active" and s["since"].startswith("2026-04-01")
-    again = {x["product_id"]: x for x in c.get(f"/api/customers/{cust['id']}/detect-services").json()["services"]}
-    assert again[5]["already"] and not again[5]["suggest"]
+    # once per customer: a second sync adds nothing, also not after the service is stopped
+    c.put(f"/api/customers/{cust['id']}/services/{svcs[0]['id']}", json={"status": "stopped"})
+    assert c.post("/api/odoo/sync").json()["detected"] == {"customers": 0, "services": 0}
+    assert len(c.get(f"/api/customers/{cust['id']}").json()["services"]) == 1
+    assert c.post(f"/api/customers/{cust['id']}/services/{svcs[0]['id']}/checked").status_code == 200
+    assert "detected" not in c.get(f"/api/customers/{cust['id']}").json()["services"][0]
 
 
 def test_detect_period_helpers():
