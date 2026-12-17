@@ -298,3 +298,11 @@ button:not(:disabled):active { transform: scale(0.97); }
 /* "In a meeting" = do not disturb: red, readable in light and dark */
 .nx-chip-dnd { background: rgba(244, 63, 94, 0.10); color: #be123c; box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.25); }
 .theme-dark .nx-chip-dnd { background: rgba(244, 63, 94, 0.16); color: #fecdd3; box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.35); }
+
+/* Conversation bubbles: our messages, internal notes — readable in light and dark */
+.nx-bubble-out { background: #eceff8; }
+.nx-bubble-note { background: #fffbeb; box-shadow: inset 0 0 0 1px #fde68a; }
+.nx-bubble-tag { background: rgba(255, 255, 255, 0.7); color: #71717a; }
+.theme-dark .nx-bubble-out { background: rgba(115, 128, 182, 0.22); box-shadow: inset 0 0 0 1px rgba(115, 128, 182, 0.35); }
+.theme-dark .nx-bubble-note { background: rgba(245, 158, 11, 0.12); box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.35); }
+.theme-dark .nx-bubble-tag { background: rgba(255, 255, 255, 0.1); color: #d4d4d8; }

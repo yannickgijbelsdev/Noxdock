@@ -139,7 +139,16 @@ async def post(customer: dict, *, thread: str, text: str, by: dict, note: bool =
                                                       "res_model": model, "res_id": res_id, "mimetype": meta["type"]}])
         attachments.append(aid if isinstance(aid, int) else aid[0])
     # a colleague signs with their name; Noxdock itself (payment rules, flows) doesn't add a signature
-    body = as_html(text) if note or not by.get("email") else as_html(text + f"\n\n{by['name']}\nKoodh Support")
+    sig = None
+    if not note and by.get("email"):
+        import xink
+        sig = await xink.signature_html(by["email"])      # the colleague's own Xink signature, when Xink is linked
+    if note or not by.get("email"):
+        body = as_html(text)
+    elif sig:
+        body = as_html(text) + f'<div class="nx-signature">{sig}</div>'
+    else:
+        body = as_html(text + f"\n\n{by['name']}\nKoodh Support")
     kw = {"body": body, "message_type": "comment", "subtype_xmlid": "mail.mt_note" if note else "mail.mt_comment", "attachment_ids": attachments}
     if not note:
         kw["partner_ids"] = [customer["odoo_partner_id"]]
@@ -148,7 +157,18 @@ async def post(customer: dict, *, thread: str, text: str, by: dict, note: bool =
     author = await _author_partner(by) if by.get("email") else None
     if author:
         kw["author_id"] = author
-    mid = await _call(model, "message_post", [[res_id]], kw)
+    # Odoo 17.2+ escapes a body posted over RPC unless it is told the body is HTML (else the customer sees "<p>…<br/>")
+    try:
+        # with a Xink signature, Odoo's own "-- Koodh" user signature stays off
+        extra = {"body_is_html": True, **({"email_add_signature": False} if sig else {})}
+        mid = await _call(model, "message_post", [[res_id]], {**kw, **extra})
+    except Exception as e:  # noqa: BLE001 — QuoteError from Odoo
+        if "email_add_signature" in str(e):
+            mid = await _call(model, "message_post", [[res_id]], {**kw, "body_is_html": True})
+        elif "body_is_html" in str(e):
+            mid = await _call(model, "message_post", [[res_id]], kw)    # older Odoo: no such argument, and it takes HTML as is
+        else:
+            raise
     mid = mid if isinstance(mid, int) else (mid[0] if isinstance(mid, list) and mid else None)
     files = [await C.db().files.find_one({"id": f}, {"_id": 0, "id": 1, "name": 1, "type": 1, "size": 1}) for f in (file_ids or [])[:10]]
     doc = {"id": C.new_id(), "odoo_id": mid or ("nx-" + C.new_id(8)), "customer_id": customer["id"], "model": model, "res_id": res_id, "thread": label,

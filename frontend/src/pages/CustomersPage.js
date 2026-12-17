@@ -662,10 +662,10 @@ function Conversation({ customer }) {
             const out = m.direction === 'out';
             return (
               <li key={m.id} className={`flex ${out ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 ${m.note ? 'bg-amber-50 ring-1 ring-amber-200' : out ? 'bg-[#eceff8]' : 'bg-zinc-50 vdc-soft-panel'}`}>
+                <div className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 ${m.note ? 'nx-bubble-note' : out ? 'nx-bubble-out' : 'bg-zinc-50 vdc-soft-panel'}`}>
                   <p className="text-[11.5px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
                     {m.note && <Lock className="w-3 h-3 text-amber-600" />}{m.author} · {dt(m.at)}
-                    <span className="rounded-full bg-white/70 px-1.5 text-[10.5px] text-zinc-500">{m.thread}</span>
+                    <span className="nx-bubble-tag rounded-full px-1.5 text-[10.5px]">{m.thread}</span>
                     {m.note && <span className="text-amber-700">internal note</span>}
                   </p>
                   <p className="text-[13px] text-zinc-800 whitespace-pre-wrap mt-0.5">{m.text}</p>
@@ -784,6 +784,7 @@ function NewQuote({ customer, open, onClose, onDone }) {
 function Quotes({ customerId, customer }) {
   const [rows, setRows] = useState(null);
   const [make, setMake] = useState(false);
+  const [open, setOpen] = useState(null);
   const load = useCallback(() => api.get(`/customers/${customerId}/quotes`).then(({ data }) => setRows(data.quotes)).catch(() => setRows([])), [customerId]);
   useEffect(() => { load(); }, [load]);
   useLive(useCallback((m) => { if ((m.t?.startsWith('quote.') && m.customer_id === customerId) || m.t === 'odoo.synced') load(); }, [load, customerId]));
@@ -793,12 +794,14 @@ function Quotes({ customerId, customer }) {
       <div className="flex items-center mb-2"><p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 flex-1">Quotes<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
         {customer?.odoo_partner_id && <button type="button" className={softBtn} onClick={() => setMake(true)} data-testid="quote-new"><Plus className="w-4 h-4" />Quote</button>}</div>
       {customer && <NewQuote customer={customer} open={make} onClose={() => setMake(false)} onDone={load} />}
+      <QuoteDialog id={open} onClose={() => setOpen(null)} onChanged={load} />
       {rows.length === 0 && <p className="text-[13px] text-zinc-400 py-2">No quotes yet.</p>}
       <ul className="divide-y divide-zinc-100">
         {rows.map((q) => {
           const st = QSTATE[q.state] || QSTATE.draft;
           return (
-            <li key={q.id} className="py-3">
+            <li key={q.id} className="py-3 cursor-pointer hover:bg-zinc-50 rounded-xl px-1 -mx-1" role="button" tabIndex={0} data-testid={`quote-row-${q.id}`}
+              onClick={(e) => { if (!e.target.closest('a,button,input,textarea')) setOpen(q.id); }} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && setOpen(q.id)}>
               <div className="flex items-center gap-3 flex-wrap">
                 <span className="font-mono text-[12.5px] text-zinc-700">{q.name}</span>
                 <span className="flex-1 min-w-[160px] text-[12.5px] text-zinc-500 truncate">{(q.lines || []).map((l) => `${l.qty} × ${l.name}`).join(', ')}</span>
@@ -932,6 +935,151 @@ function InvoiceDialog({ id, onClose }) {
   );
 }
 
+/* One quote with everything on it: lines, VAT, totals and terms live from Odoo, plus approval, replies, files and invoices. */
+export function QuoteDialog({ id, onClose, onChanged }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState('');
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [inv, setInv] = useState(null);
+  const load = useCallback(() => {
+    if (!id) return;
+    setErr('');
+    api.get(`/quotes/${id}`).then(({ data }) => setD(data)).catch((e) => setErr(errText(e)));
+  }, [id]);
+  useEffect(() => { setD(null); load(); }, [load]);
+  const openPdf = async () => {
+    setPdfBusy(true);
+    const w = window.open('', '_blank');
+    try {
+      const { data } = await api.get(`/quotes/${id}/pdf`, { responseType: 'blob' });
+      const url = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
+      if (w) w.location.href = url; else window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      if (w) w.close();
+      let msg = 'No PDF for this quote';
+      try { msg = JSON.parse(await e.response.data.text()).detail || msg; } catch { /* keep the default */ }
+      toast.error(msg);
+    } finally { setPdfBusy(false); }
+  };
+  const st = d ? (QSTATE[d.state] || QSTATE.draft) : null;
+  const products = (d?.lines || []).filter((l) => l.kind === 'product');
+  const a = d?.approval || {};
+  const facts = d ? [
+    ['Date', d.date ? day(d.date) : (d.from_odoo ? day(d.created_at) : ago(d.created_at))],
+    ['Valid until', d.validity ? day(d.validity) : ''],
+    ['Made by', d.created_by],
+    ['Salesperson', d.salesperson],
+    ['Payment terms', d.payment_terms],
+    ['Customer reference', d.ref],
+    ['Subscription', d.subscription ? [d.plan, d.next_invoice ? `next invoice ${day(d.next_invoice)}` : ''].filter(Boolean).join(' · ') || 'Yes' : ''],
+    ['Sent', d.sent_at ? ago(d.sent_at) : ''],
+    ['Signed', d.signed_by ? `${d.signed_by}${d.signed_on ? ` on ${day(d.signed_on)}` : ''}` : ''],
+    ['Approval', a.state ? `${a.state === 'approved' ? 'Approved' : a.state === 'refused' ? 'Refused' : 'Waiting for the Manager'}${a.by ? ` by ${a.by}` : ''}${a.at ? ` · ${ago(a.at)}` : ''}${a.comment ? ` — ${a.comment}` : ''}` : (d.from_odoo ? 'Made in Odoo' : '')],
+  ].filter(([, v]) => v) : [];
+  return (
+    <Dialog open={!!id} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 w-[calc(100vw-2rem)] max-w-3xl max-h-[88vh] rounded-[28px] p-0 flex flex-col overflow-hidden" data-testid="quote-dialog">
+        <DialogHeader className="px-6 pt-6 pb-3 shrink-0">
+          <DialogTitle className="font-display text-xl flex items-center gap-2 flex-wrap pr-8">
+            <BrandMark brand="odoo" className="w-4 h-4" />{d?.name || 'Quote'}
+            {st && <Pill tone={st[1]}>{st[0]}</Pill>}
+            {d && <ApprovalPill q={d} />}
+          </DialogTitle>
+          <DialogDescription className="text-zinc-500">{d ? `${d.customer_name || ''} · ${eur(d.total ?? d.amount)} incl. VAT` : 'Reading from Odoo…'}</DialogDescription>
+        </DialogHeader>
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-2">
+          {err && <p className="text-[13px] text-red-600">{err}</p>}
+          {!d && !err && <div className="h-40 rounded-2xl clara-skel" />}
+          {d && (
+            <div className="space-y-5">
+              {d.error && <p className="text-[12.5px] text-amber-700 px-1">Odoo didn't answer ({d.error}) — showing what Noxdock keeps.</p>}
+              {d.sent_unapproved && <p className="text-[12.5px] text-red-600 px-1">Sent from Odoo without the Manager's approval.</p>}
+              {a.reason && a.state === 'pending' && <p className="text-[12.5px] text-amber-700 px-1">{a.reason}</p>}
+              <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-2 rounded-2xl bg-zinc-50 vdc-soft-panel px-4 py-3 text-[13px]" data-testid="quote-facts">
+                {facts.map(([k, v]) => (
+                  <div key={k} className="min-w-0"><dt className="text-[11.5px] text-zinc-500">{k}</dt><dd className="text-zinc-900 break-words">{v}</dd></div>
+                ))}
+              </dl>
+              <div className="rounded-2xl bg-zinc-50 vdc-soft-panel overflow-hidden">
+                <table className="w-full table-fixed text-[13px]">
+                  <colgroup><col /><col className="w-[52px]" /><col className="w-[96px]" /><col className="w-[60px]" /><col className="w-[104px]" /></colgroup>
+                  <thead><tr className="text-[11.5px] text-zinc-500 text-left">
+                    <th className="px-4 py-2.5 font-medium">Product</th><th className="px-2 py-2.5 font-medium text-right">Qty</th>
+                    <th className="px-2 py-2.5 font-medium text-right">Price</th><th className="px-2 py-2.5 font-medium text-right">VAT</th><th className="px-4 py-2.5 font-medium text-right">Amount</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {d.live ? d.lines.map((l, i) => (l.kind !== 'product' ? (
+                      <tr key={i}><td colSpan={5} className={`px-4 py-2 text-[12px] ${l.kind === 'line_section' ? 'font-semibold text-zinc-800' : 'text-zinc-500 italic'}`}>{l.name}</td></tr>
+                    ) : (
+                      <tr key={i} className="bg-white align-top">
+                        <td className="px-4 py-2.5 min-w-0">
+                          <span className="block text-zinc-900 font-medium truncate" title={l.product || l.name}>{shortName(l.product || l.name)}</span>
+                          {lineNote(l) && <span className="block text-[11.5px] text-zinc-500 truncate" title={l.name}>{lineNote(l)}</span>}
+                        </td>
+                        <td className="px-2 py-2.5 text-right tabular-nums">{l.qty}</td>
+                        <td className="px-2 py-2.5 text-right tabular-nums whitespace-nowrap">{eur(l.price)}{l.discount ? <span className="block text-[11px] text-zinc-500">−{l.discount}%</span> : null}</td>
+                        <td className="px-2 py-2.5 text-right text-[12px] text-zinc-500 whitespace-nowrap" title={l.taxes.join(', ')}>{vatShort(l.taxes)}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{eur(l.subtotal)}</td>
+                      </tr>
+                    ))) : (d.lines || []).map((l, i) => (
+                      <tr key={i} className="bg-white"><td className="px-4 py-2.5 truncate">{shortName(l.name)}</td><td className="px-2 py-2.5 text-right tabular-nums">{l.qty}</td>
+                        <td className="px-2 py-2.5 text-right tabular-nums">{l.price != null ? eur(l.price) : '—'}</td><td className="px-2 py-2.5" /><td className="px-4 py-2.5" /></tr>
+                    ))}
+                    {d.live && products.length === 0 && <tr><td colSpan={5} className="px-4 py-3 text-zinc-500">No product lines.</td></tr>}
+                  </tbody>
+                </table>
+                <div className="px-4 py-3 text-[13px] space-y-1 border-t border-zinc-200 bg-white">
+                  {d.untaxed != null && <div className="flex justify-between text-zinc-500"><span>Excl. VAT</span><span className="tabular-nums">{eur(d.untaxed)}</span></div>}
+                  {d.tax != null && <div className="flex justify-between text-zinc-500"><span>VAT</span><span className="tabular-nums">{eur(d.tax)}</span></div>}
+                  <div className="flex justify-between font-semibold text-zinc-900 pt-1"><span>Total</span><span className="tabular-nums">{eur(d.total ?? d.amount)}</span></div>
+                </div>
+              </div>
+              {d.note && <div><p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Terms and notes</p><p className="text-[13px] text-zinc-700 whitespace-pre-line px-1">{d.note}</p></div>}
+              {(d.invoices || []).length > 0 && (
+                <div><p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Invoices from this quote</p>
+                  <ul className="rounded-2xl bg-zinc-50 vdc-soft-panel divide-y divide-zinc-100">
+                    {d.invoices.map((i) => (
+                      <li key={i.odoo_id} role="button" tabIndex={0} onClick={() => setInv(i.odoo_id)} onKeyDown={(e) => e.key === 'Enter' && setInv(i.odoo_id)}
+                        className="px-4 py-2.5 flex items-center gap-3 text-[13px] cursor-pointer hover:bg-white">
+                        <span className="font-mono text-[12px] text-zinc-600">{i.number}</span><span className="text-zinc-500">{i.date || ''}</span>
+                        <span className="flex-1 text-right tabular-nums">{eur(i.total)}</span>
+                        {i.open <= 0 ? <Pill tone="green">Paid</Pill> : <Pill tone="blue">{eur(i.open)} open</Pill>}
+                      </li>
+                    ))}
+                  </ul></div>
+              )}
+              {(d.files || []).length > 0 && (
+                <div><p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Files</p>
+                  <div className="flex flex-wrap gap-1.5">{d.files.map((f) => <FileChip key={f.id} f={f} signed={f.kind === 'signed_pdf'} />)}</div></div>
+              )}
+              {(d.messages || []).length > 0 && (
+                <div><p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Replies from the customer</p>
+                  <ul className="space-y-2">
+                    {d.messages.map((m, i) => (
+                      <li key={m.odoo_id || i} className="rounded-2xl bg-zinc-50 vdc-soft-panel px-4 py-2.5">
+                        <p className="text-[11.5px] text-zinc-500">{m.author}{m.at ? ` · ${ago(m.at)}` : ''}</p>
+                        <p className="text-[13px] text-zinc-800 whitespace-pre-line break-words">{m.text}</p>
+                        {(m.files || []).length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{m.files.map((f) => <FileChip key={f.id} f={f} />)}</div>}
+                      </li>
+                    ))}
+                  </ul></div>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="shrink-0 px-6 py-4 flex items-center justify-end gap-2 border-t border-zinc-100 flex-wrap">
+          {d && <span className="mr-auto"><QuoteActions q={d} onDone={() => { load(); onChanged?.(); }} /></span>}
+          {d?.odoo_id && <a href={`https://koodh.odoo.com/odoo/sales/${d.odoo_id}`} target="_blank" rel="noopener noreferrer" className={softBtn}>Odoo<ExternalLink className="w-3.5 h-3.5" /></a>}
+          <button type="button" className={softBtn} onClick={onClose}>Close</button>
+          <button type="button" className={primary} onClick={openPdf} disabled={pdfBusy || !d?.odoo_id} data-testid="quote-pdf"><Download className="w-4 h-4" />{pdfBusy ? 'Getting PDF…' : 'Open PDF'}</button>
+        </div>
+        <InvoiceDialog id={inv} onClose={() => setInv(null)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function InvoiceList({ rows, showCustomer = false }) {
   const [open, setOpen] = useState(null);
   return (
@@ -958,6 +1106,7 @@ export function InvoiceList({ rows, showCustomer = false }) {
 function ToApprove() {
   const { staff } = useAuth();
   const [rows, setRows] = useState([]);
+  const [open, setOpen] = useState(null);
   const load = useCallback(() => (staff?.manager ? api.get('/quotes', { params: { approval: 'pending' } }).then(({ data }) => setRows(data.quotes)).catch(() => {}) : Promise.resolve()), [staff?.manager]);
   useEffect(() => { load(); }, [load]);
   useLive(useCallback((m) => { if (m.t?.startsWith('quote.')) load(); }, [load]));
@@ -968,7 +1117,8 @@ function ToApprove() {
       <p className="text-[12px] text-zinc-500 mb-2">Every quote needs the Manager's OK before it can go to a customer.</p>
       <ul className="divide-y divide-zinc-100">
         {rows.map((q) => (
-          <li key={q.id} className="py-2.5 flex items-center gap-3 flex-wrap">
+          <li key={q.id} className="py-2.5 flex items-center gap-3 flex-wrap cursor-pointer hover:bg-zinc-50 rounded-xl px-1 -mx-1" role="button" tabIndex={0}
+            onClick={(e) => { if (!e.target.closest('a,button,input,textarea')) setOpen(q.id); }} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && setOpen(q.id)}>
             <span className="font-mono text-[12.5px] text-zinc-700">{q.name}</span>
             <Link to={`/customers/${q.customer_id}`} className="text-[13px] font-medium text-zinc-900 hover:text-[#5f6ca3]">{q.customer_name}</Link>
             <span className="flex-1 min-w-[160px] text-[12px] text-zinc-500 truncate">{q.lines.map((l) => `${l.qty} × ${l.name}`).join(', ')} · by {q.created_by}{q.approval?.reason ? ` · ${q.approval.reason}` : ''}</span>
@@ -977,6 +1127,7 @@ function ToApprove() {
           </li>
         ))}
       </ul>
+      <QuoteDialog id={open} onClose={() => setOpen(null)} onChanged={load} />
     </div>
   );
 }

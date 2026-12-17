@@ -86,6 +86,9 @@ async def context(staff: dict, *, ticket_id="", customer_id="", order_id="", quo
                         "assignee": o.get("assignee_name") or "", "due": day(o.get("due_at")), "delivery_note": o.get("delivery_note") or ""}
         customer_id, quote_id = customer_id or o["customer_id"], quote_id or o["quote_id"]
     q = await d.quotes.find_one({"$or": [{"id": quote_id}, {"name": quote_id}]}, {"_id": 0}) if quote_id else None
+    if not q and customer_id and not ticket_id and not invoice_id:
+        # written on the customer itself: the customer's latest quote that is still waiting for them
+        q = await d.quotes.find_one({"customer_id": customer_id, "state": {"$in": ["sent", "draft"]}}, {"_id": 0}, sort=[("created_at", -1)])
     if q:
         ctx["quote"] = {"name": q["name"], "amount": eur(q.get("amount")), "valid_until": day(q.get("validity")),
                         "items": "\n".join(f"- {l['qty']:g} × {l['name']}" for l in q.get("lines") or [])}
@@ -108,7 +111,7 @@ async def context(staff: dict, *, ticket_id="", customer_id="", order_id="", quo
     return ctx
 
 
-def fill(text: str, ctx: dict):
+def fill(text: str, ctx: dict, mark: bool = False):
     missing = []
 
     def one(m):
@@ -117,7 +120,7 @@ def fill(text: str, ctx: dict):
             cur = cur.get(part) if isinstance(cur, dict) else None
         if cur in (None, ""):
             missing.append(m.group(1))
-            return ""
+            return f"[{m.group(1)}]" if mark else ""     # in the composer it stays visible, so nobody sends a sentence with a hole in it
         return str(cur)
     out = re.sub(r"\{\{\s*([\w.]+)\s*\}\}", one, text or "")
     return out, sorted(set(missing))
@@ -205,6 +208,6 @@ async def render_template(tid: str, body: RenderIn, request: Request):
     if not t:
         raise HTTPException(404, "Not found")
     ctx = await context(staff, **body.model_dump())
-    text, miss1 = fill(t["body"], ctx)
-    subject, miss2 = fill(t.get("subject") or "", ctx)
+    text, miss1 = fill(t["body"], ctx, mark=True)
+    subject, miss2 = fill(t.get("subject") or "", ctx, mark=True)
     return {"text": text, "subject": subject, "missing": sorted(set(miss1 + miss2))}

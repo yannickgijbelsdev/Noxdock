@@ -1,0 +1,153 @@
+"""Xink e-mail signatures: the colleague's own Xink signature under every e-mail Noxdock sends for them.
+
+Xink's API (client credentials of an API user, Xink admin → Preferences → Admins) hands out each employee's
+signatures as HTML. Noxdock asks for the one marked "default for new mails" (or "for replies" when it is a reply)
+and keeps it for an hour. Only the scope `employeesignaturesread` is needed. The client secret is write-only
+and stored encrypted; env NOXDOCK_XINK_CLIENT_ID / NOXDOCK_XINK_CLIENT_SECRET win over the settings.
+"""
+import logging
+import os
+import re
+import time
+from typing import Optional
+from urllib.parse import quote
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+import core as C
+
+router = APIRouter(prefix="/api", tags=["xink"])
+logger = logging.getLogger("noxdock.xink")
+AUTH = "https://auth.xink.io"
+SCOPE = "employeesignaturesread"
+_token: dict = {"value": None, "until": 0.0, "root": None}
+_cache: dict = {}            # email → (until, {"new": html, "reply": html})
+TTL = 3600
+
+
+async def settings() -> dict:
+    s = await C.db().settings.find_one({"_id": "xink"}, {"_id": 0}) or {}
+    cid = os.environ.get("NOXDOCK_XINK_CLIENT_ID") or s.get("client_id") or ""
+    sec = os.environ.get("NOXDOCK_XINK_CLIENT_SECRET") or (C.decrypt(s["client_secret"]) if s.get("client_secret") else "")
+    return {"client_id": cid, "client_secret": sec, "enabled": bool(s.get("enabled", True)), "checked_at": s.get("checked_at"), "error": s.get("error")}
+
+
+def ready(s: dict) -> bool:
+    return bool(s["enabled"] and s["client_id"] and s["client_secret"])
+
+
+async def _auth(s: dict, client: httpx.AsyncClient) -> tuple:
+    if _token["value"] and _token["until"] > time.time() + 60 and _token["root"]:
+        return _token["value"], _token["root"]
+    r = await client.post(f"{AUTH}/OAuth/Token", data={"grant_type": "client_credentials", "client_id": s["client_id"],
+                                                       "client_secret": s["client_secret"], "scope": SCOPE})
+    if r.status_code != 200:
+        raise RuntimeError(f"Xink refused the API user ({r.status_code})")
+    tok = r.json()
+    root = _token["root"]
+    if not root:
+        d = await client.get(f"{AUTH}/Discovery", headers={"Authorization": f"Bearer {tok['access_token']}"})
+        root = (d.json() or {}).get("APIRoot") if d.status_code == 200 else None
+        if not root or not re.fullmatch(r"https://[a-z0-9-]+\.xink\.io/?", root):
+            raise RuntimeError("Xink didn't say where your account lives")
+    _token.update(value=tok["access_token"], until=time.time() + int(tok.get("expires_in") or 600), root=root.rstrip("/"))
+    return _token["value"], _token["root"]
+
+
+def _clean(htm: str) -> str:
+    """Xink's HTML minus anything that could run or load beyond images and links."""
+    htm = re.sub(r"(?is)<(script|style|iframe|object|embed|form)\b.*?</\1\s*>", "", htm or "")
+    htm = re.sub(r"(?is)<(script|iframe|object|embed|form|meta|link|base)\b[^>]*>", "", htm)
+    htm = re.sub(r"(?i)\son\w+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", htm)
+    htm = re.sub(r"(?i)(href|src)\s*=\s*([\"'])\s*javascript:[^\"']*\2", r"\1=\2#\2", htm)
+    return htm.strip()
+
+
+async def signatures(email: str, *, fresh: bool = False) -> dict:
+    """{"new": html, "reply": html} for this colleague ({} when Xink isn't set up or has none)."""
+    email = (email or "").strip().lower()
+    hit = _cache.get(email)
+    if hit and hit[0] > time.time() and not fresh:
+        return hit[1]
+    s = await settings()
+    if not ready(s) or not email:
+        return {}
+    async with httpx.AsyncClient(timeout=15) as client:
+        tok, root = await _auth(s, client)
+        r = await client.get(f"{root}/api/1.0/employee/{quote(email)}/signatures", headers={"Authorization": f"Bearer {tok}"})
+    if r.status_code == 404:
+        out = {}
+    elif r.status_code != 200:
+        raise RuntimeError(f"Xink answered {r.status_code}")
+    else:
+        sigs = [x for x in (r.json() or {}).get("Signatures") or [] if x.get("HTML")]
+        new = next((x for x in sigs if x.get("DefaultNew")), sigs[0] if sigs else None)
+        reply = next((x for x in sigs if x.get("DefaultReply")), new)
+        out = {"new": _clean(new["HTML"]), "reply": _clean(reply["HTML"])} if new else {}
+    _cache[email] = (time.time() + TTL, out)
+    return out
+
+
+async def signature_html(email: str, reply: bool = False) -> Optional[str]:
+    """The signature to put under a mail, or None (then the caller signs with name + Koodh Support)."""
+    try:
+        sig = await signatures(email)
+    except Exception as e:  # noqa: BLE001 — a signature never stops a mail
+        logger.warning("xink: %s", e)
+        return None
+    return sig.get("reply" if reply else "new") or None
+
+
+# ── settings ──────────────────────────────────────────────────────────────
+class XinkIn(BaseModel):
+    client_id: Optional[str] = Field(None, max_length=200)
+    client_secret: Optional[str] = Field(None, max_length=500)      # write-only
+    enabled: Optional[bool] = None
+
+
+def _public(s: dict) -> dict:
+    return {"client_id": s["client_id"], "has_secret": bool(s["client_secret"]), "enabled": s["enabled"], "ready": ready(s),
+            "checked_at": s.get("checked_at"), "error": s.get("error"),
+            "from_env": bool(os.environ.get("NOXDOCK_XINK_CLIENT_ID") or os.environ.get("NOXDOCK_XINK_CLIENT_SECRET"))}
+
+
+@router.get("/xink/settings")
+async def get_settings(request: Request):
+    await C.require_manager(request)
+    return _public(await settings())
+
+
+@router.put("/xink/settings")
+async def put_settings(body: XinkIn, request: Request):
+    admin = await C.require_manager(request)
+    upd = {}
+    if body.client_id is not None:
+        upd["client_id"] = body.client_id.strip()
+    if body.client_secret:
+        upd["client_secret"] = C.encrypt(body.client_secret.strip())
+    if body.enabled is not None:
+        upd["enabled"] = body.enabled
+    await C.db().settings.update_one({"_id": "xink"}, {"$set": upd}, upsert=True)
+    _token.update(value=None, until=0.0, root=None)
+    _cache.clear()
+    await C.audit(admin, "xink.settings", "", **{k: ("(set)" if k == "client_secret" else v) for k, v in upd.items()})
+    return _public(await settings())
+
+
+@router.post("/xink/test")
+async def test(request: Request):
+    """Fetch your own signature from Xink: shows whether it works, and what goes under your mails."""
+    staff = await C.require_manager(request)
+    s = await settings()
+    if not ready(s):
+        raise HTTPException(400, "Fill in the client id and secret of the Xink API user first")
+    _token.update(value=None, until=0.0, root=None)
+    try:
+        sig = await signatures(staff["email"], fresh=True)
+        await C.db().settings.update_one({"_id": "xink"}, {"$set": {"checked_at": C.iso(), "error": None}}, upsert=True)
+    except Exception as e:  # noqa: BLE001
+        await C.db().settings.update_one({"_id": "xink"}, {"$set": {"checked_at": C.iso(), "error": str(e)[:200]}}, upsert=True)
+        raise HTTPException(502, str(e)[:200])
+    return {"ok": True, "found": bool(sig), "html": sig.get("new", ""), "email": staff["email"]}

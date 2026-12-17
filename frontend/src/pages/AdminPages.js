@@ -528,6 +528,46 @@ export function MicrosoftCard() {
 }
 
 
+/* ── Xink: each colleague's own e-mail signature under the mails Noxdock sends for them ─── */
+export function XinkCard() {
+  const [x, setX] = useState(null);
+  const [secret, setSecret] = useState('');
+  const [test, setTest] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.get('/xink/settings').then(({ data }) => setX(data)).catch(() => {}); }, []);
+  const save = async (patch, ok = 'Saved') => { try { const { data } = await api.put('/xink/settings', patch); setX(data); toast.success(ok); } catch (e) { toast.error(errText(e)); } };
+  if (!x) return null;
+  return (
+    <div className={`${card} space-y-4`} data-testid="xink-card">
+      <div>
+        <p className="text-[15px] font-semibold text-zinc-900">Xink signatures</p>
+        <p className="text-[12.5px] text-zinc-500">Every e-mail a colleague sends from Noxdock (through Odoo) gets their own Xink signature — the one set as default for new mails. Without Xink it ends with their name and "Koodh Support".
+          Make an API user in Xink (Preferences → Admins) with the scope <span className="font-mono">employeesignaturesread</span>.</p>
+      </div>
+      <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Client ID (Xink API user)</span>
+        <input className={field} defaultValue={x.client_id} disabled={x.from_env} onBlur={(e) => e.target.value !== x.client_id && save({ client_id: e.target.value })} data-testid="xink-client" /></label>
+      <div className="flex gap-2 items-end">
+        <label className="block flex-1"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Client secret {x.has_secret ? '· saved (never shown again)' : ''}</span>
+          <input className={field} type="password" autoComplete="new-password" value={secret} disabled={x.from_env} onChange={(e) => setSecret(e.target.value)} placeholder={x.has_secret ? '••••••••  type a new one to replace it' : 'Paste the secret'} data-testid="xink-secret" /></label>
+        <button type="button" className={softBtn} disabled={!secret} onClick={async () => { await save({ client_secret: secret }, 'Secret saved'); setSecret(''); }}>Save secret</button>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-[13px] text-zinc-700"><Switch checked={!!x.enabled} onCheckedChange={(v) => save({ enabled: v }, v ? 'Xink signatures on' : 'Xink signatures off')} />Use Xink signatures</label>
+        <span className="flex-1" />
+        <button type="button" className={softBtn} disabled={busy || !x.ready} onClick={async () => { setBusy(true); try { const { data } = await api.post('/xink/test'); setTest(data); } catch (e) { toast.error(errText(e)); } finally { setBusy(false); } }} data-testid="xink-test">
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}Show my signature</button>
+      </div>
+      {x.from_env && <p className="text-[12px] text-zinc-400">Set on the server (environment) — change it there.</p>}
+      {test && (test.found ? (
+        <div className="rounded-2xl bg-white ring-1 ring-zinc-200 overflow-hidden">
+          <iframe title="Xink signature" sandbox="" srcDoc={`<!doctype html><meta charset="utf-8"><body style="margin:12px;font-family:sans-serif;background:#fff">${test.html}</body>`} className="w-full h-48 bg-white" />
+        </div>
+      ) : <p className="text-[12.5px] text-amber-700">Xink works, but has no signature for {test.email}.</p>)}
+      {x.error && !test && <p className="text-[12px] text-amber-700">Last check: {x.error}</p>}
+    </div>
+  );
+}
+
 /* ── Templates: ready-made answers with variables ──────────────────── */
 const USE_LABEL = { ticket: 'Tickets', customer: 'Customer messages', order: 'Orders', quote: 'Quotes', payment: 'Payment reminders' };
 

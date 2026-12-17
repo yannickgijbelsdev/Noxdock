@@ -1,7 +1,7 @@
 import PageHeader from '../components/PageHeader';
 import BrandMark from '../components/BrandMark';
 import { SettingsCard, ConnectorsCard } from './AgentPage';
-import { MicrosoftCard, OdooCard } from './AdminPages';
+import { MicrosoftCard, OdooCard, XinkCard } from './AdminPages';
 import { LockKey } from '../lib/icons';
 
 /*
@@ -33,6 +33,7 @@ export default function ManagerSettingsPage() {
         </div>
         <div className="space-y-6">
           <Section brand="microsoft" title="Microsoft 365" text="mailboxes and calendars"><MicrosoftCard /></Section>
+          <Section title="Xink" text="e-mail signatures"><XinkCard /></Section>
           <Section brand="odoo" title="Odoo" text="customers, products, invoices, quotes"><OdooCard /></Section>
         </div>
       </div>

@@ -1038,6 +1038,7 @@ def test_customer_conversation_through_odoo(monkeypatch):
     model, rid, kw = posted[0]
     assert model == "res.partner" and rid == 900 and kw["partner_ids"] == [900] and kw["author_id"] == 3 and kw["subtype_xmlid"] == "mail.mt_comment"
     assert "Dag Els,<br/>hierbij de prijslijst." in kw["body"] and "Koodh Support" in kw["body"] and atts[50]["res_model"] == "res.partner"
+    assert kw["body_is_html"] is True and "email_add_signature" not in kw          # Odoo must not escape our HTML
     # an internal note never goes to the customer
     c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Belt liever na 14u", "note": True})
     assert "partner_ids" not in posted[1][2] and posted[1][2]["subtype_xmlid"] == "mail.mt_note"
@@ -1067,6 +1068,24 @@ def test_customer_conversation_through_odoo(monkeypatch):
     # answering in the same thread
     assert c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Ja hoor!", "thread": "customer"}).status_code == 200
     assert c.post(f"/api/customers/{cust['id']}/messages", json={"text": "x", "thread": "S99999"}).status_code == 400
+    # with Xink linked: the colleague's own signature instead of "Koodh Support", and Odoo's own signature off
+    import xink
+    async def fake_sig(email, reply=False):
+        assert email == "yannick@koodh.com"
+        return '<table><tr><td>Yannick Gijbels · Koodh</td></tr></table>'
+    monkeypatch.setattr(xink, "signature_html", fake_sig)
+    c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Met handtekening"})
+    kw = posted[-1][2]
+    assert "Yannick Gijbels · Koodh" in kw["body"] and "Koodh Support" not in kw["body"] and kw["email_add_signature"] is False
+    # Xink settings: secret is write-only
+    assert c.put("/api/xink/settings", json={"client_id": "abc", "client_secret": "geheim"}).json() == {**c.get("/api/xink/settings").json()}
+    assert "geheim" not in c.get("/api/xink/settings").text and c.get("/api/xink/settings").json()["ready"] is True
+
+
+def test_xink_signature_is_cleaned():
+    import xink
+    h = xink._clean('<div onclick="x()">Hi<script>alert(1)</script><a href="javascript:evil()">a</a><img src="https://img.xink.io/l.png" onerror="y"></div>')
+    assert "script" not in h and "onclick" not in h and "onerror" not in h and "javascript:" not in h and "img.xink.io" in h
 
 
 # ── who is this customer? ─────────────────────────────────────────────────
@@ -1272,6 +1291,12 @@ def test_templates_with_variables_and_payment_reminders(monkeypatch):
     assert "- INV/2026/0118 — € 363,00" in r["text"] and "Totaal: € 413,00" in r["text"] and r["missing"] == []
     r = c.post(f"/api/templates/{names['Betalingsherinnering']['id']}/render", json={"customer_id": "c2"}).json()
     assert r["subject"] == "Herinnering factuur INV/2026/0118" and "12 dagen geleden" in r["text"]
+    # on the customer itself: "Offerte opvolgen" takes the customer's open quote; what's still unknown stays visible
+    asyncio_run(core.db().quotes.update_one({"id": "q1"}, {"$set": {"state": "sent", "created_at": "2026-12-01T10:00:00+00:00"}}))
+    r = c.post(f"/api/templates/{names['Offerte opvolgen']['id']}/render", json={"customer_id": "c2"}).json()
+    assert "offerte S00312 (€ 127,05)" in r["text"] and "geldig tot" in r["text"] and "[quote." not in r["text"]
+    r = c.post(f"/api/templates/{names['Offerte opvolgen']['id']}/render", json={"customer_id": "c1"}).json()
+    assert "[quote.name]" in r["text"] and "quote.name" in r["missing"]
     # a payment rule sends the template itself, on the late invoice in Odoo — no task
     s = asyncio_run(odoo.odoo_settings())
     assert c.put("/api/odoo/rules", json={"rules": [{"days": 7, "action": "remind", "mode": "auto", "template_id": "nope"}]}).status_code == 400
@@ -2039,3 +2064,31 @@ def test_platform_alert_becomes_a_task_for_the_manager():
     me = me.get("staff", me)
     t = asyncio_run(server.C.db().tasks.find_one({"title": {"$regex": "Emergency account used"}}, {"_id": 0}))
     assert t and t["assignee_id"] == me["id"] and "10.0.0.5" in t["notes"]
+
+
+def test_quote_detail_shows_lines_and_totals_live_from_odoo(monkeypatch):
+    import quotes
+    c = setup_owner()
+    asyncio_run(server.C.db().quotes.insert_one({"id": "q1", "name": "S00777", "odoo_id": 77, "customer_id": "c1", "customer_name": "Radio X",
+                                                 "state": "sent", "amount": 121.0, "lines": [{"qty": 1, "name": "Clara"}], "created_by": "Odoo",
+                                                 "created_at": "2026-12-01T10:00:00+00:00", "from_odoo": True, "messages": [], "files": []}))
+
+    async def fake(model, method, args, kw=None):
+        if method == "fields_get":
+            return {"name": {}, "state": {}, "amount_untaxed": {}, "amount_tax": {}, "amount_total": {}, "note": {}, "payment_term_id": {}, "validity_date": {}}
+        if model == "sale.order":
+            return [{"id": 77, "name": "S00777", "state": "sent", "amount_untaxed": 100.0, "amount_tax": 21.0, "amount_total": 121.0,
+                     "note": "<p>Betaling binnen 14 dagen</p>", "payment_term_id": [3, "14 dagen"], "validity_date": "2027-01-01"}]
+        if model == "sale.order.line":
+            return [{"name": "[CL] Clara\nJaarlicentie", "product_id": [5, "[CL] Clara"], "product_uom_qty": 1, "price_unit": 100.0, "discount": 0,
+                     "price_subtotal": 100.0, "price_total": 121.0, "tax_id": [9], "display_type": False}]
+        if model == "account.tax":
+            return [{"id": 9, "name": "21% BTW"}]
+        return []
+    quotes._order_fields.clear()
+    monkeypatch.setattr(quotes, "_call", fake)
+    d = c.get("/api/quotes/q1").json()
+    assert d["live"] and d["untaxed"] == 100.0 and d["tax"] == 21.0 and d["total"] == 121.0
+    assert d["lines"][0]["product"] == "[CL] Clara" and d["lines"][0]["taxes"] == ["21% BTW"] and d["lines"][0]["kind"] == "product"
+    assert d["note"] == "Betaling binnen 14 dagen" and d["payment_terms"] == "14 dagen" and d["validity"] == "2027-01-01"
+    assert c.get("/api/quotes/nope").status_code == 404

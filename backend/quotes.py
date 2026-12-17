@@ -458,6 +458,87 @@ async def send_now(qid: str, request: Request):
     await C.audit(staff, "quote.sent", q["name"], customer=q["customer_name"])
     return q
 
+_order_fields: dict = {}
+
+
+async def _sale_fields() -> set:
+    if "f" not in _order_fields:
+        _order_fields["f"] = set(await _call("sale.order", "fields_get", [], {"attributes": ["type"]}) or {})
+    return _order_fields["f"]
+
+
+@router.get("/quotes/{qid}")
+async def quote_detail(qid: str, request: Request):
+    """Everything on the quote — lines, VAT, totals, terms — read live from Odoo, plus what Noxdock keeps (approval, replies, files)."""
+    await C.require_page(request, "customers")
+    try:
+        q = await _quote(qid)
+    except QuoteError:
+        raise HTTPException(404, "Not found")
+    out = {**public(q), "live": False, "lines": [], "untaxed": None, "tax": None, "total": q.get("amount")}
+    if not q.get("odoo_id"):
+        return out
+    try:
+        have = await _sale_fields()
+        want = [f for f in ("name", "state", "date_order", "validity_date", "amount_untaxed", "amount_tax", "amount_total", "client_order_ref",
+                            "note", "payment_term_id", "user_id", "signed_by", "signed_on", "invoice_ids", "is_subscription", "plan_id",
+                            "next_invoice_date", "commitment_date") if f in have]
+        o = ((await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": want})) or [{}])[0]
+        lines = await _call("sale.order.line", "search_read", [[["order_id", "=", q["odoo_id"]]]],
+                            {"fields": ["name", "product_id", "product_uom_qty", "price_unit", "discount", "price_subtotal", "price_total", "tax_id", "display_type"],
+                             "order": "sequence, id"})
+        tax_ids = sorted({x for l in lines for x in (l.get("tax_id") or [])})
+        taxes = {x["id"]: x["name"] for x in (await _call("account.tax", "read", [tax_ids], {"fields": ["name"]}) if tax_ids else [])}
+        inv_ids = o.get("invoice_ids") or []
+        invs = await C.db().invoices.find({"odoo_id": {"$in": inv_ids}}, {"_id": 0, "odoo_id": 1, "number": 1, "total": 1, "open": 1, "date": 1}).to_list(50) if inv_ids else []
+    except QuoteError as e:
+        out["error"] = str(e)
+        return out
+    name = lambda v: (v or [None, ""])[1] if isinstance(v, list) else ""
+    note = re.sub(r"<[^>]+>", " ", o.get("note") or "")
+    out.update({
+        "live": True, "state": STATE.get(o.get("state"), q.get("state")), "date": (o.get("date_order") or "")[:10], "validity": o.get("validity_date") or q.get("validity"),
+        "untaxed": o.get("amount_untaxed"), "tax": o.get("amount_tax"), "total": o.get("amount_total"), "ref": o.get("client_order_ref") or "",
+        "note": html.unescape(re.sub(r"\s+", " ", note)).strip(), "payment_terms": name(o.get("payment_term_id")), "salesperson": name(o.get("user_id")),
+        "signed_by": o.get("signed_by") or q.get("signed_by"), "signed_on": o.get("signed_on") or q.get("signed_on"),
+        "subscription": bool(o.get("is_subscription")), "plan": name(o.get("plan_id")), "next_invoice": o.get("next_invoice_date") or "",
+        "invoices": invs,
+        "lines": [{"kind": l.get("display_type") or "product", "name": l.get("name") or "", "product": name(l.get("product_id")),
+                   "qty": l.get("product_uom_qty"), "price": l.get("price_unit"), "discount": l.get("discount") or 0,
+                   "subtotal": l.get("price_subtotal"), "total": l.get("price_total"),
+                   "taxes": [taxes.get(x, "") for x in (l.get("tax_id") or [])]} for l in lines],
+    })
+    return out
+
+
+@router.get("/quotes/{qid}/pdf")
+async def quote_pdf(qid: str, request: Request):
+    """The quote PDF as Odoo renders it for the customer (via the portal link)."""
+    import httpx
+    from fastapi import Response
+    await C.require_page(request, "customers")
+    try:
+        q = await _quote(qid)
+        if not q.get("odoo_id"):
+            raise HTTPException(404, "This quote isn't in Odoo")
+        s = await _s()
+        o = ((await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": ["access_token"]})) or [{}])[0]
+        token = o.get("access_token")
+        if not token:
+            import secrets as _sec
+            token = _sec.token_hex(16)
+            await _call("sale.order", "write", [[q["odoo_id"]], {"access_token": token}])
+    except QuoteError as e:
+        raise HTTPException(502, str(e))
+    url = f"{s['url'].rstrip('/')}/my/orders/{q['odoo_id']}?access_token={token}&report_type=pdf"
+    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+        r = await client.get(url)
+    if r.status_code == 200 and r.content[:4] == b"%PDF":
+        fname = re.sub(r"[^A-Za-z0-9._-]+", "_", q.get("name") or "quote") + ".pdf"
+        return Response(r.content, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{fname}"', "Cache-Control": "no-store"})
+    raise HTTPException(404, "Odoo has no PDF for this quote")
+
+
 @router.get("/customers/{cid}/quotes")
 async def customer_quotes(cid: str, request: Request):
     await C.require_page(request, "customers")
