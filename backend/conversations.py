@@ -198,10 +198,38 @@ async def thread_of(customer: dict, thread: str):
     return "sale.order", q["odoo_id"], q["name"]
 
 
+async def refresh(cid: str):
+    """Opening a customer fetches their newest replies right away (the contact itself and its followed invoices),
+    instead of waiting for the next round of the loop. Never fails the page."""
+    import asyncio
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
+    if not c or not c.get("odoo_partner_id"):
+        return
+    todo = {("res.partner", c["odoo_partner_id"]): "Customer"}
+    for t in await C.db().threads.find({"customer_id": cid, "until": {"$gte": C.iso()}, "model": {"$ne": "sale.order"}}, {"_id": 0}).to_list(50):
+        todo[(t["model"], t["res_id"])] = t["label"]      # quotes stay with quotes.py: their replies start the quote flows
+    import flows
+    from odoo import _public_customer
+
+    async def run():
+        for (model, res_id), label in todo.items():
+            try:
+                for m in await pull(c, model, res_id, label):
+                    await announce(c, m)
+                    await flows.fire("customer_replied", {"customer": _public_customer(c), "message": {k: m[k] for k in ("thread", "author", "text", "files", "at")}})
+            except Exception as e:  # noqa: BLE001
+                logger.warning("refresh %s %s: %s", model, res_id, e)
+    try:
+        await asyncio.wait_for(run(), timeout=8)
+    except asyncio.TimeoutError:
+        pass
+
+
 # ── routes ────────────────────────────────────────────────────────────────
 @router.get("/customers/{cid}/conversation")
 async def conversation(cid: str, request: Request):
     await C.require_page(request, "customers")
+    await refresh(cid)
     rows = await C.db().customer_messages.find({"customer_id": cid}, {"_id": 0}).sort("at", 1).to_list(1000)
     await C.db().customer_messages.update_many({"customer_id": cid, "unread": True}, {"$set": {"unread": False}})
     threads = [{"id": "customer", "label": "Customer"}]

@@ -307,6 +307,9 @@ async def follow_all() -> int:
         except QuoteError as e:
             logger.warning("quote %s: %s", q.get("name"), e)
             continue
+        except Exception:  # noqa: BLE001 — one quote never stops the others
+            logger.exception("quote %s", q.get("name"))
+            continue
         for kind, data in events:
             n += 1
             if kind in ("quote_signed", "quote_cancelled"):   # services that were waiting on this quote
