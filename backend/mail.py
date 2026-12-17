@@ -318,17 +318,25 @@ def start_loop():
 
 
 # ── answering ─────────────────────────────────────────────────────────────
-async def send_reply(t: dict, text: str, attachments: List[dict]) -> Optional[str]:
-    """Koodh Support's answer on an e-mail ticket, as a reply from the same mailbox. Returns an error or None."""
+async def send_reply(t: dict, text: str, attachments: List[dict], signer: Optional[dict] = None) -> Optional[str]:
+    """Koodh Support's answer on an e-mail ticket, as a reply from the same mailbox, signed with the colleague's own
+    Xink signature (or name + Koodh Support without Xink). Returns an error or None."""
+    import html as _h
     import files as F
+    import xink
     s = await mail_settings()
     mail = t.get("mail") or {}
     if not ready(s) or not mail.get("last_message_id"):
         return "E-mail is not set up — the answer stays in Noxdock only"
     box = mail["mailbox"]
     try:
+        body = "<br>".join(_h.escape(x) for x in text.split("\n"))
+        if signer and signer.get("email"):
+            sig = await xink.signature_html(signer["email"], reply=True)
+            body += (f'<br><br><div class="nx-signature">{sig}</div>' if sig
+                     else f"<br><br>{_h.escape(signer.get('name') or '')}<br>Koodh Support")
         draft = await graph(s, "POST", f"/users/{box}/messages/{mail['last_message_id']}/createReply",
-                            json_body={"comment": text.replace("\n", "<br>")})
+                            json_body={"comment": body})
         too_big = []
         for a in attachments or []:
             data = await F.read_bytes(a["id"])

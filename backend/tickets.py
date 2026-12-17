@@ -289,7 +289,7 @@ async def staff_reply(tid: str, body: ReplyIn, request: Request):
     m = await add_message(t, {**staff, "kind": "staff"}, body.text.strip(), body.internal, files)
     if t.get("channel") == "email" and not body.internal:
         import mail
-        err = await mail.send_reply(t, body.text.strip(), files)
+        err = await mail.send_reply(t, body.text.strip(), files, signer=staff)
         note = f"E-mail sent from {(t.get('mail') or {}).get('mailbox', '')}" if not err else f"E-mail not sent: {err}"
         await C.db().tickets.update_one({"id": tid, "messages.id": m["id"]}, {"$set": {"messages.$.mail": {"sent": not err or err.startswith("Sent"), "note": note}},
                                                                                "$push": {"events": {"at": C.iso(), "by": "Noxdock", "text": note}}})

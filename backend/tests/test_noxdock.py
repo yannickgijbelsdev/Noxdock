@@ -413,8 +413,19 @@ def test_mail_becomes_tickets_in_the_right_queue_and_replies_go_back(monkeypatch
     c.post(f"/api/tickets/{pay[0]['id']}/messages", json={"text": "Bedankt, betaling ontvangen.", "internal": True})
     assert not any(p.endswith("/send") for _, p, _ in calls)
     m = c.post(f"/api/tickets/{pay[0]['id']}/messages", json={"text": "Bedankt, betaling ontvangen."}).json()["message"]
-    assert ("POST", "/users/payments@koodh.com/messages/g5/createReply", {"comment": "Bedankt, betaling ontvangen."}) in calls
+    reply = [b for _, p, b in calls if p.endswith("/createReply")][-1]["comment"]
+    assert reply.startswith("Bedankt, betaling ontvangen.<br><br>") and reply.endswith("<br>Koodh Support")     # signed, no Xink yet
     assert ("POST", "/users/payments@koodh.com/messages/draft1/send", None) in calls and m["mail"]["sent"] is True
+    # with Xink: the colleague's own reply signature; the customer's text is escaped
+    import xink
+    async def fake_sig(email, reply=False):
+        assert reply is True
+        return "<table><tr><td>Xink handtekening</td></tr></table>"
+    monkeypatch.setattr(xink, "signature_html", fake_sig)
+    calls.clear()
+    c.post(f"/api/tickets/{pay[0]['id']}/messages", json={"text": "Prijs <b>is</b> ok"})
+    reply = [b for _, p, b in calls if p.endswith("/createReply")][-1]["comment"]
+    assert reply.startswith("Prijs &lt;b&gt;is&lt;/b&gt; ok") and "Xink handtekening" in reply and "Koodh Support" not in reply
 
 
 def test_categories_route_tickets_to_their_person_and_tasks_get_assigned():

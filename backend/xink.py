@@ -56,6 +56,58 @@ async def _auth(s: dict, client: httpx.AsyncClient) -> tuple:
     return _token["value"], _token["root"]
 
 
+_last_shape: dict = {}
+_URL_KEYS = ("Url", "URL", "ImageUrl", "RelativeImageUrl", "PublicUrl", "Src", "Link")
+_NAME_KEYS = ("Name", "FileName", "Id", "ID", "ImageId", "Key")
+
+
+def _image_urls(data) -> dict:
+    """Xink names images in the HTML by file name/id; any list in the answer that pairs such a name with a URL fills them in."""
+    found = {}
+
+    def walk(v):
+        if isinstance(v, dict):
+            url = next((v[k] for k in _URL_KEYS if isinstance(v.get(k), str) and v[k].startswith("http")), None)
+            if url:
+                for k in _NAME_KEYS:
+                    if v.get(k) not in (None, ""):
+                        found[str(v[k])] = url
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+    walk(data)
+    return found
+
+
+def _fix_images(htm: str, urls: dict, root: str) -> str:
+    def one(m):
+        src = m.group(2)
+        if re.match(r"(?i)(https?:|data:|cid:)", src):
+            return m.group(0)
+        key = src.split("/")[-1]
+        if key in urls or src in urls:
+            return f'{m.group(1)}{urls.get(src) or urls[key]}{m.group(3)}'
+        return m.group(0)
+    return re.sub(r'(?i)(<img\b[^>]*?\bsrc\s*=\s*["\'])([^"\']+)(["\'])', one, htm or "")
+
+
+def _shape(data, sig) -> dict:
+    """What Xink's answer looks like (field names, and how images are referenced) — never personal values."""
+    srcs = re.findall(r'(?i)<img\b[^>]*?\bsrc\s*=\s*["\']([^"\']+)', (sig or {}).get("HTML") or "")
+
+    def keys(v, depth=0):
+        if depth > 6:
+            return "…"
+        if isinstance(v, dict):
+            return {k: keys(x, depth + 1) for k, x in v.items() if k not in ("HTML", "Text")}
+        if isinstance(v, list):
+            return [keys(v[0], depth + 1)] if v else []
+        return type(v).__name__
+    return {"fields": keys(data), "img_src": [s[:80] for s in srcs][:10]}
+
+
 def _clean(htm: str) -> str:
     """Xink's HTML minus anything that could run or load beyond images and links."""
     htm = re.sub(r"(?is)<(script|style|iframe|object|embed|form)\b.*?</\1\s*>", "", htm or "")
@@ -82,10 +134,14 @@ async def signatures(email: str, *, fresh: bool = False) -> dict:
     elif r.status_code != 200:
         raise RuntimeError(f"Xink answered {r.status_code}")
     else:
-        sigs = [x for x in (r.json() or {}).get("Signatures") or [] if x.get("HTML")]
+        data = r.json() or {}
+        sigs = [x for x in data.get("Signatures") or [] if x.get("HTML")]
         new = next((x for x in sigs if x.get("DefaultNew")), sigs[0] if sigs else None)
         reply = next((x for x in sigs if x.get("DefaultReply")), new)
-        out = {"new": _clean(new["HTML"]), "reply": _clean(reply["HTML"])} if new else {}
+        urls = _image_urls(data)
+        out = {"new": _clean(_fix_images(new["HTML"], urls, root)), "reply": _clean(_fix_images(reply["HTML"], urls, root))} if new else {}
+        _last_shape.clear()
+        _last_shape.update(_shape(data, new))
     _cache[email] = (time.time() + TTL, out)
     return out
 
@@ -150,4 +206,4 @@ async def test(request: Request):
     except Exception as e:  # noqa: BLE001
         await C.db().settings.update_one({"_id": "xink"}, {"$set": {"checked_at": C.iso(), "error": str(e)[:200]}}, upsert=True)
         raise HTTPException(502, str(e)[:200])
-    return {"ok": True, "found": bool(sig), "html": sig.get("new", ""), "email": staff["email"]}
+    return {"ok": True, "found": bool(sig), "html": sig.get("new", ""), "email": staff["email"], "shape": dict(_last_shape)}

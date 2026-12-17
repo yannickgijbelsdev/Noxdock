@@ -540,7 +540,7 @@ export function XinkCard() {
   return (
     <div className={`${card} space-y-4`} data-testid="xink-card">
       <div>
-        <p className="text-[15px] font-semibold text-zinc-900">Xink signatures</p>
+        <p className="flex items-center gap-2.5 text-[15px] font-semibold text-zinc-900"><BrandMark brand="xink-word" className="h-5 w-auto" /><span className="text-zinc-400 font-normal">e-mail signatures</span></p>
         <p className="text-[12.5px] text-zinc-500">Every e-mail a colleague sends from Noxdock (through Odoo) gets their own Xink signature — the one set as default for new mails. Without Xink it ends with their name and "Koodh Support".
           Make an API user in Xink (Preferences → Admins) with the scope <span className="font-mono">employeesignaturesread</span>.</p>
       </div>
@@ -563,6 +563,8 @@ export function XinkCard() {
           <iframe title="Xink signature" sandbox="" srcDoc={`<!doctype html><meta charset="utf-8"><body style="margin:12px;font-family:sans-serif;background:#fff">${test.html}</body>`} className="w-full h-48 bg-white" />
         </div>
       ) : <p className="text-[12.5px] text-amber-700">Xink works, but has no signature for {test.email}.</p>)}
+      {test?.shape && <details className="text-[11.5px] text-zinc-500"><summary className="cursor-pointer">Technical details (how Xink sends the signature)</summary>
+        <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px]" data-testid="xink-shape">{JSON.stringify(test.shape, null, 1)}</pre></details>}
       {x.error && !test && <p className="text-[12px] text-amber-700">Last check: {x.error}</p>}
     </div>
   );

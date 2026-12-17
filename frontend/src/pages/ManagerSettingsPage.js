@@ -33,7 +33,7 @@ export default function ManagerSettingsPage() {
         </div>
         <div className="space-y-6">
           <Section brand="microsoft" title="Microsoft 365" text="mailboxes and calendars"><MicrosoftCard /></Section>
-          <Section title="Xink" text="e-mail signatures"><XinkCard /></Section>
+          <Section brand="xink" title="Xink" text="e-mail signatures"><XinkCard /></Section>
           <Section brand="odoo" title="Odoo" text="customers, products, invoices, quotes"><OdooCard /></Section>
         </div>
       </div>
