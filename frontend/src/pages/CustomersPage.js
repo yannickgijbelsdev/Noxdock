@@ -259,7 +259,7 @@ function DetectServices({ customer, onClose, onDone }) {
                     <input type="checkbox" className="accent-[#7380b6] mt-1" checked={!!r.pick && !off} disabled={off} onChange={(e) => set(i, { pick: e.target.checked })} />
                     <span className="flex-1 min-w-0">
                       <span className="text-[13px] text-zinc-900 font-medium">{r.product_name}</span>{r.code ? <span className="text-[12px] text-zinc-400"> [{r.code}]</span> : null}
-                      <span className="block text-[11.5px] text-zinc-500">{r.next_invoice ? <>Next invoice <b className="text-zinc-700">{new Date(r.next_invoice).toLocaleDateString('nl-BE')}</b>{r.subscription ? ` (Odoo subscription ${r.subscription})` : ''} · </> : null}{r.why}{r.already ? ' · already in the services' : ''}{!r.known_product ? ' · not a product you sell in Odoo (sale_ok off), can\'t be added' : ''}</span>
+                      <span className="block text-[11.5px] text-zinc-500">{r.next_invoice ? <>Next invoice <b className="text-zinc-700">{new Date(r.next_invoice).toLocaleDateString('nl-BE')}</b>{r.subscription ? ` (Odoo subscription ${r.subscription})` : ''} · </> : null}{r.why}{r.already ? ' · already in the services' : ''}{r.ignored ? ' · you removed this one before' : ''}{!r.known_product ? ' · not a product you sell in Odoo (sale_ok off), can\'t be added' : ''}</span>
                     </span>
                   </label>
                   {!off && r.pick && (
@@ -410,6 +410,7 @@ function Detail({ id }) {
   const [svcFor, setSvcFor] = useState(null);
   const [loginsFor, setLoginsFor] = useState(null);
   const [svcOpen, setSvcOpen] = useState(null);
+  const [editSvc, setEditSvc] = useState(null);
   const [detectFor, setDetectFor] = useState(null);
   const load = useCallback(() => api.get(`/customers/${id}`).then(({ data }) => setC(data)).catch((e) => toast.error(errText(e))), [id]);
   useLive(useCallback((m) => { if (m.t === 'odoo.synced') load(); }, [load]));
@@ -469,8 +470,36 @@ function Detail({ id }) {
                           {s.next_invoice < new Date().toISOString().slice(0, 10) ? ' · overdue?' : ''}</p>
                       )}
                       <p className="text-[12px] text-zinc-500">{(s.logins || []).length ? `Logins: ${s.logins.map((l) => `${l.name || l.email}${l.platform ? ` (${PLATFORM_LABEL[l.platform] || l.platform})` : ''}`).join(', ')}` : 'No logins linked'}</p>
+                      {editSvc?.id === s.id && (
+                        <form className="grid grid-cols-[1fr_1fr_1.2fr] gap-2 rounded-2xl bg-zinc-50 vdc-soft-panel p-2.5" data-testid="service-edit"
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            try {
+                              await api.patch(`/customers/${c.id}/services/${s.id}`, { price: editSvc.price === '' ? null : Number(editSvc.price), period: editSvc.period, start_date: editSvc.start_date || null });
+                              toast.success('Service changed'); setEditSvc(null); load();
+                            } catch (err) { toast.error(errText(err)); }
+                          }}>
+                          <label className="text-[11px] text-zinc-500">Price
+                            <input className={`${field} mt-0.5`} type="number" step="0.01" value={editSvc.price} onChange={(e) => setEditSvc({ ...editSvc, price: e.target.value })} /></label>
+                          <label className="text-[11px] text-zinc-500">Period
+                            <Select value={editSvc.period} onValueChange={(v) => setEditSvc({ ...editSvc, period: v })}>
+                              <SelectTrigger className="h-10 mt-0.5 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue /></SelectTrigger>
+                              <SelectContent>{Object.entries(PERIOD).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+                            </Select></label>
+                          <label className="text-[11px] text-zinc-500">Since
+                            <input className={`${field} mt-0.5`} type="date" value={editSvc.start_date} onChange={(e) => setEditSvc({ ...editSvc, start_date: e.target.value })} /></label>
+                          <div className="col-span-3 flex justify-end gap-2">
+                            <button type="button" className={softBtn} onClick={() => setEditSvc(null)}>Cancel</button>
+                            <button type="submit" className={primary} data-testid="service-edit-save">Save</button>
+                          </div>
+                        </form>
+                      )}
                       <div className="flex items-center gap-2 flex-wrap pt-0.5">
                         <button type="button" className={softBtn} onClick={() => setLoginsFor(s)} data-testid="service-logins-edit">Logins</button>
+                        {isAdmin && editSvc?.id !== s.id && (
+                          <button type="button" className={softBtn} data-testid="service-edit-open"
+                            onClick={() => setEditSvc({ id: s.id, price: s.price ?? '', period: s.period || 'quarterly', start_date: (s.starts_on || s.since || '').slice(0, 10) })}>Edit</button>
+                        )}
                         {s.detected && (
                           <button type="button" className={softBtn} data-testid="service-detected" onClick={async () => { try { await api.post(`/customers/${c.id}/services/${s.id}/checked`); load(); } catch (e) { toast.error(errText(e)); } }}>
                             <Check className="w-4 h-4" />{s.period_guessed ? 'Period checked — looks right' : 'Looks right'}</button>
@@ -478,6 +507,15 @@ function Detail({ id }) {
                         {isAdmin && !['active', 'quoted'].includes(s.status) && <button type="button" className={softBtn} onClick={() => state(s, 'active')}>Switch on</button>}
                         {isAdmin && s.status === 'active' && <button type="button" className={softBtn} onClick={() => state(s, 'paused')}>Pause</button>}
                         {isAdmin && s.status !== 'stopped' && <button type="button" className="text-[12px] text-red-600 hover:underline px-2" onClick={() => state(s, 'stopped')}>Stop</button>}
+                        {isAdmin && (
+                          <button type="button" className="text-[12px] text-red-600 hover:underline px-2 ml-auto" data-testid="service-delete"
+                            onClick={async () => {
+                              const ok = await confirm({ title: `Remove ${shortName(s.product_name)}?`, destructive: true, confirmLabel: 'Remove',
+                                description: 'For a line that isn\'t a service, like a discount or a one-off cost. It disappears from the services and isn\'t proposed again from this customer\'s invoices. Nothing changes in Odoo or on a platform — to end a real service, use Stop.' });
+                              if (!ok) return;
+                              try { await api.delete(`/customers/${c.id}/services/${s.id}`); toast.success('Removed'); setSvcOpen(null); load(); } catch (err) { toast.error(errText(err)); }
+                            }}>Remove</button>
+                        )}
                       </div>
                     </div>
                   )}

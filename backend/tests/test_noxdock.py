@@ -1442,6 +1442,7 @@ def test_invoice_detail_lines_payments_and_pdf(monkeypatch):
     asyncio_run(core.db().invoices.insert_one({"odoo_id": 501, "number": "INV/2026/0118", "partner_name": "GRK", "customer_id": None,
                                               "date": "2026-11-01", "due": "2026-12-01", "total": 363.0, "open": 0, "payment_state": "paid", "kind": "invoice"}))
     odoo._move_fields.cache = None
+    state = {"old_odoo": True}
     pdf = b"%PDF-1.7 fake"
 
     async def fake_rpc(url, service, method, args):
@@ -1460,8 +1461,12 @@ def test_invoice_detail_lines_payments_and_pdf(monkeypatch):
                      "price_subtotal": 300.0, "price_total": 363.0, "tax_ids": [3], "display_type": "product"}]
         if model == "account.tax":
             return [{"id": 3, "name": "21%"}]
+        if model == "ir.attachment" and meth == "fields_get":
+            return {f: {} for f in (["datas"] if state["old_odoo"] else ["raw"]) + ["mimetype"]}
         if model == "ir.attachment":
-            return [{"datas": base64.b64encode(pdf).decode(), "mimetype": "application/pdf"}]
+            field = kw["fields"][0]
+            assert field == ("datas" if state["old_odoo"] else "raw")
+            return [{field: base64.b64encode(pdf).decode(), "mimetype": "application/pdf"}]
         raise AssertionError((model, meth))
     monkeypatch.setattr(odoo, "_rpc", fake_rpc)
     c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
@@ -1471,6 +1476,12 @@ def test_invoice_detail_lines_payments_and_pdf(monkeypatch):
     assert d["payments"] == [{"date": "2026-11-20", "amount": 363.0, "journal": "Bank", "ref": "BNK1/2026/0042", "method": ""}]
     r = c.get("/api/invoices/501/pdf")
     assert r.status_code == 200 and r.content == pdf and r.headers["content-type"] == "application/pdf"
+    import odoo as _odoo
+    _odoo._att_field.clear()
+    state["old_odoo"] = False                     # Odoo 19: no 'datas' on ir.attachment any more, the file is in 'raw'
+    r = c.get("/api/invoices/501/pdf")
+    assert r.status_code == 200 and r.content == pdf
+    _odoo._att_field.clear()
     assert c.get("/api/invoices/999").status_code == 404                  # only invoices Noxdock knows
 
 
@@ -1927,3 +1938,27 @@ def test_platform_secret_can_come_from_the_environment(monkeypatch):
     assert widget(cust_token("s" * 48)).get("/api/widget/me").status_code == 200
     monkeypatch.delenv("NOXDOCK_PLATFORM_SECRET_CLARA")
     assert widget(cust_token(made)).get("/api/widget/me").status_code == 200
+
+
+def test_edit_and_delete_services():
+    c = setup_owner()
+    cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm"}).json()
+    import asyncio as _a
+    import core
+    _a.run(core.db().products.insert_one({"odoo_id": 9, "name": "Korting", "price": -80}))
+    _a.run(core.db().products.insert_one({"odoo_id": 5, "name": "Clara Site", "price": 120}))
+    s = c.post(f"/api/customers/{cust['id']}/services", json={"product_id": 5, "period": "quarterly", "existing": True, "start_date": "2026-01-05"}).json()
+    _a.run(core.db().customers.update_one({"id": cust["id"], "services.id": s["id"]}, {"$set": {"services.$.detected": True, "services.$.last_invoice_date": "2026-10-05",
+                                                                                                  "services.$.next_source": "invoices"}}))
+    assert c.patch(f"/api/customers/{cust['id']}/services/{s['id']}", json={"period": "weekly"}).status_code == 400
+    e = c.patch(f"/api/customers/{cust['id']}/services/{s['id']}", json={"period": "yearly", "price": 99.999, "start_date": "2025-12-01"}).json()
+    assert e["period"] == "yearly" and e["price"] == 100.0 and e["starts_on"] == "2025-12-01" and e["next_invoice"] == "2027-10-05"
+    assert "detected" not in e and "period yearly" not in e["history"][-1]["reason"] and "quarterly → yearly" in e["history"][-1]["reason"]
+    d = c.post(f"/api/customers/{cust['id']}/services", json={"product_id": 9, "period": "quarterly", "existing": True, "start_date": "2026-01-05"}).json()
+    assert c.delete(f"/api/customers/{cust['id']}/services/{d['id']}").json() == {"ok": True}
+    cu = c.get(f"/api/customers/{cust['id']}").json()
+    assert [x["product_id"] for x in cu["services"]] == [5]
+    import odoo as _o
+    raw = _a.run(core.db().customers.find_one({"id": cust["id"]}))
+    assert raw["ignored_products"] == [9]
+    assert c.delete(f"/api/customers/{cust['id']}/services/nope").status_code == 404

@@ -103,6 +103,8 @@ export default function Layout() {
   const cycleTheme = () => setMode(themeMode === 'auto' ? 'light' : themeMode === 'light' ? 'dark' : 'auto');
   const ThemeIcon = themeMode === 'auto' ? SunMoon : themeMode === 'light' ? Sun : Moon;
   const loadBar = useCallback(() => api.get('/queue-bar').then(({ data }) => data), []);
+  const [barPulse, setBarPulse] = useState(0);
+  useLive(useCallback((m) => { if (m.t === 'queue') setBarPulse((n) => n + 1); }, []));   // sent on every status change
   const signOut = async () => { disconnect(); await logout(); navigate('/login'); };
 
   return (
@@ -212,7 +214,7 @@ export default function Layout() {
           try { const { data } = await api.post('/me/avatar', fd); setStaff((x) => ({ ...x, avatar: data.avatar })); toast.success('Photo changed — Clara, Campaigns and VDC follow'); }
           catch (err) { toast.error(errText(err)); }
         }} />
-        <KoodhQueueBar photos load={loadBar} open={(path) => navigate(path === '/' ? '/' : path)} />
+        <KoodhQueueBar photos pulse={barPulse} load={loadBar} open={(path) => navigate(path === '/' ? '/' : path)} />
       </div>
     </TooltipProvider>
   );

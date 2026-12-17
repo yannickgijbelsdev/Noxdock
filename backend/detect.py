@@ -141,6 +141,7 @@ async def proposals(c: dict) -> dict:
         seen.setdefault(pid, []).append((inv, ln))
     products = {p["odoo_id"]: p for p in await C.db().products.find({"odoo_id": {"$in": list(seen)}}, {"_id": 0}).to_list(2000)}
     running = {x.get("product_id") for x in c.get("services") or [] if x.get("status") != "stopped"}
+    ignored = set(c.get("ignored_products") or [])          # lines staff removed: "not a service"
     single_platform = (c.get("platforms") or [None])[0] if len(c.get("platforms") or []) == 1 else None
     out = []
     for pid, hits in seen.items():
@@ -170,7 +171,8 @@ async def proposals(c: dict) -> dict:
             "price": price, "qty": qty, "period": period, "period_guessed": guessed, "start_date": days[0].isoformat() if days else latest["date"],
             "last_invoice": last_inv["number"], "last_invoice_date": last_inv["date"], "invoices": len(days),
             **_next(sub, last_inv["date"], period), "on_latest": on_latest, "already": pid in running,
-            "suggest": on_latest and pid not in running and bool(prod) and period != "once",
+            "suggest": on_latest and pid not in running and pid not in ignored and bool(prod) and period != "once",
+            "ignored": pid in ignored,
             "platform": (single_platform or {}).get("platform", ""), "tenant_id": (single_platform or {}).get("tenant_id", ""),
             "tenant_name": (single_platform or {}).get("tenant_name", ""), "why": " · ".join(why)})
     out.sort(key=lambda x: (not x["on_latest"], x["already"], x["product_name"].lower()))

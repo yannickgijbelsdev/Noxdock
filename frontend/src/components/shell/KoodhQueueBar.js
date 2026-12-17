@@ -64,7 +64,7 @@ function Avatar({ p, size = 'w-7 h-7', photos }) {
   );
 }
 
-export default function KoodhQueueBar({ load, open, photos = false }) {
+export default function KoodhQueueBar({ load, open, photos = false, pulse = 0 }) {
   const [data, setData] = useState(null);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return false; } });
   const [list, setList] = useState(false);
@@ -72,6 +72,8 @@ export default function KoodhQueueBar({ load, open, photos = false }) {
     if (document.visibilityState !== 'visible') return;
     Promise.resolve(load()).then((d) => setData(d && d.me ? d : null)).catch(() => {});
   }, [load]);
+  // pulse changes when your status (or a colleague's) changes: Away takes you out of the queue right away, not after the next poll
+  useEffect(() => { if (pulse) refresh(); }, [pulse]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, POLL);

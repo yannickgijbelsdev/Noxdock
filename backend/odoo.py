@@ -656,6 +656,20 @@ async def invoice_detail(odoo_id: int, request: Request):
     }
 
 
+_att_field: dict = {}
+
+
+async def _attachment_content_field(s: dict):
+    """Which ir.attachment field holds the file: 'datas' (older Odoo) or 'raw' (newer); None if neither."""
+    if "f" not in _att_field:
+        try:
+            have = set(await call(s, "ir.attachment", "fields_get", [], {"attributes": ["type"]}) or {})
+        except OdooError:
+            have = set()
+        _att_field["f"] = next((f for f in ("datas", "raw", "db_datas") if f in have), None)
+    return _att_field["f"]
+
+
 @router.get("/invoices/{odoo_id}/pdf")
 async def invoice_pdf(odoo_id: int, request: Request):
     """The invoice PDF as Odoo made it (the one sent to the customer); otherwise Odoo renders it via the portal link."""
@@ -674,10 +688,18 @@ async def invoice_pdf(odoo_id: int, request: Request):
         for f in ("invoice_pdf_report_id", "message_main_attachment_id"):
             aid = (move.get(f) or [None])[0] if move.get(f) else None
             if aid:
-                att = await call(s, "ir.attachment", "read", [[aid]], {"fields": ["datas", "mimetype"]})
-                if att and att[0].get("datas") and "pdf" in (att[0].get("mimetype") or ""):
-                    return Response(base64.b64decode(att[0]["datas"]), media_type="application/pdf",
-                                    headers={"Content-Disposition": f'inline; filename="{name}"', "Cache-Control": "no-store"})
+                try:
+                    content_field = await _attachment_content_field(s)
+                    att = await call(s, "ir.attachment", "read", [[aid]], {"fields": [content_field, "mimetype"]}) if content_field else None
+                except OdooError as e:      # this Odoo won't hand out the file this way: the portal link below still works
+                    logger.info("invoice pdf via attachment: %s", e)
+                    att = None
+                data = att and att[0].get(content_field)
+                if data and "pdf" in (att[0].get("mimetype") or ""):
+                    raw = base64.b64decode(data) if isinstance(data, str) else bytes(data)
+                    if raw[:4] == b"%PDF":
+                        return Response(raw, media_type="application/pdf",
+                                        headers={"Content-Disposition": f'inline; filename="{name}"', "Cache-Control": "no-store"})
         token = move.get("access_token")
         if not token and "access_token" in have:
             import secrets as _s
@@ -913,6 +935,77 @@ async def change_service(cid: str, sid: str, body: ServiceStateIn, request: Requ
     out = await set_service(cid, sid, body.status, staff["name"], body.reason)
     await C.audit(staff, "service.changed", sid, customer=cid, status=body.status, platform=out["platform"])
     return out
+
+
+class ServiceEditIn(BaseModel):
+    period: Optional[str] = None
+    price: Optional[float] = Field(None, ge=-1_000_000, le=1_000_000)
+    start_date: Optional[str] = Field(None, max_length=10)
+    note: Optional[str] = Field(None, max_length=500)
+
+
+def _can_change(staff: dict) -> bool:
+    return staff.get("role") in ("owner", "admin") or C.is_manager(staff)
+
+
+@router.patch("/customers/{cid}/services/{sid}")
+async def edit_service(cid: str, sid: str, body: ServiceEditIn, request: Request):
+    """Correct a service: its period, price, start date or note. Editing it also counts as checked."""
+    staff = await C.require_page(request, "customers")
+    if not _can_change(staff):
+        raise HTTPException(403, "Only admins change a customer's service")
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0, "services": 1, "name": 1})
+    services = (c or {}).get("services") or []
+    s = next((x for x in services if x["id"] == sid), None)
+    if not s:
+        raise HTTPException(404, "Service not found")
+    changes = []
+    if body.period is not None and body.period != s.get("period"):
+        if body.period not in PERIODS:
+            raise HTTPException(400, "Unknown period")
+        changes.append(f"period {s.get('period')} → {body.period}")
+        s["period"] = body.period
+        if s.get("next_source") != "subscription":
+            import detect
+            nxt = detect.add_period(detect._day(s.get("last_invoice_date") or s.get("starts_on") or ""), body.period)
+            s.update(next_invoice=nxt.isoformat() if nxt else None, next_source="invoices" if nxt else None)
+    if body.price is not None and round(body.price, 2) != s.get("price"):
+        changes.append(f"price {s.get('price')} → {round(body.price, 2)}")
+        s["price"] = round(body.price, 2)
+    if body.start_date:
+        d = _start(body.start_date)
+        if d.strftime("%Y-%m-%d") != s.get("starts_on"):
+            changes.append(f"since {s.get('starts_on') or '?'} → {d.strftime('%Y-%m-%d')}")
+            s.update(starts_on=d.strftime("%Y-%m-%d"), since=C.iso(d))
+    if body.note is not None and body.note != s.get("note", ""):
+        s["note"] = body.note
+        changes.append("note")
+    s.pop("detected", None)
+    s.pop("period_guessed", None)
+    if changes:
+        s.setdefault("history", []).append({"at": C.iso(), "status": s.get("status"), "by": staff["name"], "reason": "Changed: " + ", ".join(changes)})
+    await C.db().customers.update_one({"id": cid}, {"$set": {"services": services, "updated_at": C.iso()}})
+    await C.audit(staff, "service.edited", s.get("product_name"), customer=cid, changes=changes)
+    return s
+
+
+@router.delete("/customers/{cid}/services/{sid}")
+async def delete_service(cid: str, sid: str, request: Request, ignore: bool = True):
+    """Remove a line that isn't a service (a discount, a one-off cost…). Nothing changes in Odoo or on a platform.
+    With ignore (the default) the product isn't proposed again from this customer's invoices."""
+    staff = await C.require_page(request, "customers")
+    if not _can_change(staff):
+        raise HTTPException(403, "Only admins remove a customer's service")
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0, "services": 1})
+    s = next((x for x in (c or {}).get("services") or [] if x["id"] == sid), None)
+    if not s:
+        raise HTTPException(404, "Service not found")
+    upd: dict = {"$pull": {"services": {"id": sid}}, "$set": {"updated_at": C.iso()}}
+    if ignore and s.get("product_id") is not None:
+        upd["$addToSet"] = {"ignored_products": s["product_id"]}
+    await C.db().customers.update_one({"id": cid}, upd)
+    await C.audit(staff, "service.deleted", s.get("product_name"), customer=cid, status=s.get("status"), ignored=ignore)
+    return {"ok": True}
 
 
 # ── billing & payment rules ───────────────────────────────────────────────
