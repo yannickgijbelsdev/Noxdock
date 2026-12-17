@@ -1088,6 +1088,8 @@ def test_customer_conversation_through_odoo(monkeypatch):
     c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Met handtekening"})
     kw = posted[-1][2]
     assert "Yannick Gijbels · Koodh" in kw["body"] and "Koodh Support" not in kw["body"] and kw["email_add_signature"] is False
+    c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Tot dan!\n\nMet vriendelijke groeten,\nYannick"})
+    assert "Tot dan!" in posted[-1][2]["body"] and "groeten" not in posted[-1][2]["body"]          # the signature closes the mail
     # Xink settings: secret is write-only
     assert c.put("/api/xink/settings", json={"client_id": "abc", "client_secret": "geheim"}).json() == {**c.get("/api/xink/settings").json()}
     assert "geheim" not in c.get("/api/xink/settings").text and c.get("/api/xink/settings").json()["ready"] is True

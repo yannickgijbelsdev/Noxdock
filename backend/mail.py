@@ -330,11 +330,15 @@ async def send_reply(t: dict, text: str, attachments: List[dict], signer: Option
         return "E-mail is not set up — the answer stays in Noxdock only"
     box = mail["mailbox"]
     try:
+        sig = await xink.signature_html(signer["email"], reply=True) if signer and signer.get("email") else None
+        if sig:
+            from templates import drop_closing
+            text = drop_closing(text)
         body = "<br>".join(_h.escape(x) for x in text.split("\n"))
-        if signer and signer.get("email"):
-            sig = await xink.signature_html(signer["email"], reply=True)
-            body += (f'<br><br><div class="nx-signature">{sig}</div>' if sig
-                     else f"<br><br>{_h.escape(signer.get('name') or '')}<br>Koodh Support")
+        if sig:
+            body += f'<br><br><div class="nx-signature">{sig}</div>'
+        elif signer and signer.get("email"):
+            body += f"<br><br>{_h.escape(signer.get('name') or '')}<br>Koodh Support"
         draft = await graph(s, "POST", f"/users/{box}/messages/{mail['last_message_id']}/createReply",
                             json_body={"comment": body})
         too_big = []

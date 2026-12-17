@@ -31,7 +31,8 @@ async def settings() -> dict:
     s = await C.db().settings.find_one({"_id": "xink"}, {"_id": 0}) or {}
     cid = os.environ.get("NOXDOCK_XINK_CLIENT_ID") or s.get("client_id") or ""
     sec = os.environ.get("NOXDOCK_XINK_CLIENT_SECRET") or (C.decrypt(s["client_secret"]) if s.get("client_secret") else "")
-    return {"client_id": cid, "client_secret": sec, "enabled": bool(s.get("enabled", True)), "checked_at": s.get("checked_at"), "error": s.get("error")}
+    return {"client_id": cid, "client_secret": sec, "enabled": bool(s.get("enabled", True)), "checked_at": s.get("checked_at"), "error": s.get("error"),
+            "auto_from": s.get("auto_from", C.MANAGER_EMAIL)}
 
 
 def ready(s: dict) -> bool:
@@ -156,15 +157,24 @@ async def signature_html(email: str, reply: bool = False) -> Optional[str]:
     return sig.get("reply" if reply else "new") or None
 
 
+async def auto_signature_html() -> Optional[str]:
+    """For mails Noxdock sends by itself (payment reminders, flows): the Xink signature of the colleague set for that
+    (Manager by default). None when that's switched off."""
+    s = await C.db().settings.find_one({"_id": "xink"}, {"_id": 0, "auto_from": 1}) or {}
+    who = s.get("auto_from", C.MANAGER_EMAIL)
+    return await signature_html(who) if who else None
+
+
 # ── settings ──────────────────────────────────────────────────────────────
 class XinkIn(BaseModel):
     client_id: Optional[str] = Field(None, max_length=200)
     client_secret: Optional[str] = Field(None, max_length=500)      # write-only
     enabled: Optional[bool] = None
+    auto_from: Optional[str] = Field(None, max_length=200)          # "" = no signature under automatic mails
 
 
 def _public(s: dict) -> dict:
-    return {"client_id": s["client_id"], "has_secret": bool(s["client_secret"]), "enabled": s["enabled"], "ready": ready(s),
+    return {"client_id": s["client_id"], "has_secret": bool(s["client_secret"]), "auto_from": s.get("auto_from", C.MANAGER_EMAIL), "enabled": s["enabled"], "ready": ready(s),
             "checked_at": s.get("checked_at"), "error": s.get("error"),
             "from_env": bool(os.environ.get("NOXDOCK_XINK_CLIENT_ID") or os.environ.get("NOXDOCK_XINK_CLIENT_SECRET"))}
 
@@ -185,6 +195,11 @@ async def put_settings(body: XinkIn, request: Request):
         upd["client_secret"] = C.encrypt(body.client_secret.strip())
     if body.enabled is not None:
         upd["enabled"] = body.enabled
+    if body.auto_from is not None:
+        who = body.auto_from.strip().lower()
+        if who and not await C.db().staff.find_one({"email": who, "disabled": {"$ne": True}}, {"_id": 1}):
+            raise HTTPException(400, "Pick a colleague of Koodh Support")
+        upd["auto_from"] = who
     await C.db().settings.update_one({"_id": "xink"}, {"$set": upd}, upsert=True)
     _token.update(value=None, until=0.0, root=None)
     _cache.clear()

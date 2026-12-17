@@ -551,6 +551,8 @@ export function XinkCard() {
           <input className={field} type="password" autoComplete="new-password" value={secret} disabled={x.from_env} onChange={(e) => setSecret(e.target.value)} placeholder={x.has_secret ? '••••••••  type a new one to replace it' : 'Paste the secret'} data-testid="xink-secret" /></label>
         <button type="button" className={softBtn} disabled={!secret} onClick={async () => { await save({ client_secret: secret }, 'Secret saved'); setSecret(''); }}>Save secret</button>
       </div>
+      <label className="block"><span className="block text-[12px] font-medium text-zinc-500 mb-1 px-1">Signature under automatic mails (payment reminders, flows) — a colleague's e-mail, empty = none</span>
+        <input className={field} defaultValue={x.auto_from} onBlur={(e) => e.target.value.trim().toLowerCase() !== (x.auto_from || '') && save({ auto_from: e.target.value })} placeholder="e.g. yannick.gijbels@koodh.com" data-testid="xink-auto-from" /></label>
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-[13px] text-zinc-700"><Switch checked={!!x.enabled} onCheckedChange={(v) => save({ enabled: v }, v ? 'Xink signatures on' : 'Xink signatures off')} />Use Xink signatures</label>
         <span className="flex-1" />

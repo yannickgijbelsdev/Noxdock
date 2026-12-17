@@ -208,6 +208,19 @@ async def render_template(tid: str, body: RenderIn, request: Request):
     if not t:
         raise HTTPException(404, "Not found")
     ctx = await context(staff, **body.model_dump())
-    text, miss1 = fill(t["body"], ctx, mark=True)
+    body_src = t["body"]
+    import xink
+    if staff.get("email") and await xink.signature_html(staff["email"]):
+        body_src = drop_closing(body_src)          # the Xink signature already closes the mail
+    text, miss1 = fill(body_src, ctx, mark=True)
     subject, miss2 = fill(t.get("subject") or "", ctx, mark=True)
     return {"text": text, "subject": subject, "missing": sorted(set(miss1 + miss2))}
+
+
+CLOSING = re.compile(r"(?is)\n\s*(met\s+)?(vriendelijke|hartelijke|beste|warme)?\s*groet(en|jes)?[,.!]?[ \t]*(\n[^\n]{0,60}){0,2}\s*$"
+                     r"|\n\s*(kind|best|warm)\s+regards[,.!]?[ \t]*(\n[^\n]{0,60}){0,2}\s*$")
+
+
+def drop_closing(text: str) -> str:
+    """"Met vriendelijke groeten,\n{{staff.first_name}}" (and the like) off the end: the signature says it."""
+    return CLOSING.sub("", text or "").rstrip()

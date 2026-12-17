@@ -140,13 +140,16 @@ async def post(customer: dict, *, thread: str, text: str, by: dict, note: bool =
         attachments.append(aid if isinstance(aid, int) else aid[0])
     # a colleague signs with their name; Noxdock itself (payment rules, flows) doesn't add a signature
     sig = None
-    if not note and by.get("email"):
+    if not note:
         import xink
-        sig = await xink.signature_html(by["email"])      # the colleague's own Xink signature, when Xink is linked
-    if note or not by.get("email"):
-        body = as_html(text)
-    elif sig:
+        # a colleague: their own Xink signature; Noxdock itself (payment rules, flows): the signature set for automatic mails
+        sig = await xink.signature_html(by["email"]) if by.get("email") else await xink.auto_signature_html()
+    if sig:
+        from templates import drop_closing
+        text = drop_closing(text)                          # "Met vriendelijke groeten, …" — the signature says it
         body = as_html(text) + f'<div class="nx-signature">{sig}</div>'
+    elif note or not by.get("email"):
+        body = as_html(text)
     else:
         body = as_html(text + f"\n\n{by['name']}\nKoodh Support")
     kw = {"body": body, "message_type": "comment", "subtype_xmlid": "mail.mt_note" if note else "mail.mt_comment", "attachment_ids": attachments}
