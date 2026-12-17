@@ -176,10 +176,14 @@ _SYNCED = ("name", "company", "email", "phone", "vat", "street", "zip", "city", 
 
 
 async def sync_customers(s: dict) -> dict:
-    """Odoo's customers (companies and private customers with at least one sale/invoice) appear in Noxdock.
+    """Odoo's customers appear in Noxdock: companies and private customers with a confirmed sale or a posted invoice
+    (Odoo's customer_rank), and also everyone with a quote, even one still in draft or sent — Odoo only raises
+    customer_rank once a quote is confirmed, so prospects with an open quote would otherwise be missing.
     Noxdock never fires flows for them — they are existing customers, not new ones. Odoo is leading for the
     contact data it syncs; Noxdock's own fields (platforms, services, payment, …) are never touched."""
-    rows = await call(s, "res.partner", "search_read", [[["customer_rank", ">", 0], ["parent_id", "=", False]]],
+    quoted = await quoted_partners(s)
+    who = ["|", ["customer_rank", ">", 0], ["id", "in", quoted]] if quoted else [["customer_rank", ">", 0]]
+    rows = await call(s, "res.partner", "search_read", [[["parent_id", "=", False], *who]],
                       {"fields": PARTNER_FIELDS, "limit": 5000})
     import accounts
     existing = {c["odoo_partner_id"]: c for c in await C.db().customers.find({"odoo_partner_id": {"$ne": None}}, {"_id": 0}).to_list(10000)}
@@ -204,6 +208,16 @@ async def sync_customers(s: dict) -> dict:
         await accounts.index(c)
         added += 1
     return {"added": added, "updated": updated, "in_odoo": len(rows or [])}
+
+
+async def quoted_partners(s: dict) -> list:
+    """The companies (or private customers) behind every quote and sales order in Odoo that isn't cancelled."""
+    orders = await call(s, "sale.order", "search_read", [[["state", "!=", "cancel"]]], {"fields": ["partner_id"], "limit": 10000}) or []
+    pids = sorted({o["partner_id"][0] for o in orders if o.get("partner_id")})
+    if not pids:
+        return []
+    rows = await call(s, "res.partner", "read", [pids], {"fields": ["commercial_partner_id"]}) or []
+    return sorted({(r.get("commercial_partner_id") or [r["id"]])[0] for r in rows})
 
 
 _country_cache: dict = {}

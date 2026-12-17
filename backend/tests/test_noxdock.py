@@ -1379,6 +1379,8 @@ def test_existing_odoo_customers_are_imported_without_flows(monkeypatch):
             return []
         if model == "res.country":
             return [{"code": "BE"}]
+        if model == "sale.order" and kw.get("fields") == ["partner_id"]:
+            return []
         if model in ("product.product", "account.move"):
             return []
         raise AssertionError((model, meth))
@@ -1396,6 +1398,38 @@ def test_existing_odoo_customers_are_imported_without_flows(monkeypatch):
     r = c.post("/api/odoo/sync").json()
     assert r["customers"] == {"added": 0, "updated": 1, "in_odoo": 1}
     assert c.get("/api/customers").json()["customers"][0]["email"] == "boekhouding@grk.fm"
+
+
+def test_odoo_contacts_with_only_an_open_quote_are_imported(monkeypatch):
+    """Odoo raises customer_rank only when a quote is confirmed: a prospect with a draft/sent quote must still show up."""
+    import odoo
+    seen = {}
+    prospect = {"id": 77, "name": "Nieuwe Radio bv", "is_company": True, "email": "", "phone": "", "vat": False, "street": "", "zip": "",
+                "city": "", "country_id": False, "customer_rank": 0, "active": True}
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common" and method == "authenticate":
+            return 7
+        model, meth, a, kw = args[3], args[4], args[5], args[6]
+        if model == "sale.order" and kw.get("fields") == ["partner_id"]:
+            assert ["state", "!=", "cancel"] in a[0]
+            return [{"id": 5, "partner_id": [78, "Nieuwe Radio bv, Jan"]}]
+        if model == "res.partner" and meth == "read":
+            assert a[0] == [78]
+            return [{"id": 78, "commercial_partner_id": [77, "Nieuwe Radio bv"]}]
+        if model == "res.partner" and meth == "search_read" and any(isinstance(d, list) and d[0] == "customer_rank" for d in a[0]):
+            seen["domain"] = a[0]
+            return [prospect] if ["id", "in", [77]] in a[0] else []
+        if model in ("res.partner", "product.product", "account.move", "sale.order", "sale.order.line"):
+            return []
+        raise AssertionError((model, meth))
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c = setup_owner()
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "noxdock@koodh.com", "api_key": "k", "enabled": True})
+    r = c.post("/api/odoo/sync").json()
+    assert r["customers"] == {"added": 1, "updated": 0, "in_odoo": 1}
+    assert seen["domain"] == [["parent_id", "=", False], "|", ["customer_rank", ">", 0], ["id", "in", [77]]]
+    assert [x["name"] for x in c.get("/api/customers").json()["customers"]] == ["Nieuwe Radio bv"]
 
 
 def test_both_zerotier_vpns_are_required_on_the_same_device(monkeypatch):
