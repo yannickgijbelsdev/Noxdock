@@ -86,9 +86,10 @@ async def context(staff: dict, *, ticket_id="", customer_id="", order_id="", quo
                         "assignee": o.get("assignee_name") or "", "due": day(o.get("due_at")), "delivery_note": o.get("delivery_note") or ""}
         customer_id, quote_id = customer_id or o["customer_id"], quote_id or o["quote_id"]
     q = await d.quotes.find_one({"$or": [{"id": quote_id}, {"name": quote_id}]}, {"_id": 0}) if quote_id else None
-    if not q and customer_id and not ticket_id and not invoice_id:
-        # written on the customer itself: the customer's latest quote that is still waiting for them
-        q = await d.quotes.find_one({"customer_id": customer_id, "state": {"$in": ["sent", "draft"]}}, {"_id": 0}, sort=[("created_at", -1)])
+    if not q and customer_id and not invoice_id:
+        # written on the customer (or a ticket of theirs): the latest quote still waiting for them, else their latest quote
+        q = (await d.quotes.find_one({"customer_id": customer_id, "state": {"$in": ["sent", "draft"]}}, {"_id": 0}, sort=[("created_at", -1)])
+             or await d.quotes.find_one({"customer_id": customer_id, "state": {"$ne": "cancelled"}}, {"_id": 0}, sort=[("created_at", -1)]))
     if q:
         ctx["quote"] = {"name": q["name"], "amount": eur(q.get("amount")), "valid_until": day(q.get("validity")),
                         "items": "\n".join(f"- {l['qty']:g} × {l['name']}" for l in q.get("lines") or [])}
@@ -105,6 +106,10 @@ async def context(staff: dict, *, ticket_id="", customer_id="", order_id="", quo
             ctx["late"] = {"total": eur(sum(i["open"] for i in late)), "count": len(late),
                            "list": "\n".join(f"- {i['number']} — {eur(i['open'])}, vervallen op {day(i['due'])} ({_days_late(i)} dagen)" for i in late)}
             inv = inv or late[0]
+        if not inv:
+            # no late invoice: the latest one still open, else simply the latest invoice
+            inv = (await d.invoices.find_one({"customer_id": c["id"], "kind": "invoice", "open": {"$gt": 0}}, {"_id": 0}, sort=[("date", -1)])
+                   or await d.invoices.find_one({"customer_id": c["id"], "kind": "invoice"}, {"_id": 0}, sort=[("date", -1)]))
     if inv:
         ctx["invoice"] = {"number": inv.get("number"), "amount": eur(inv.get("total")), "open": eur(inv.get("open")), "due": day(inv.get("due")),
                           "days_late": max(_days_late(inv), 0)}

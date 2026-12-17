@@ -2139,3 +2139,17 @@ def test_quote_detail_shows_lines_and_totals_live_from_odoo(monkeypatch):
     assert d["lines"][0]["product"] == "[CL] Clara" and d["lines"][0]["taxes"] == ["21% BTW"] and d["lines"][0]["kind"] == "product"
     assert d["note"] == "Betaling binnen 14 dagen" and d["payment_terms"] == "14 dagen" and d["validity"] == "2027-01-01"
     assert c.get("/api/quotes/nope").status_code == 404
+
+
+def test_template_variables_fall_back_to_the_customers_latest_quote_and_invoice():
+    import templates
+    asyncio_run(core.db().customers.insert_one({"id": "c9", "name": "Radio Noord", "email": "", "services": [], "platforms": []}))
+    asyncio_run(core.db().quotes.insert_many([
+        {"id": "q8", "name": "S00400", "customer_id": "c9", "state": "cancelled", "amount": 10, "created_at": "2026-12-10"},
+        {"id": "q9", "name": "S00401", "customer_id": "c9", "state": "signed", "amount": 121, "validity": "2026-12-31", "created_at": "2026-12-01", "lines": []}]))
+    asyncio_run(core.db().invoices.insert_one({"odoo_id": 990, "number": "INV/2026/0200", "customer_id": "c9", "kind": "invoice", "total": 121, "open": 0, "date": "2026-12-02"}))
+    asyncio_run(core.db().tickets.insert_one({"id": "t9", "number": 55, "subject": "Stream", "customer_name": "Jan Peeters", "account": {"id": "c9"}}))
+    for kw in ({"customer_id": "c9"}, {"ticket_id": "t9"}):
+        ctx = asyncio_run(templates.context({"name": "Yannick Gijbels"}, **kw))
+        assert ctx["quote"]["name"] == "S00401" and ctx["quote"]["valid_until"] == "31/12/2026"
+        assert ctx["invoice"]["number"] == "INV/2026/0200" and ctx["customer"]["name"] == "Radio Noord"
