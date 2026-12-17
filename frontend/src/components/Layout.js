@@ -56,7 +56,7 @@ const isActive = (pathname, item) => (item.end ? pathname === item.to : pathname
 const APP_TILE = { clara: ['C', '#004cb4'], campaigns: ['CC', '#0284c7'], vdc: ['V', '#18181b'] };
 
 /* The Noxdock tile at the top of the rail opens the app menu: Clara and Clara Campaigns open with your Noxdock login
-   (your own account, linked in Team); VDC opens with its own sign-in. */
+   (your own account, linked in Team). */
 function LogoTile() {
   const [open, setOpen] = useState(false);
   const [apps, setApps] = useState(null);
@@ -113,7 +113,7 @@ function LogoTile() {
                 <span className="w-8 h-8 rounded-[10px] text-white text-[11px] font-bold flex items-center justify-center ring-1 ring-white/15" style={{ background: color }}>{letter}</span>
                 <span className="flex-1 min-w-0">
                   <span className="block text-[13px] font-medium text-zinc-900">{a.name}</span>
-                  <span className="block text-[11px] text-zinc-500 truncate">{a.sso ? a.account : a.id === 'vdc' ? 'Its own sign-in (password + VDC code)' : 'Not linked — link your account under staff'}</span>
+                  <span className="block text-[11px] text-zinc-500 truncate">{a.sso ? a.account : 'Not linked — link your account under staff'}</span>
                 </span>
                 {busy === a.id ? <Loader2 className="w-4 h-4 animate-spin text-zinc-400" /> : <ArrowSquareOut className="w-4 h-4 text-zinc-400" />}
               </button>

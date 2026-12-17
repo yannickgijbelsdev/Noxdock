@@ -70,7 +70,7 @@ def platform_secret(p: dict) -> str:
     return env or C.decrypt(p.get("secret", ""))
 
 
-APP_LOGIN = {"clara": "Clara", "campaigns": "Clara Campaigns"}     # VDC keeps its own sign-in (password + VDC code)
+APP_LOGIN = {"clara": "Clara", "campaigns": "Clara Campaigns", "vdc": "Koodh VDC"}   # Koodh Support staff open all three from Noxdock
 
 
 @router.get("/me/apps")
@@ -88,7 +88,7 @@ async def my_apps(request: Request):
 
 @router.post("/me/apps/{pid}/open")
 async def open_app(pid: str, request: Request):
-    """A one-time, one-minute sign-in link onto your OWN account on Clara or Clara Campaigns (the one linked to you in Team)."""
+    """A one-time, one-minute sign-in link onto your OWN account on Clara, Clara Campaigns or VDC (the one linked to you in Team)."""
     import secrets as _s
     staff = await C.current_staff(request)
     if pid not in APP_LOGIN:
@@ -264,4 +264,29 @@ async def grant_event(grant_id: str, body: GrantEvent, request: Request):
     await C.audit({"id": g["staff_id"], "name": g.get("staff_name")}, f"rights.{body.action}", g["ticket_id"], platform=p["id"], detail=body.detail)
     await C.db().tickets.update_one({"id": g["ticket_id"]}, {"$push": {"events": {"at": C.iso(), "by": g.get("staff_name"),
                                                                                     "text": f"{p.get('name')}: {body.action} {body.detail}".strip()}}})
+    return {"ok": True}
+
+
+class AlertIn(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    text: str = Field("", max_length=4000)
+
+
+@router.post("/integrations/alert")
+async def platform_alert(body: AlertIn, request: Request):
+    """A connected platform reports something the Manager must know (e.g. VDC's emergency account was used).
+    It becomes a task for the Manager plus a live notice; it is also kept in the audit log."""
+    p = await platform_from_request(request)
+    title = f"{p.get('name') or p['id']}: {body.title}"
+    mgr = await C.db().staff.find_one({"email": C.MANAGER_EMAIL, "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1})
+    t = {"id": C.new_id(), "title": title[:200], "notes": body.text, "status": "todo",
+         "assignee_id": mgr["id"] if mgr else None, "assignee_name": mgr["name"] if mgr else "Manager",
+         "category_id": None, "category_name": None, "category_color": None, "due_at": None, "ticket_id": None,
+         "created_by_id": "noxdock", "created_by": p.get("name") or p["id"], "created_at": C.iso(), "updated_at": C.iso()}
+    await C.db().tasks.insert_one(dict(t))
+    await C.audit({"id": "platform:" + p["id"], "name": p.get("name") or p["id"]}, "platform.alert", body.title, detail=body.text[:500])
+    if mgr:
+        from realtime import hub
+        await hub.to_staff(mgr["id"], {"t": "task.assigned", "task": t, "by": p.get("name") or p["id"]})
+        await hub.to_staff(mgr["id"], {"t": "notify", "title": title, "body": body.text[:300]})
     return {"ok": True}

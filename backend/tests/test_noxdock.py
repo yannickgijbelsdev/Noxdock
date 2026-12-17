@@ -2025,4 +2025,17 @@ def test_open_own_account_on_clara_from_the_app_menu():
     assert r["url"].startswith("https://clr.koodh.com/api/noxdock/login?token=")
     claims = _jwt.decode(r["url"].split("token=")[1], secret, algorithms=["HS256"], audience="noxdock-login", issuer="noxdock")
     assert claims["email"] == "yannick.gijbels@koodh.com" and claims["exp"] - claims["iat"] == 60 and len(claims["jti"]) == 32
-    assert c.post("/api/me/apps/vdc/open").status_code == 400                         # VDC keeps its own sign-in
+    assert c.post("/api/me/apps/vdc/open").status_code == 400                         # VDC not linked to you yet
+
+
+def test_platform_alert_becomes_a_task_for_the_manager():
+    import json as _j
+    c = setup_owner()
+    secret = add_platform(c, pid="vdc", url="https://vdc.koodh.com")
+    body = _j.dumps({"title": "Emergency account used", "text": "Signed in from 10.0.0.5"}).encode()
+    assert signed(c, "verkeerd", "POST", "/api/integrations/alert", pid="vdc", body=body).status_code == 401
+    assert signed(c, secret, "POST", "/api/integrations/alert", pid="vdc", body=body).status_code == 200
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    t = asyncio_run(server.C.db().tasks.find_one({"title": {"$regex": "Emergency account used"}}, {"_id": 0}))
+    assert t and t["assignee_id"] == me["id"] and "10.0.0.5" in t["notes"]
