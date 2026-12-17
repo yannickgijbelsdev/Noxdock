@@ -221,20 +221,49 @@ async def set_ticket_contact(tid: str, body: TicketContactIn, request: Request):
 
 
 # ── the customer's accounts on Clara, Campaigns and VDC ───────────────────
-async def _ask(p: dict, emails: list) -> Optional[list]:
-    from integrations import sign
+def _base(p: dict) -> Optional[str]:
     base = (C.env(f"SYNC_URL_{p['id'].upper()}") or p.get("base_url") or "").rstrip("/")
     host = (re.match(r"^https?://([^/:]+)", base) or [None, ""])[1]
     if not (base.startswith("https://") or (base.startswith("http://") and (host in ("localhost", "127.0.0.1") or "." not in host))):
         return None
-    body = json.dumps({"emails": emails}).encode()
+    return base
+
+
+async def _signed(p: dict, path: str, payload: dict) -> Optional[dict]:
+    """A signed POST to one of Clara, Campaigns, VDC (the same HMAC the platforms check with verify_from_noxdock)."""
+    from integrations import sign
+    base = _base(p)
+    if not base:
+        return None
+    body = json.dumps(payload).encode()
     ts = int(time.time())
-    auth = f"Noxdock noxdock:{ts}:{sign(_psecret(p), ts, 'POST', ACCOUNTS_PATH, body)}"
+    auth = f"Noxdock noxdock:{ts}:{sign(_psecret(p), ts, 'POST', path, body)}"
     async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
-        r = await client.post(base + ACCOUNTS_PATH, content=body, headers={"Authorization": auth, "Content-Type": "application/json"})
+        r = await client.post(base + path, content=body, headers={"Authorization": auth, "Content-Type": "application/json"})
     if r.status_code != 200:
         raise RuntimeError(f"{p['id']}: HTTP {r.status_code}")
-    return (r.json() or {}).get("accounts") or []
+    return r.json() or {}
+
+
+async def _ask(p: dict, emails: list) -> Optional[list]:
+    out = await _signed(p, ACCOUNTS_PATH, {"emails": emails})
+    return None if out is None else (out.get("accounts") or [])
+
+
+@router.get("/platforms/{pid}/tenants")
+async def platform_tenants(pid: str, request: Request, q: str = ""):
+    """The environments on one platform (Clara sites, Campaigns workspaces, VDC websites), to link a customer to."""
+    await C.require_page(request, "customers")
+    p = await C.db().platforms.find_one({"id": pid}, {"_id": 0})
+    if not p:
+        raise HTTPException(404, "Unknown platform")
+    try:
+        out = await _signed(p, "/api/noxdock/tenants", {"q": q.strip()[:80]})
+    except (httpx.HTTPError, RuntimeError) as e:
+        raise HTTPException(502, f"{p.get('name') or pid} didn't answer ({e}) — is it linked to Noxdock and deployed?")
+    if out is None:
+        raise HTTPException(400, f"{p.get('name') or pid} has no address set in Noxdock")
+    return {"platform": pid, "name": p.get("name") or pid, "tenants": out.get("tenants") or []}
 
 
 async def link_platforms(cid: str) -> dict:

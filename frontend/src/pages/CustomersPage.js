@@ -14,6 +14,7 @@ import { Plus, Search, Users, Check, Ticket, X, ExternalLink, Download, Papercli
 import BrandMark from '../components/BrandMark';
 import ProductPicker from '../components/ProductPicker';
 import ProductSearch from '../components/ProductSearch';
+import EnvironmentPicker from '../components/EnvironmentPicker';
 import TemplatePicker from '../components/TemplatePicker';
 
 /* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
@@ -41,6 +42,7 @@ function CustomerForm({ value, onClose, onSaved }) {
   const [f, setF] = useState(null);
   const [link, setLink] = useState({ q: '', rows: null, picked: null });
   const [look, setLook] = useState(null);   // result of the VAT lookup
+  const [envFor, setEnvFor] = useState(null);   // which environment row the picker fills ("new" = add one)
   useEffect(() => { setF(value ? { ...blank, ...value } : null); setLink({ q: '', rows: null, picked: null }); setLook(null); }, [value]);
   if (!f) return null;
   const save = async (e) => {
@@ -136,17 +138,17 @@ function CustomerForm({ value, onClose, onSaved }) {
           <div>
             <p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Platforms</p>
             {f.platforms.map((p, i) => (
-              <div key={i} className="flex gap-2 mb-2">
-                <Select value={p.platform} onValueChange={(v) => setF({ ...f, platforms: f.platforms.map((x, j) => (j === i ? { ...x, platform: v } : x)) })}>
-                  <SelectTrigger className="h-10 w-[150px] rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue /></SelectTrigger>
-                  <SelectContent>{Object.entries(PLATFORM_LABEL).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
-                </Select>
-                <input className={field} value={p.tenant_name} onChange={(e) => setF({ ...f, platforms: f.platforms.map((x, j) => (j === i ? { ...x, tenant_name: e.target.value } : x)) })} placeholder="Site / workspace / application" />
-                <input className={`${field} w-[150px]`} value={p.tenant_id} onChange={(e) => setF({ ...f, platforms: f.platforms.map((x, j) => (j === i ? { ...x, tenant_id: e.target.value } : x)) })} placeholder="ID" />
+              <div key={i} className="flex items-center gap-2 mb-2 rounded-2xl bg-zinc-50 vdc-soft-panel px-3 py-2" data-testid="customer-env">
+                <PlatformPill platform={p.platform} name={p.tenant_name || '—'} />
+                <span className="flex-1 min-w-0 text-[11.5px] text-zinc-500 font-mono truncate">{p.tenant_id}</span>
+                <button type="button" className="text-[12px] text-[#5f6ca3] hover:underline" onClick={() => setEnvFor(i)}>Change</button>
                 <button type="button" className="text-zinc-400 hover:text-zinc-700 px-1" onClick={() => setF({ ...f, platforms: f.platforms.filter((_, j) => j !== i) })}><X className="w-4 h-4" /></button>
               </div>
             ))}
-            <button type="button" className="text-[12.5px] text-[#5f6ca3] hover:underline px-1" onClick={() => setF({ ...f, platforms: [...f.platforms, { platform: 'clara', tenant_id: '', tenant_name: '' }] })}>+ Platform</button>
+            <button type="button" className="text-[12.5px] text-[#5f6ca3] hover:underline px-1" onClick={() => setEnvFor('new')} data-testid="customer-env-add">+ Link an environment (Clara, Campaigns, VDC)</button>
+            <EnvironmentPicker open={envFor !== null} platform={typeof envFor === 'number' ? f.platforms[envFor]?.platform : 'clara'} linked={f.platforms}
+              onClose={() => setEnvFor(null)}
+              onPick={(env) => { setF({ ...f, platforms: envFor === 'new' ? [...f.platforms, env] : f.platforms.map((x, j) => (j === envFor ? env : x)) }); setEnvFor(null); }} />
           </div>
           <label className="flex items-center justify-between rounded-2xl bg-zinc-50 px-4 py-3 text-[13px] text-zinc-700">
             <span><span className="block font-medium text-zinc-800">Never pause or stop automatically</span><span className="block text-[11.5px] text-zinc-500">Payment rules only propose for this customer (admins)</span></span>
@@ -296,67 +298,111 @@ function DetectServices({ customer, onClose, onDone }) {
 }
 
 function AddService({ customer, onClose, onDone }) {
-  const [products, setProducts] = useState([]);
+  const [chosen, setChosen] = useState([]);          // [{ odoo_id, name, price (Odoo), custom: '' }]
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [envOpen, setEnvOpen] = useState(false);
+  const [platforms, setPlatforms] = useState([]);
   useEffect(() => {
     if (!customer) return;
     const p0 = customer.platforms?.[0];
-    setF({ product_id: '', platform: p0?.platform || '', tenant_id: p0?.tenant_id || '', tenant_name: p0?.tenant_name || '', price: '', period: 'quarterly', note: '',
+    setPlatforms(customer.platforms || []);
+    setChosen([]);
+    setF({ platform: p0?.platform || '', tenant_id: p0?.tenant_id || '', tenant_name: p0?.tenant_name || '', period: 'quarterly', note: '',
       existing: false, start_date: '', logins: [] });
-    api.get('/products').then(({ data }) => setProducts(data.products)).catch(() => {});
   }, [customer]);
   if (!customer || !f) return null;
-  const pick = products.find((p) => String(p.odoo_id) === String(f.product_id));
+  const toggle = (p) => setChosen((cs) => (cs.some((x) => x.odoo_id === p.odoo_id) ? cs.filter((x) => x.odoo_id !== p.odoo_id)
+    : [...cs, { odoo_id: p.odoo_id, name: p.name, price: p.price, custom: '' }]));
+  const total = chosen.reduce((sum, x) => sum + Number(x.custom === '' ? x.price || 0 : x.custom), 0);
   const save = async (e) => {
     e.preventDefault();
     setBusy(true);
     try {
-      const { data } = await api.post(`/customers/${customer.id}/services`, { ...f, product_id: Number(f.product_id), price: f.price === '' ? null : Number(f.price), start_date: f.start_date || null });
-      toast.success(data.quote_name ? `On quote ${data.quote_name} — waits for the Manager, switches on when signed` : 'Service added');
+      const { data } = await api.post(`/customers/${customer.id}/services/batch`, {
+        ...f, start_date: f.start_date || null, items: chosen.map((x) => ({ product_id: x.odoo_id, price: x.custom === '' ? null : Number(x.custom) })) });
+      toast.success(data.quote_name ? `${chosen.length} on quote ${data.quote_name} — waits for the Manager, switches on when signed` : `${chosen.length} service${chosen.length > 1 ? 's' : ''} added`);
       onDone(); onClose();
     } catch (err) { toast.error(errText(err)); } finally { setBusy(false); }
+  };
+  const linkEnv = async (env) => {
+    try {
+      const { data } = await api.post(`/customers/${customer.id}/platforms`, env);
+      setPlatforms(data.platforms); setF((x) => ({ ...x, ...env })); setEnvOpen(false); toast.success(`Linked to ${env.tenant_name}`); onDone();
+    } catch (err) { toast.error(errText(err)); }
   };
   const mode = (existing) => setF({ ...f, existing, start_date: existing && !f.start_date ? today() : f.start_date });
   return (
     <Dialog open={!!customer} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6 max-h-[92vh] overflow-y-auto overflow-x-hidden [&>*]:min-w-0">
-        <DialogHeader><DialogTitle className="font-display text-xl">Service for {customer.name}</DialogTitle><DialogDescription className="text-zinc-500">A product from Odoo, on one of the customer's platforms.</DialogDescription></DialogHeader>
-        <form onSubmit={save} className="space-y-3 mt-2 min-w-0">
-          <div className="grid grid-cols-2 gap-1 rounded-2xl bg-zinc-100 p-1 text-[12.5px]" data-testid="service-mode">
-            <button type="button" onClick={() => mode(false)} className={`h-9 rounded-xl ${!f.existing ? 'bg-[#7380b6] text-white' : 'text-zinc-600'}`}>New — goes on a quote</button>
-            <button type="button" onClick={() => mode(true)} className={`h-9 rounded-xl ${f.existing ? 'bg-[#7380b6] text-white' : 'text-zinc-600'}`} data-testid="service-existing">Customer already has it</button>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 w-[calc(100vw-2rem)] max-w-5xl h-[88vh] max-h-[860px] rounded-[28px] p-0 flex flex-col overflow-hidden" data-testid="service-dialog">
+        <DialogHeader className="px-6 pt-6 pb-2 shrink-0">
+          <DialogTitle className="font-display text-xl">Services for {customer.name}</DialogTitle>
+          <DialogDescription className="text-zinc-500">Pick one or more products from Odoo — they get the same platform, period and date.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={save} className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 grid md:grid-cols-[1.25fr_1fr] gap-5 px-6 pb-4 overflow-y-auto md:overflow-hidden">
+            <div className="min-w-0 flex flex-col min-h-0 gap-3">
+              <div className="grid grid-cols-2 gap-1 rounded-2xl bg-zinc-100 p-1 text-[12.5px] shrink-0" data-testid="service-mode">
+                <button type="button" onClick={() => mode(false)} className={`h-9 rounded-xl ${!f.existing ? 'bg-[#7380b6] text-white' : 'text-zinc-600'}`}>New — goes on a quote</button>
+                <button type="button" onClick={() => mode(true)} className={`h-9 rounded-xl ${f.existing ? 'bg-[#7380b6] text-white' : 'text-zinc-600'}`} data-testid="service-existing">Customer already has it</button>
+              </div>
+              <p className="text-[11.5px] text-zinc-500 px-1 shrink-0">{f.existing
+                ? 'No quote. The services are active from the date on the right.'
+                : customer.odoo_partner_id ? 'Noxdock makes one Odoo quote with all chosen products. The Manager approves it; the services switch on when the customer signs.'
+                  : 'This customer is not in Odoo yet, so no quote can be made — choose "Customer already has it" or save them in Odoo first.'}</p>
+              <div className="flex-1 min-h-[280px] min-w-0">
+                <ProductSearch onPick={toggle} selected={chosen.map((x) => x.odoo_id)} height="max-h-[calc(88vh-330px)] min-h-[220px]" autoFocus testid="service-product" />
+              </div>
+            </div>
+            <div className="min-w-0 flex flex-col gap-3 md:overflow-y-auto md:pr-1">
+              <div>
+                <span className="block text-[12px] text-zinc-500 px-1 mb-1">Chosen ({chosen.length}) — click a product again to remove it</span>
+                {chosen.length === 0 ? <p className="rounded-2xl bg-zinc-50 vdc-soft-panel px-3 py-3 text-[12.5px] text-zinc-400">Nothing yet — pick products on the left.</p> : (
+                  <ul className="rounded-2xl bg-zinc-50 vdc-soft-panel p-1 space-y-0.5" data-testid="service-chosen">
+                    {chosen.map((x) => (
+                      <li key={x.odoo_id} className="flex items-center gap-2 px-2 py-1.5 rounded-xl">
+                        <span className="flex-1 min-w-0 text-[12.5px] text-zinc-900 truncate" title={x.name}>{shortName(x.name)}</span>
+                        <input className="w-[92px] h-8 px-2 rounded-xl bg-zinc-100 text-[12.5px] text-right tabular-nums outline-none" type="number" step="0.01" placeholder={String(x.price ?? '')}
+                          value={x.custom} onChange={(e) => setChosen((cs) => cs.map((y) => (y.odoo_id === x.odoo_id ? { ...y, custom: e.target.value } : y)))} title="Price (empty: the Odoo price)" />
+                        <button type="button" className="text-zinc-400 hover:text-zinc-700" onClick={() => toggle(x)} title="Remove"><X className="w-4 h-4" /></button>
+                      </li>
+                    ))}
+                    <li className="flex justify-between px-2 py-1 text-[12px] text-zinc-500"><span>Together</span><span className="tabular-nums text-zinc-800">{eur(total)} {PERIOD_SHORT[f.period] || ''}</span></li>
+                  </ul>
+                )}
+              </div>
+              <div>
+                <span className="block text-[12px] text-zinc-500 px-1 mb-1">Environment</span>
+                <div className="flex gap-2">
+                  <Select value={`${f.platform}|${f.tenant_id}`} onValueChange={(v) => { const p = platforms.find((x) => `${x.platform}|${x.tenant_id}` === v); setF({ ...f, platform: p?.platform || '', tenant_id: p?.tenant_id || '', tenant_name: p?.tenant_name || '' }); }}>
+                    <SelectTrigger className="h-10 flex-1 min-w-0 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue placeholder={platforms.length ? 'Choose an environment' : 'No environment linked yet'} /></SelectTrigger>
+                    <SelectContent><SelectItem value="|">No environment</SelectItem>{platforms.map((p) => <SelectItem key={`${p.platform}|${p.tenant_id}`} value={`${p.platform}|${p.tenant_id}`}>{PLATFORM_LABEL[p.platform]} · {p.tenant_name}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <button type="button" className={softBtn} onClick={() => setEnvOpen(true)} data-testid="service-link-env"><Plus className="w-4 h-4" />Link</button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block"><span className="block text-[12px] text-zinc-500 px-1 mb-1">Period</span>
+                  <Select value={f.period} onValueChange={(v) => setF({ ...f, period: v })}>
+                    <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue /></SelectTrigger>
+                    <SelectContent>{Object.entries(PERIOD).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+                  </Select></label>
+                <label className="block"><span className="block text-[12px] text-zinc-500 px-1 mb-1">{f.existing ? 'Active since' : 'Start from (optional)'}</span>
+                  <input className={field} type="date" value={f.start_date} required={f.existing} onChange={(e) => setF({ ...f, start_date: e.target.value })} data-testid="service-start" /></label>
+              </div>
+              <div>
+                <span className="block text-[12px] text-zinc-500 px-1 mb-1">Customer logins</span>
+                <LoginPicker customerId={customer.id} value={f.logins} onChange={(logins) => setF({ ...f, logins })} />
+              </div>
+            </div>
           </div>
-          <p className="text-[11.5px] text-zinc-500 px-1">{f.existing
-            ? 'No quote. The service is active from the date below.'
-            : customer.odoo_partner_id ? 'Noxdock makes an Odoo quote with this product. The Manager approves it; the service switches on when the customer signs.'
-              : 'This customer is not in Odoo yet, so no quote can be made — choose "Customer already has it" or save them in Odoo first.'}</p>
-          <ProductSearch onPick={(p) => { setProducts((ps) => (ps.some((x) => x.odoo_id === p.odoo_id) ? ps : [...ps, p])); setF({ ...f, product_id: String(p.odoo_id) }); }}
-            selected={f.product_id ? [Number(f.product_id)] : []} height="max-h-44" autoFocus testid="service-product" />
-          {pick && <p className="text-[12px] text-zinc-500 px-1">Chosen: <span className="text-zinc-900 font-medium">{pick.name}</span> · {eur(pick.price)}</p>}
-          <Select value={`${f.platform}|${f.tenant_id}`} onValueChange={(v) => { const p = customer.platforms.find((x) => `${x.platform}|${x.tenant_id}` === v); setF({ ...f, platform: p?.platform || '', tenant_id: p?.tenant_id || '', tenant_name: p?.tenant_name || '' }); }}>
-            <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue placeholder="Platform" /></SelectTrigger>
-            <SelectContent>{(customer.platforms || []).map((p) => <SelectItem key={`${p.platform}|${p.tenant_id}`} value={`${p.platform}|${p.tenant_id}`}>{PLATFORM_LABEL[p.platform]} · {p.tenant_name}</SelectItem>)}</SelectContent>
-          </Select>
-          <div className="grid grid-cols-2 gap-3">
-            <input className={field} type="number" step="0.01" min="0" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} placeholder={pick ? `${pick.price} (Odoo price)` : 'Price'} />
-            <Select value={f.period} onValueChange={(v) => setF({ ...f, period: v })}>
-              <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue /></SelectTrigger>
-              <SelectContent>{Object.entries(PERIOD).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
-            </Select>
+          <div className="shrink-0 px-6 py-4 flex items-center justify-end gap-2 border-t border-zinc-100">
+            <button type="button" className={softBtn} onClick={onClose}>Cancel</button>
+            <button type="submit" className={primary} disabled={busy || chosen.length === 0 || (f.existing && !f.start_date) || (!f.existing && !customer.odoo_partner_id)} data-testid="service-save">
+              <Plus className="w-4 h-4" />{f.existing ? `Add ${chosen.length || ''}` : `Add ${chosen.length || ''} & make quote`}</button>
           </div>
-          <label className="block">
-            <span className="block text-[12px] text-zinc-500 px-1 mb-1">{f.existing ? 'Active since (required)' : 'Start from (optional — otherwise when signed)'}</span>
-            <input className={field} type="date" value={f.start_date} required={f.existing} onChange={(e) => setF({ ...f, start_date: e.target.value })} data-testid="service-start" />
-          </label>
-          <div>
-            <span className="block text-[12px] text-zinc-500 px-1 mb-1">Customer logins for this service</span>
-            <LoginPicker customerId={customer.id} value={f.logins} onChange={(logins) => setF({ ...f, logins })} />
-          </div>
-          <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={onClose}>Cancel</button>
-            <button type="submit" className={primary} disabled={busy || !f.product_id || (f.existing && !f.start_date) || (!f.existing && !customer.odoo_partner_id)} data-testid="service-save">
-              <Plus className="w-4 h-4" />{f.existing ? 'Add' : 'Add & make quote'}</button></div>
         </form>
+        <EnvironmentPicker open={envOpen} linked={platforms} onPick={linkEnv} onClose={() => setEnvOpen(false)} />
       </DialogContent>
     </Dialog>
   );
@@ -411,6 +457,7 @@ function Detail({ id }) {
   const [loginsFor, setLoginsFor] = useState(null);
   const [svcOpen, setSvcOpen] = useState(null);
   const [editSvc, setEditSvc] = useState(null);
+  const [envOpen, setEnvOpen] = useState(false);
   const [detectFor, setDetectFor] = useState(null);
   const load = useCallback(() => api.get(`/customers/${id}`).then(({ data }) => setC(data)).catch((e) => toast.error(errText(e))), [id]);
   useLive(useCallback((m) => { if (m.t === 'odoo.synced') load(); }, [load]));
@@ -432,7 +479,18 @@ function Detail({ id }) {
               {c.odoo_partner_id ? <Pill tone="violet"><BrandMark brand="odoo" className="w-3 h-3" />Odoo #{c.odoo_partner_id}</Pill> : <Pill tone="amber">Not in Odoo yet{c.odoo_error ? ` — ${c.odoo_error}` : ''}</Pill>}
               {pay && <Pill tone={pay[1]}>{pay[0]}{c.payment?.open ? ` · ${eur(c.payment.open)} open` : ''}{c.payment?.days_late ? ` · ${c.payment.days_late} days late` : ''}</Pill>}
               {c.no_auto_actions && <Pill>No automatic actions</Pill>}
-              {(c.platforms || []).map((p, i) => <PlatformPill key={i} platform={p.platform} name={p.tenant_name} />)}
+              {(c.platforms || []).map((p, i) => (
+                <span key={i} className="inline-flex items-center gap-0.5 group" title={`${PLATFORM_LABEL[p.platform] || p.platform} · ${p.tenant_id}`}>
+                  <PlatformPill platform={p.platform} name={p.tenant_name} />
+                  <button type="button" className="text-zinc-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity" title="Unlink" data-testid="env-unlink"
+                    onClick={async () => {
+                      if (!(await confirm({ title: `Unlink ${p.tenant_name}?`, description: 'Only the link in Noxdock goes; nothing changes on the platform.', confirmLabel: 'Unlink' }))) return;
+                      try { await api.delete(`/customers/${c.id}/platforms/${p.platform}/${encodeURIComponent(p.tenant_id)}`); load(); } catch (e) { toast.error(errText(e)); }
+                    }}><X className="w-3.5 h-3.5" /></button>
+                </span>
+              ))}
+              <button type="button" className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11.5px] text-[#5f6ca3] bg-[#7380b6]/10 hover:bg-[#7380b6]/20" onClick={() => setEnvOpen(true)} data-testid="env-link">
+                <Plus className="w-3 h-3" />Environment</button>
             </div>
           </div>
           <button type="button" className={softBtn} onClick={() => setEdit(c)}>Edit</button>
@@ -546,6 +604,8 @@ function Detail({ id }) {
       <AddService customer={svcFor} onClose={() => setSvcFor(null)} onDone={load} />
       <LoginsDialog customer={c} service={loginsFor} onClose={() => setLoginsFor(null)} onDone={load} />
       <DetectServices customer={detectFor} onClose={() => setDetectFor(null)} onDone={load} />
+      <EnvironmentPicker open={envOpen} linked={c.platforms || []} onClose={() => setEnvOpen(false)}
+        onPick={async (env) => { try { await api.post(`/customers/${c.id}/platforms`, env); setEnvOpen(false); toast.success(`Linked to ${env.tenant_name}`); load(); } catch (e) { toast.error(errText(e)); } }} />
       <button type="button" className="hidden" onClick={() => navigate('/customers')} />
     </div>
   );

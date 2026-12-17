@@ -812,6 +812,66 @@ async def add_service(cid: str, body: ServiceIn, request: Request):
     return svc
 
 
+class BatchItem(BaseModel):
+    product_id: int
+    price: Optional[float] = Field(None, ge=-1_000_000, le=1_000_000)
+
+
+class ServiceBatchIn(ServiceIn):
+    product_id: int = 0                               # not used: the products are in items
+    items: List[BatchItem] = Field(default_factory=list, min_length=1, max_length=30)
+
+
+@router.post("/customers/{cid}/services/batch")
+async def add_services(cid: str, body: ServiceBatchIn, request: Request):
+    """Several services at once, with the same platform, period, date and logins. New ones go on ONE quote together."""
+    staff = await C.require_page(request, "customers")
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
+    if not c:
+        raise HTTPException(404, "Not found")
+    if body.period not in PERIODS:
+        raise HTTPException(400, "Unknown period")
+    prods = {p["odoo_id"]: p for p in await C.db().products.find({"odoo_id": {"$in": [i.product_id for i in body.items]}}, {"_id": 0}).to_list(100)}
+    missing = [i.product_id for i in body.items if i.product_id not in prods]
+    if missing:
+        raise HTTPException(400, "Unknown product — sync the products from Odoo first")
+    logins = await _check_logins(c, body.logins)
+    base = {"platform": body.platform, "tenant_id": body.tenant_id, "tenant_name": body.tenant_name, "period": body.period, "note": body.note, "logins": logins}
+    out = []
+    if body.existing:
+        start = _start(body.start_date)
+        for i in body.items:
+            p = prods[i.product_id]
+            out.append({"id": C.new_id(), "product_id": p["odoo_id"], "product_name": p["name"], "code": p.get("code"), **base,
+                        "price": i.price if i.price is not None else p.get("price"), "status": "active", "existing": True,
+                        "starts_on": start.strftime("%Y-%m-%d"), "since": C.iso(start),
+                        "history": [{"at": C.iso(), "status": "active", "by": staff["name"], "reason": f"Customer already has it — runs since {start.strftime('%d/%m/%Y')}, no quote"}]})
+    else:
+        starts = _start(body.start_date).strftime("%Y-%m-%d") if body.start_date else None
+        import quotes
+        try:
+            q = await quotes.create_quote(cid, [{"odoo_id": i.product_id, "qty": 1, "price": i.price if i.price is not None else prods[i.product_id].get("price")}
+                                               for i in body.items], staff["name"],
+                                          note=", ".join(prods[i.product_id]["name"] for i in body.items)[:400] + (f" — {body.tenant_name}" if body.tenant_name else ""))
+        except quotes.QuoteError as e:
+            raise HTTPException(400, f"Couldn't make the quote: {e}")
+        for i in body.items:
+            p = prods[i.product_id]
+            out.append({"id": C.new_id(), "product_id": p["odoo_id"], "product_name": p["name"], "code": p.get("code"), **base,
+                        "price": i.price if i.price is not None else p.get("price"), "status": "quoted", "quote_id": q["id"], "quote_name": q["name"],
+                        "since": C.iso(), **({"starts_on": starts} if starts else {}),
+                        "history": [{"at": C.iso(), "status": "quoted", "by": staff["name"], "reason": f"On quote {q['name']} — switches on when the customer signs"}]})
+    await C.db().customers.update_one({"id": cid}, {"$push": {"services": {"$each": out}}, "$set": {"updated_at": C.iso()}})
+    await C.audit(staff, "service.added", ", ".join(x["product_name"] for x in out), customer=cid, existing=body.existing, quote=out[0].get("quote_name"))
+    if body.existing and c.get("odoo_partner_id"):
+        import detect
+        try:
+            await detect.refresh_dates(cid)
+        except Exception as e:  # noqa: BLE001 — the next sync fills it in
+            logger.warning("dates after add: %s", e)
+    return {"services": out, "quote_name": out[0].get("quote_name")}
+
+
 class LoginsIn(BaseModel):
     logins: List[ServiceLogin] = Field(default_factory=list, max_length=40)
 
@@ -935,6 +995,38 @@ async def change_service(cid: str, sid: str, body: ServiceStateIn, request: Requ
     out = await set_service(cid, sid, body.status, staff["name"], body.reason)
     await C.audit(staff, "service.changed", sid, customer=cid, status=body.status, platform=out["platform"])
     return out
+
+
+@router.post("/customers/{cid}/platforms")
+async def link_environment(cid: str, body: PlatformLink, request: Request):
+    """Link a customer to an environment on a platform (a Clara site, a Campaigns workspace, a VDC website)."""
+    staff = await C.require_page(request, "customers")
+    if body.platform not in ("clara", "campaigns", "vdc", "frames") or not body.tenant_id.strip():
+        raise HTTPException(400, "Pick an environment")
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0, "platforms": 1, "name": 1})
+    if not c:
+        raise HTTPException(404, "Not found")
+    if any(x.get("platform") == body.platform and x.get("tenant_id") == body.tenant_id for x in c.get("platforms") or []):
+        return {"platforms": c.get("platforms") or []}
+    other = await C.db().customers.find_one({"id": {"$ne": cid}, "platforms": {"$elemMatch": {"platform": body.platform, "tenant_id": body.tenant_id}}},
+                                            {"_id": 0, "name": 1})
+    if other:
+        raise HTTPException(409, f"{body.tenant_name or body.tenant_id} is already linked to {other['name']}")
+    link = {"platform": body.platform, "tenant_id": body.tenant_id.strip(), "tenant_name": body.tenant_name.strip() or body.tenant_id.strip()}
+    await C.db().customers.update_one({"id": cid}, {"$push": {"platforms": link}, "$set": {"updated_at": C.iso()}})
+    await C.audit(staff, "customer.platform_linked", c["name"], customer=cid, **link)
+    return {"platforms": (c.get("platforms") or []) + [link]}
+
+
+@router.delete("/customers/{cid}/platforms/{platform}/{tenant_id}")
+async def unlink_environment(cid: str, platform: str, tenant_id: str, request: Request):
+    staff = await C.require_page(request, "customers")
+    r = await C.db().customers.update_one({"id": cid}, {"$pull": {"platforms": {"platform": platform, "tenant_id": tenant_id}}, "$set": {"updated_at": C.iso()}})
+    if not r.matched_count:
+        raise HTTPException(404, "Not found")
+    await C.audit(staff, "customer.platform_unlinked", cid, platform=platform, tenant_id=tenant_id)
+    c = await C.db().customers.find_one({"id": cid}, {"_id": 0, "platforms": 1})
+    return {"platforms": c.get("platforms") or []}
 
 
 class ServiceEditIn(BaseModel):

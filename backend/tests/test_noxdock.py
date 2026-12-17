@@ -1962,3 +1962,50 @@ def test_edit_and_delete_services():
     raw = _a.run(core.db().customers.find_one({"id": cust["id"]}))
     assert raw["ignored_products"] == [9]
     assert c.delete(f"/api/customers/{cust['id']}/services/nope").status_code == 404
+
+
+def test_link_customer_to_platform_environments(monkeypatch):
+    import contacts
+    c = setup_owner()
+    add_platform(c)
+    seen = {}
+
+    async def fake_signed(p, path, payload):
+        seen["call"] = (p["id"], path, payload)
+        return {"tenants": [{"tenant_id": "grk", "tenant_name": "Radio GRK", "detail": "grk"}]}
+    monkeypatch.setattr(contacts, "_signed", fake_signed)
+    r = c.get("/api/platforms/clara/tenants", params={"q": "grk"}).json()
+    assert seen["call"] == ("clara", "/api/noxdock/tenants", {"q": "grk"}) and r["tenants"][0]["tenant_id"] == "grk"
+    assert c.get("/api/platforms/nope/tenants").status_code == 404
+    a = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm"}).json()
+    b = c.post("/api/customers", json={"name": "Ander", "email": "x@y.be"}).json()
+    assert c.post(f"/api/customers/{a['id']}/platforms", json={"platform": "clara", "tenant_id": "grk", "tenant_name": "Radio GRK"}).json()["platforms"] == [
+        {"platform": "clara", "tenant_id": "grk", "tenant_name": "Radio GRK"}]
+    r = c.post(f"/api/customers/{b['id']}/platforms", json={"platform": "clara", "tenant_id": "grk", "tenant_name": "Radio GRK"})
+    assert r.status_code == 409 and "GRK" in r.json()["detail"]
+    assert c.delete(f"/api/customers/{a['id']}/platforms/clara/grk").json()["platforms"] == []
+
+
+def test_add_several_services_at_once(monkeypatch):
+    import asyncio as _a
+    import core
+    import quotes
+    c = setup_owner()
+    cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm"}).json()
+    for pid, name, price in ((5, "Clara Site", 120), (6, "Clara Content", 25), (7, "Microsoft 365", 40)):
+        _a.run(core.db().products.insert_one({"odoo_id": pid, "name": name, "price": price}))
+    r = c.post(f"/api/customers/{cust['id']}/services/batch", json={"items": [{"product_id": 5}, {"product_id": 6, "price": 20}], "period": "quarterly",
+                                                                      "existing": True, "start_date": "2026-01-01"}).json()
+    assert [(s["product_name"], s["price"], s["status"]) for s in r["services"]] == [("Clara Site", 120, "active"), ("Clara Content", 20, "active")]
+    made = []
+
+    async def fake_quote(cid, lines, by, note=""):
+        made.append(lines)
+        return {"id": "q1", "name": "S00500"}
+    monkeypatch.setattr(quotes, "create_quote", fake_quote)
+    r = c.post(f"/api/customers/{cust['id']}/services/batch", json={"items": [{"product_id": 6}, {"product_id": 7, "price": 35}], "period": "quarterly"}).json()
+    assert len(made) == 1 and [l["odoo_id"] for l in made[0]] == [6, 7] and made[0][1]["price"] == 35       # one quote for all
+    assert {s["quote_name"] for s in r["services"]} == {"S00500"} and all(s["status"] == "quoted" for s in r["services"])
+    assert c.post(f"/api/customers/{cust['id']}/services/batch", json={"items": [{"product_id": 99}], "period": "quarterly", "existing": True,
+                                                                        "start_date": "2026-01-01"}).status_code == 400
+    assert len(c.get(f"/api/customers/{cust['id']}").json()["services"]) == 4
