@@ -2009,3 +2009,20 @@ def test_add_several_services_at_once(monkeypatch):
     assert c.post(f"/api/customers/{cust['id']}/services/batch", json={"items": [{"product_id": 99}], "period": "quarterly", "existing": True,
                                                                         "start_date": "2026-01-01"}).status_code == 400
     assert len(c.get(f"/api/customers/{cust['id']}").json()["services"]) == 4
+
+
+def test_open_own_account_on_clara_from_the_app_menu():
+    import jwt as _jwt
+    c = setup_owner()
+    secret = add_platform(c)
+    apps = {a["id"]: a for a in c.get("/api/me/apps").json()["apps"]}
+    assert apps["clara"]["linked"] is False and apps["clara"]["sso"] is False
+    assert c.post("/api/me/apps/clara/open").status_code == 400                       # not linked yet
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    assert c.patch(f"/api/staff/{me['id']}", json={"links": {"clara": "Yannick.Gijbels@koodh.com"}}).status_code == 200
+    r = c.post("/api/me/apps/clara/open").json()
+    assert r["url"].startswith("https://clr.koodh.com/api/noxdock/login?token=")
+    claims = _jwt.decode(r["url"].split("token=")[1], secret, algorithms=["HS256"], audience="noxdock-login", issuer="noxdock")
+    assert claims["email"] == "yannick.gijbels@koodh.com" and claims["exp"] - claims["iat"] == 60 and len(claims["jti"]) == 32
+    assert c.post("/api/me/apps/vdc/open").status_code == 400                         # VDC keeps its own sign-in

@@ -70,6 +70,42 @@ def platform_secret(p: dict) -> str:
     return env or C.decrypt(p.get("secret", ""))
 
 
+APP_LOGIN = {"clara": "Clara", "campaigns": "Clara Campaigns"}     # VDC keeps its own sign-in (password + VDC code)
+
+
+@router.get("/me/apps")
+async def my_apps(request: Request):
+    """The apps in the logo menu: which ones you can open with your Noxdock login (your own account linked in Team)."""
+    staff = await C.current_staff(request)
+    links = staff.get("links") or {}
+    out = []
+    for p in await C.db().platforms.find({"enabled": {"$ne": False}}, {"_id": 0, "id": 1, "name": 1, "base_url": 1}).to_list(20):
+        sso = p["id"] in APP_LOGIN
+        out.append({"id": p["id"], "name": p.get("name") or p["id"], "url": p.get("base_url") or "", "linked": bool(links.get(p["id"])),
+                    "account": links.get(p["id"]) or "", "sso": sso and bool(links.get(p["id"]))})
+    return {"apps": out}
+
+
+@router.post("/me/apps/{pid}/open")
+async def open_app(pid: str, request: Request):
+    """A one-time, one-minute sign-in link onto your OWN account on Clara or Clara Campaigns (the one linked to you in Team)."""
+    import secrets as _s
+    staff = await C.current_staff(request)
+    if pid not in APP_LOGIN:
+        raise HTTPException(400, "Sign in there with its own login")
+    email = ((staff.get("links") or {}).get(pid) or "").strip().lower()
+    if not email:
+        raise HTTPException(400, f"Your {APP_LOGIN[pid]} account isn't linked to your Noxdock account yet (Koodh Support staff → your name)")
+    p = await C.db().platforms.find_one({"id": pid, "enabled": {"$ne": False}}, {"_id": 0})
+    if not p or not (p.get("base_url") or "").startswith("https://"):
+        raise HTTPException(404, f"{APP_LOGIN[pid]} isn't connected to Noxdock")
+    now = int(time.time())
+    tok = jwt.encode({"aud": "noxdock-login", "iss": "noxdock", "sub": staff["id"], "email": email, "jti": _s.token_hex(16), "iat": now, "exp": now + 60},
+                     platform_secret(p), algorithm="HS256")
+    await C.audit(staff, "app.open", APP_LOGIN[pid], account=email)
+    return {"url": f"{p['base_url'].rstrip('/')}/api/noxdock/login?token={tok}"}
+
+
 @router.post("/platforms")
 async def add_platform(body: PlatformIn, request: Request):
     admin = await C.require_admin(request)

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { api, errText } from '../lib/api';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
-  Package, LockKey,
+  Package, LockKey, Loader2, ExternalLink as ArrowSquareOut,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -52,11 +53,74 @@ const adminNav = [
 const THEME_LABEL = { auto: 'Auto', light: 'Light', dark: 'Dark' };
 const isActive = (pathname, item) => (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + '/'));
 
+const APP_TILE = { clara: ['C', '#004cb4'], campaigns: ['CC', '#0284c7'], vdc: ['V', '#18181b'] };
+
+/* The Noxdock tile at the top of the rail opens the app menu: Clara and Clara Campaigns open with your Noxdock login
+   (your own account, linked in Team); VDC opens with its own sign-in. */
 function LogoTile() {
-  // the tile is always white, so the black "n" stays black in the dark theme too (no nx-logo inversion here)
+  const [open, setOpen] = useState(false);
+  const [apps, setApps] = useState(null);
+  const [busy, setBusy] = useState('');
+  const box = useRef(null);
+  const menu = useRef(null);
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!open) return undefined;
+    const r = box.current?.getBoundingClientRect();
+    if (r) setPos({ left: r.right + 12, top: r.top });
+    api.get('/me/apps').then(({ data }) => setApps(data.apps)).catch(() => setApps([]));
+    const off = (e) => { if (box.current && !box.current.contains(e.target) && !(menu.current && menu.current.contains(e.target))) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', off); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  const go = async (a) => {
+    if (!a.sso) {
+      if (a.url) window.open(a.url, '_blank', 'noopener,noreferrer');
+      setOpen(false);
+      return;
+    }
+    const w = window.open('about:blank', '_blank');       // opened now, inside the click, so no pop-up blocker
+    setBusy(a.id);
+    try {
+      const { data } = await api.post(`/me/apps/${a.id}/open`);
+      if (w) { w.opener = null; w.location.href = data.url; } else window.location.href = data.url;
+      setOpen(false);
+    } catch (e) { if (w) w.close(); toast.error(errText(e)); } finally { setBusy(''); }
+  };
   return (
-    <div className="w-[46px] h-[46px] rounded-[15px] flex items-center justify-center bg-white clara-logo-tile" data-testid="rail-logo">
-      <img src="/brand/noxdock-mark.png" alt="Noxdock" className="w-[20px] h-[24px] object-contain" draggable="false" />
+    <div className="relative" ref={box}>
+      <button type="button" onClick={() => setOpen(!open)} title="Apps" aria-haspopup="menu" aria-expanded={open}
+        className="w-[46px] h-[46px] rounded-[15px] flex items-center justify-center bg-white clara-logo-tile hover:scale-[1.04] transition-transform" data-testid="rail-logo">
+        <img src="/brand/noxdock-mark.png" alt="Noxdock" className="w-[20px] h-[24px] object-contain" draggable="false" />
+      </button>
+      {open && createPortal(
+        <div role="menu" ref={menu} style={{ position: 'fixed', left: pos.left, top: pos.top }} className="z-[200] w-[290px] rounded-[22px] bg-white clara-soft shadow-[0_24px_60px_rgba(15,23,42,0.22)] p-2" data-testid="app-menu">
+          <p className="px-2.5 pt-1 pb-2 text-[11.5px] text-zinc-500">Open with your Noxdock login</p>
+          <div className="flex items-center gap-3 px-2.5 py-2 rounded-xl bg-zinc-50">
+            <span className="w-8 h-8 rounded-[10px] bg-white ring-1 ring-zinc-200 flex items-center justify-center"><img src="/brand/noxdock-mark.png" alt="" className="w-3.5 h-4 object-contain" /></span>
+            <span className="flex-1 text-[13px] font-medium text-zinc-900">Noxdock</span><span className="text-[11px] text-zinc-400">here</span>
+          </div>
+          {apps === null ? <div className="h-24 rounded-xl clara-skel mt-1" /> : apps.map((a) => {
+            const [letter, color] = APP_TILE[a.id] || [a.name.charAt(0), '#7380b6'];
+            return (
+              <button key={a.id} type="button" role="menuitem" onClick={() => go(a)} disabled={!!busy} data-testid={`app-${a.id}`}
+                className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left hover:bg-zinc-100 disabled:opacity-60">
+                <span className="w-8 h-8 rounded-[10px] text-white text-[11px] font-bold flex items-center justify-center ring-1 ring-white/15" style={{ background: color }}>{letter}</span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[13px] font-medium text-zinc-900">{a.name}</span>
+                  <span className="block text-[11px] text-zinc-500 truncate">{a.sso ? a.account : a.id === 'vdc' ? 'Its own sign-in (password + VDC code)' : 'Not linked — link your account under staff'}</span>
+                </span>
+                {busy === a.id ? <Loader2 className="w-4 h-4 animate-spin text-zinc-400" /> : <ArrowSquareOut className="w-4 h-4 text-zinc-400" />}
+              </button>
+            );
+          })}
+          {apps && apps.some((a) => !a.linked && a.id !== 'vdc') && (
+            <button type="button" className="w-full text-left px-2.5 pt-2 pb-1 text-[11.5px] text-[#5f6ca3] hover:underline" onClick={() => { setOpen(false); navigate('/staff'); }}>
+              Link your accounts in Koodh Support staff →</button>
+          )}
+        </div>, document.body)}
     </div>
   );
 }
