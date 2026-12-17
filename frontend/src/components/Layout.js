@@ -6,7 +6,7 @@ import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
-  Package, LockKey, Loader2, ExternalLink as ArrowSquareOut,
+  Package, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -92,8 +92,11 @@ function LogoTile() {
   return (
     <div className="relative" ref={box}>
       <button type="button" onClick={() => setOpen(!open)} title="Apps" aria-haspopup="menu" aria-expanded={open}
-        className="w-[46px] h-[46px] rounded-[15px] flex items-center justify-center bg-white clara-logo-tile hover:scale-[1.04] transition-transform" data-testid="rail-logo">
+        className="relative w-[46px] h-[46px] rounded-[15px] flex items-center justify-center bg-white clara-logo-tile hover:scale-[1.04] transition-transform" data-testid="rail-logo">
         <img src="/brand/noxdock-mark.png" alt="Noxdock" className="w-[20px] h-[24px] object-contain" draggable="false" />
+        <span className="absolute -bottom-1 -right-1 w-[18px] h-[18px] rounded-full bg-zinc-900 ring-2 ring-white flex items-center justify-center" aria-hidden="true">
+          <ChevronDown className={`w-2.5 h-2.5 text-white transition-transform ${open ? 'rotate-180' : ''}`} />
+        </span>
       </button>
       {open && createPortal(
         <div role="menu" ref={menu} style={{ position: 'fixed', left: pos.left, top: pos.top }} className="z-[200] w-[290px] rounded-[22px] bg-white clara-soft shadow-[0_24px_60px_rgba(15,23,42,0.22)] p-2" data-testid="app-menu">
