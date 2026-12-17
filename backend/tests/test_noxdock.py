@@ -1401,7 +1401,7 @@ def test_existing_odoo_customers_are_imported_without_flows(monkeypatch):
 
 
 def test_odoo_contacts_with_only_an_open_quote_are_imported(monkeypatch):
-    """Odoo raises customer_rank only when a quote is confirmed: a prospect with a draft/sent quote must still show up."""
+    """Odoo raises customer_rank only when a quote is confirmed: a prospect with a draft, sent or cancelled quote must still show up."""
     import odoo
     seen = {}
     prospect = {"id": 77, "name": "Nieuwe Radio bv", "is_company": True, "email": "", "phone": "", "vat": False, "street": "", "zip": "",
@@ -1412,7 +1412,7 @@ def test_odoo_contacts_with_only_an_open_quote_are_imported(monkeypatch):
             return 7
         model, meth, a, kw = args[3], args[4], args[5], args[6]
         if model == "sale.order" and kw.get("fields") == ["partner_id"]:
-            assert ["state", "!=", "cancel"] in a[0]
+            assert a[0] == []                                   # cancelled quotes count too
             return [{"id": 5, "partner_id": [78, "Nieuwe Radio bv, Jan"]}]
         if model == "res.partner" and meth == "read":
             assert a[0] == [78]

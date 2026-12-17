@@ -177,7 +177,7 @@ _SYNCED = ("name", "company", "email", "phone", "vat", "street", "zip", "city", 
 
 async def sync_customers(s: dict) -> dict:
     """Odoo's customers appear in Noxdock: companies and private customers with a confirmed sale or a posted invoice
-    (Odoo's customer_rank), and also everyone with a quote, even one still in draft or sent — Odoo only raises
+    (Odoo's customer_rank), and also everyone with a quote, even one in draft, sent or cancelled — Odoo only raises
     customer_rank once a quote is confirmed, so prospects with an open quote would otherwise be missing.
     Noxdock never fires flows for them — they are existing customers, not new ones. Odoo is leading for the
     contact data it syncs; Noxdock's own fields (platforms, services, payment, …) are never touched."""
@@ -211,8 +211,8 @@ async def sync_customers(s: dict) -> dict:
 
 
 async def quoted_partners(s: dict) -> list:
-    """The companies (or private customers) behind every quote and sales order in Odoo that isn't cancelled."""
-    orders = await call(s, "sale.order", "search_read", [[["state", "!=", "cancel"]]], {"fields": ["partner_id"], "limit": 10000}) or []
+    """The companies (or private customers) behind every quote and sales order in Odoo, cancelled ones included."""
+    orders = await call(s, "sale.order", "search_read", [[]], {"fields": ["partner_id"], "limit": 10000}) or []
     pids = sorted({o["partner_id"][0] for o in orders if o.get("partner_id")})
     if not pids:
         return []
