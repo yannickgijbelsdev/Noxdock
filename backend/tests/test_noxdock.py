@@ -898,9 +898,12 @@ def test_flow_quote_send_signature_reply_and_invoice(monkeypatch):
             return [m for m in msgs if m["res_id"] == a[0][1][2]]
         if model == "ir.attachment" and meth == "search_read":
             return [{"id": i} for i, x in atts.items() if x.get("res_id") == a[0][1][2]][:1]
+        if model == "ir.attachment" and meth == "fields_get":
+            return {"raw": {}, "mimetype": {}, "name": {}}            # Odoo 19: no 'datas'
         if model == "ir.attachment" and meth == "read":
             x = atts[a[0][0]]
-            return [{"name": x["name"], "mimetype": x["mimetype"], "datas": b64.b64encode(x["data"]).decode()}]
+            field = next(f for f in kw["fields"] if f not in ("name", "mimetype", "file_size"))
+            return [{"name": x["name"], "mimetype": x["mimetype"], field: b64.b64encode(x["data"]).decode()}]
         if model == "sale.advance.payment.inv" and meth == "create":
             assert ctx["active_ids"]
             return 2
@@ -1025,8 +1028,11 @@ def test_customer_conversation_through_odoo(monkeypatch):
             return [{"partner_id": [3, "Yannick Gijbels"]}] if a[0][0][2] == "yannick@koodh.com" else []
         if model == "ir.attachment" and meth == "create":
             atts[len(atts) + 50] = a[0]; return len(atts) + 49
+        if model == "ir.attachment" and meth == "fields_get":
+            return {"raw": {}, "mimetype": {}, "name": {}}
         if model == "ir.attachment" and meth == "read":
-            return [{"name": "foto.png", "mimetype": "image/png", "datas": b64.b64encode(b"\x89PNG klant").decode()}]
+            field = next(f for f in kw["fields"] if f not in ("name", "mimetype", "file_size"))
+            return [{"name": "foto.png", "mimetype": "image/png", field: b64.b64encode(b"\x89PNG klant").decode()}]
         if meth == "message_post":
             mid = 1000 + len(chatter)
             posted.append((model, a[0][0], kw))
@@ -2153,3 +2159,10 @@ def test_template_variables_fall_back_to_the_customers_latest_quote_and_invoice(
         ctx = asyncio_run(templates.context({"name": "Yannick Gijbels"}, **kw))
         assert ctx["quote"]["name"] == "S00401" and ctx["quote"]["valid_until"] == "31/12/2026"
         assert ctx["invoice"]["number"] == "INV/2026/0200" and ctx["customer"]["name"] == "Radio Noord"
+
+
+def test_a_reply_loses_the_mail_it_quotes():
+    import conversations as cv
+    body = '<div>Bedankt, dat klopt!</div><div id="appendonsend"></div><hr><div id="divRplyFwdMsg"><b>Van:</b> Koodh</div><div>Oude mail</div>'
+    assert cv.plain(cv.without_quote(body)) == "Bedankt, dat klopt!"
+    assert cv.without_quote('<blockquote>alleen een citaat</blockquote>') == '<blockquote>alleen een citaat</blockquote>'

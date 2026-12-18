@@ -28,6 +28,17 @@ FOLLOW_DAYS = 90
 MODELS = {"res.partner": "customer", "sale.order": "quote", "account.move": "invoice"}
 
 
+_QUOTE = re.compile(r'(?is)<[^>]*(id="divRplyFwdMsg"|data-o-mail-quote|class="gmail_quote|id="appendonsend")|<blockquote\b')
+
+
+def without_quote(body: str) -> str:
+    """A reply minus the earlier mail it quotes (Outlook, Gmail, Odoo mark where that starts) — when something is left."""
+    m = _QUOTE.search(body or "")
+    if m and plain(body[:m.start()]):
+        return body[:m.start()]
+    return body or ""
+
+
 def plain(body: str) -> str:
     t = re.sub(r"<br\s*/?>|</p>|</div>|</li>", "\n", body or "", flags=re.I)
     t = html.unescape(re.sub(r"<[^>]+>", "", t))
@@ -77,7 +88,7 @@ async def pull(customer: dict, model: str, res_id: int, label: str) -> List[dict
         if incoming:
             files = [f for f in [await _attachment(a, {"kind": "customer", "id": customer["id"]}) for a in (m.get("attachment_ids") or [])[:10]] if f]
         doc = {"id": C.new_id(), "odoo_id": m["id"], "customer_id": customer["id"], "model": model, "res_id": res_id, "thread": label,
-               "direction": "in" if incoming else "out", "note": note, "author": author[1] or "", "text": plain(m.get("body") or ""),
+               "direction": "in" if incoming else "out", "note": note, "author": author[1] or "", "text": plain(without_quote(m.get("body") or "") if incoming else m.get("body") or ""),
                "files": files, "at": (m["date"].replace(" ", "T") + "Z") if m.get("date") else C.iso(), "unread": incoming}
         if not doc["text"] and not files:
             continue    # tracking messages ("Quotation sent", stage changes) without text

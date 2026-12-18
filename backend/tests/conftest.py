@@ -39,3 +39,11 @@ def fresh_db():
     import auth_routes
     auth_routes._attempts.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_odoo_field_cache():
+    """Which ir.attachment field holds the file is cached per Odoo: every test starts with its own Odoo."""
+    import odoo
+    odoo._att_field.clear()
+    yield

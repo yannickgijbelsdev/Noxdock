@@ -223,13 +223,22 @@ async def send_invoice(invoice_id, by: str) -> dict:
 
 # ── following quotes in Odoo ──────────────────────────────────────────────
 async def _attachment(aid: int, owner: dict) -> Optional[dict]:
+    """One Odoo attachment → a Noxdock file; None when it can't be had (a file never stops a message from coming in).
+    Odoo 19 has no 'datas' on ir.attachment any more: the field that holds the content is looked up once."""
     from files import save_bytes, ALLOWED
-    rows = await _call("ir.attachment", "read", [[aid]], {"fields": ["name", "mimetype", "datas", "file_size"]})
-    if not rows or not rows[0].get("datas") or (rows[0].get("mimetype") or "") not in ALLOWED:
-        return None
+    import odoo
     try:
-        return await save_bytes(base64.b64decode(rows[0]["datas"]), rows[0].get("name") or "file", rows[0]["mimetype"], owner)
-    except HTTPException:
+        field = await odoo._attachment_content_field(await _s())
+        if not field:
+            return None
+        rows = await _call("ir.attachment", "read", [[aid]], {"fields": ["name", "mimetype", field]})
+        data = rows[0].get(field) if rows else None
+        if not data or (rows[0].get("mimetype") or "") not in ALLOWED:
+            return None
+        raw = base64.b64decode(data) if isinstance(data, str) else bytes(data)
+        return await save_bytes(raw, rows[0].get("name") or "file", rows[0]["mimetype"], owner)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("attachment %s: %s", aid, e)
         return None
 
 
