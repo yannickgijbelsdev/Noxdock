@@ -130,9 +130,12 @@ async def create_contact(body: ContactIn, request: Request):
     if not odoo.ready(s):
         raise HTTPException(400, "Odoo is not connected")
     try:
-        pid = await odoo.call(s, "res.partner", "create", [{"name": body.name.strip(), "email": email, "phone": body.phone or False,
-                                                            "function": body.function or False, "parent_id": c["odoo_partner_id"],
-                                                            "type": "contact", "comment": f"Made in Noxdock by {staff['name']}"}])
+        vals = {"name": body.name.strip(), "email": email, "phone": body.phone or False, "function": body.function or False,
+                "parent_id": c["odoo_partner_id"], "type": "contact", "comment": f"Made in Noxdock by {staff['name']}"}
+        tags = await odoo.kind_tag_commands(s, c.get("kind"))      # a person gets the same tag as their customer
+        if tags:
+            vals["category_id"] = tags
+        pid = await odoo.call(s, "res.partner", "create", [vals])
     except odoo.OdooError as e:
         raise HTTPException(502, str(e))
     doc = {"odoo_id": pid, "name": body.name.strip(), "email": email, "phone": body.phone, "function": body.function, "is_company": False,

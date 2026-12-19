@@ -45,10 +45,10 @@ export default function TicketsPage() {
         <div className={`${card} p-3`}>
           <div className="px-1.5 pt-1.5 pb-2 space-y-2.5">
             <div className="grid grid-cols-2 p-1 rounded-full bg-zinc-100" data-testid="ticket-queues">
-              {[['all', 'All'], ['payments', 'Payments']].map(([k, label]) => (
+              {[['all', 'All'], ['payments', 'Payments'], ['quotes', 'Quotes']].map(([k, label]) => (
                 <button key={k} type="button" onClick={() => setQueue(k)} data-testid={`queue-${k}`}
                   className={`h-8 rounded-full text-[12.5px] font-medium transition-colors ${queue === k ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500 hover:text-zinc-800'}`}>
-                  {label}{k === 'payments' && data?.counts?.payments ? ` · ${data.counts.payments}` : ''}
+                  {label}{k !== 'all' && data?.counts?.[k] ? ` · ${data.counts[k]}` : ''}
                 </button>
               ))}
             </div>
@@ -230,7 +230,7 @@ export function TicketDetail({ id, onChanged }) {
               <span key={f.id} className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-1 text-[11.5px]">{f.name}<X className="w-3 h-3 cursor-pointer" onClick={() => setFiles((x) => x.filter((y) => y.id !== f.id))} /></span>))}</div>}
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} data-testid="reply-text"
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) reply(e); }}
-              placeholder={internal ? 'Internal note — only Koodh Support sees this' : t.channel === 'email' ? `E-mail to ${t.customer_email} — sent from ${t.mail?.mailbox || 'the mailbox'}…` : `Reply to ${t.customer_name || 'the customer'}…`}
+              placeholder={internal ? 'Internal note — only Koodh Support sees this' : ['email', 'website'].includes(t.channel) ? `E-mail to ${t.customer_email} — sent from ${t.mail?.mailbox || 'info@koodh.com'}…` : `Reply to ${t.customer_name || 'the customer'}…`}
               className="w-full resize-none rounded-2xl bg-white px-4 py-3 text-[13.5px] outline-none focus:ring-1 focus:ring-[#7380b6] border border-zinc-100" />
             <div className="mt-2 flex items-center gap-2 flex-wrap">
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />

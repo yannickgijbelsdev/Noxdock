@@ -42,3 +42,12 @@ Each platform gets a secret in Noxdock → Platforms (`NOXDOCK_SECRET` on the pl
   checks `GET /api/integrations/grants/{id}` while the agent works and reports actions to
   `POST /api/integrations/grants/{id}/events`.
 * One-time import of old tickets: `POST /api/integrations/import`.
+* Quote requests from koodh.com's price calculator: platform id `website`, signed `POST /api/integrations/quote-requests`
+  → a ticket in the **Quotes** queue (channel `website`). The first answer goes out as a new e-mail from info@koodh.com;
+  the customer's reply comes back on the same ticket.
+
+## Customers: private or business
+
+Every customer is a private (`private`) or a business (`business`) customer — Noxdock refuses to save one without it.
+In Odoo this is a contact tag, **Particulier** or **Zakelijk**; Noxdock makes both tags when they are missing, puts
+exactly one on the customer's contact (and on people made under it), and reads it back when it syncs from Odoo.

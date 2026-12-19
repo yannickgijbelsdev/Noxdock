@@ -718,7 +718,7 @@ def test_odoo_customers_products_invoices_and_payment_rules(monkeypatch):
     s = c.get("/api/odoo/settings").json()
     assert s["has_key"] and "api_key" not in s
     assert c.post("/api/odoo/test").json()["version"] == "18.0"
-    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "email": "boekhouding@bakkerij.be", "vat": "BE0123456789", "city": "Genk",
+    cust = c.post("/api/customers", json={"kind": "business", "name": "Bakkerij Smets", "email": "boekhouding@bakkerij.be", "vat": "BE0123456789", "city": "Genk",
                                           "platforms": [{"platform": "clara", "tenant_id": "site-bs", "tenant_name": "Bakkerij Smets"}]}).json()
     assert cust["odoo_partner_id"] == 900 and partners[900]["name"] == "Bakkerij Smets" and partners[900]["country_id"] == 21
     r = c.post("/api/odoo/sync").json()
@@ -927,8 +927,8 @@ def test_flow_quote_send_signature_reply_and_invoice(monkeypatch):
     c.post("/api/odoo/sync")
     c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
     # a product Odoo doesn't have is refused; the chosen products come with the customer
-    assert c.post("/api/customers", json={"name": "Bakkerij Smets", "products": [{"odoo_id": 99}]}).status_code == 400
-    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "email": "b@bakkerij.be", "products": [{"odoo_id": 11, "qty": 1}, {"odoo_id": 12, "qty": 2}]}).json()
+    assert c.post("/api/customers", json={"kind": "business", "name": "Bakkerij Smets", "products": [{"odoo_id": 99}]}).status_code == 400
+    cust = c.post("/api/customers", json={"kind": "business", "name": "Bakkerij Smets", "email": "b@bakkerij.be", "products": [{"odoo_id": 11, "qty": 1}, {"odoo_id": 12, "qty": 2}]}).json()
     assert [p["name"] for p in cust["quote_products"]] == ["Clara Site", "Clara Campaigns Pro"]
 
     onboard = {"name": "Nieuwe klant → offerte", "enabled": True, "nodes": [
@@ -1047,7 +1047,7 @@ def test_customer_conversation_through_odoo(monkeypatch):
     c = setup_owner()
     c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "noxdock@koodh.com", "api_key": "k", "enabled": True})
     c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
-    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "email": "b@bakkerij.be"}).json()
+    cust = c.post("/api/customers", json={"kind": "business", "name": "Bakkerij Smets", "email": "b@bakkerij.be"}).json()
     # a message with an attachment: posted in Odoo on the contact, e-mailed to the customer, as Yannick
     up = c.post("/api/files", files={"file": ("prijslijst.pdf", b"%PDF prijs", "application/pdf")}).json()
     r = c.post(f"/api/customers/{cust['id']}/messages", json={"text": "Dag Els,\nhierbij de prijslijst.", "files": [up["id"]]})
@@ -1140,7 +1140,7 @@ def test_tickets_chats_and_mail_are_linked_to_the_customer(monkeypatch):
     t1 = w.post("/api/widget/tickets", json={"subject": "Nieuwsbrief", "text": "help"}).json()
     assert c.get(f"/api/tickets/{t1['id']}").json().get("account") is None
     # … gets linked as soon as the customer has that site
-    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "email": "info@bakkerij.be",
+    cust = c.post("/api/customers", json={"kind": "business", "name": "Bakkerij Smets", "email": "info@bakkerij.be",
                                           "platforms": [{"platform": "clara", "tenant_id": "site-bs", "tenant_name": "Bakkerij Smets"}]}).json()
     assert c.get(f"/api/tickets/{t1['id']}").json()["account"] == {"id": cust["id"], "name": "Bakkerij Smets", "match": "platform"}
     c.post("/api/odoo/sync")      # contacts and invoices from Odoo
@@ -1206,14 +1206,14 @@ def test_company_data_from_vat_and_no_duplicates(monkeypatch):
     assert r["odoo"][0]["id"] == 777 and r["noxdock"] is None
     assert c.get("/api/company-lookup", params={"vat": "hallo"}).status_code == 400
     # making it: linked to the Odoo contact that has this VAT, not a second contact
-    cust = c.post("/api/customers", json={"name": "Bakkerij Smets", "vat": "BE 0123.456.789"}).json()
+    cust = c.post("/api/customers", json={"kind": "business", "name": "Bakkerij Smets", "vat": "BE 0123.456.789"}).json()
     assert cust["odoo_partner_id"] == 777 and made == [] and cust["vat"] == "BE0123456789"
     # a second customer with the same VAT is refused
-    r = c.post("/api/customers", json={"name": "Smets", "vat": "0123456789"})
+    r = c.post("/api/customers", json={"kind": "business", "name": "Smets", "vat": "0123456789"})
     assert r.status_code == 409 and "already has VAT" in r.json()["detail"]
     assert c.get("/api/company-lookup", params={"vat": "BE0123456789"}).json()["noxdock"]["name"] == "Bakkerij Smets"
     # an unknown VAT: a new Odoo contact as before
-    assert c.post("/api/customers", json={"name": "Frituur", "vat": "BE0999999999"}).json()["odoo_partner_id"] == 901
+    assert c.post("/api/customers", json={"kind": "business", "name": "Frituur", "vat": "BE0999999999"}).json()["odoo_partner_id"] == 901
 
 
 # ── orders: signed quote → assign → work log → deliver ────────────────────
@@ -1598,7 +1598,7 @@ def test_odoo_contacts_tickets_and_platform_accounts(monkeypatch):
         raise RuntimeError("vdc: HTTP 404")
     monkeypatch.setattr(contacts, "_ask", fake_ask)
     c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
-    cust = c.post("/api/customers", json={"name": "Radio GRK vzw", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
+    cust = c.post("/api/customers", json={"kind": "business", "name": "Radio GRK vzw", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
     r = c.post("/api/odoo/sync").json()
     assert r["people"] == 2
     found = c.get("/api/contacts", params={"q": "jan grk"}).json()["contacts"]
@@ -1679,7 +1679,7 @@ def test_odoo_history_and_existing_or_quoted_services(monkeypatch):
         return []
     monkeypatch.setattr(contacts, "_ask", no_ask)
     c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
-    cust = c.post("/api/customers", json={"name": "Radio GRK vzw", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
+    cust = c.post("/api/customers", json={"kind": "business", "name": "Radio GRK vzw", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
     r = c.post("/api/odoo/sync").json()
     assert r["quotes"] == {"quotes": 1, "added": 1, "updated": 0}
     cu = c.get(f"/api/customers/{cust['id']}").json()
@@ -1745,7 +1745,7 @@ def test_detect_services_from_latest_invoice(monkeypatch):
         raise AssertionError((model, meth))
     monkeypatch.setattr(odoo, "_rpc", fake_rpc)
     c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
-    cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
+    cust = c.post("/api/customers", json={"kind": "business", "name": "GRK", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
     r = c.post("/api/odoo/sync").json()
     assert r["detected"] == {"customers": 1, "services": 1}
     st = c.get("/api/odoo/sync-status").json()
@@ -1819,7 +1819,7 @@ def test_detect_uses_odoo_subscription_dates(monkeypatch):
         raise AssertionError((model, meth))
     monkeypatch.setattr(odoo, "_rpc", fake_rpc)
     c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "x@koodh.com", "api_key": "k", "enabled": True})
-    cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
+    cust = c.post("/api/customers", json={"kind": "business", "name": "GRK", "email": "info@grk.fm", "odoo_partner_id": 41}).json()
     r = c.post("/api/odoo/sync").json()
     assert r["detected"]["services"] == 1
     s = c.get(f"/api/customers/{cust['id']}").json()["services"][0]
@@ -1883,7 +1883,7 @@ def test_unverified_mail_is_not_linked_to_a_customer(monkeypatch):
     import asyncio as _a
     import mail
     c = setup_owner()
-    cust = c.post("/api/customers", json={"name": "Radio GRK", "email": "info@grk.fm"}).json()
+    cust = c.post("/api/customers", json={"kind": "business", "name": "Radio GRK", "email": "info@grk.fm"}).json()
     s = {"mailboxes": [{"address": "info@koodh.com", "enabled": True}]}
 
     async def graph(*a, **k):
@@ -2020,7 +2020,7 @@ def test_platform_secret_can_come_from_the_environment(monkeypatch):
 
 def test_edit_and_delete_services():
     c = setup_owner()
-    cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm"}).json()
+    cust = c.post("/api/customers", json={"kind": "business", "name": "GRK", "email": "info@grk.fm"}).json()
     import asyncio as _a
     import core
     _a.run(core.db().products.insert_one({"odoo_id": 9, "name": "Korting", "price": -80}))
@@ -2055,8 +2055,8 @@ def test_link_customer_to_platform_environments(monkeypatch):
     r = c.get("/api/platforms/clara/tenants", params={"q": "grk"}).json()
     assert seen["call"] == ("clara", "/api/noxdock/tenants", {"q": "grk"}) and r["tenants"][0]["tenant_id"] == "grk"
     assert c.get("/api/platforms/nope/tenants").status_code == 404
-    a = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm"}).json()
-    b = c.post("/api/customers", json={"name": "Ander", "email": "x@y.be"}).json()
+    a = c.post("/api/customers", json={"kind": "business", "name": "GRK", "email": "info@grk.fm"}).json()
+    b = c.post("/api/customers", json={"kind": "business", "name": "Ander", "email": "x@y.be"}).json()
     assert c.post(f"/api/customers/{a['id']}/platforms", json={"platform": "clara", "tenant_id": "grk", "tenant_name": "Radio GRK"}).json()["platforms"] == [
         {"platform": "clara", "tenant_id": "grk", "tenant_name": "Radio GRK"}]
     r = c.post(f"/api/customers/{b['id']}/platforms", json={"platform": "clara", "tenant_id": "grk", "tenant_name": "Radio GRK"})
@@ -2069,7 +2069,7 @@ def test_add_several_services_at_once(monkeypatch):
     import core
     import quotes
     c = setup_owner()
-    cust = c.post("/api/customers", json={"name": "GRK", "email": "info@grk.fm"}).json()
+    cust = c.post("/api/customers", json={"kind": "business", "name": "GRK", "email": "info@grk.fm"}).json()
     for pid, name, price in ((5, "Clara Site", 120), (6, "Clara Content", 25), (7, "Microsoft 365", 40)):
         _a.run(core.db().products.insert_one({"odoo_id": pid, "name": name, "price": price}))
     r = c.post(f"/api/customers/{cust['id']}/services/batch", json={"items": [{"product_id": 5}, {"product_id": 6, "price": 20}], "period": "quarterly",
@@ -2166,3 +2166,66 @@ def test_a_reply_loses_the_mail_it_quotes():
     body = '<div>Bedankt, dat klopt!</div><div id="appendonsend"></div><hr><div id="divRplyFwdMsg"><b>Van:</b> Koodh</div><div>Oude mail</div>'
     assert cv.plain(cv.without_quote(body)) == "Bedankt, dat klopt!"
     assert cv.without_quote('<blockquote>alleen een citaat</blockquote>') == '<blockquote>alleen een citaat</blockquote>'
+
+
+# ── private or business customer ──────────────────────────────────────────
+def test_customer_must_be_private_or_business_and_gets_the_odoo_tag(monkeypatch):
+    import odoo
+    odoo._kind_tag_ids.clear()
+    tags, partners = {}, {}
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7 if method == "authenticate" else {"server_version": "18.0"}
+        model, meth, a = args[3], args[4], args[5]
+        if model == "res.partner.category" and meth == "search":
+            name = a[0][0][2]
+            return [i for i, n in tags.items() if n.lower() == name.lower()][:1]
+        if model == "res.partner.category" and meth == "create":
+            i = 50 + len(tags); tags[i] = a[0]["name"]; return i
+        if model == "res.partner" and meth == "create":
+            pid = 900 + len(partners); partners[pid] = a[0]; return pid
+        if model == "res.partner" and meth == "write":
+            partners[a[0][0]].update(a[1]); return True
+        if model == "res.users":
+            return [{"name": "Noxdock", "company_id": [1, "Koodh"]}]
+        return []
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c = setup_owner()
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "noxdock@koodh.com", "api_key": "odoo-key-van-yannick", "enabled": True})
+    r = c.post("/api/customers", json={"name": "Jan Peeters", "email": "jan@peeters.be"})
+    assert r.status_code == 400 and "private or a business" in r.json()["detail"]
+    jan = c.post("/api/customers", json={"kind": "private", "name": "Jan Peeters", "email": "jan@peeters.be"}).json()
+    assert jan["kind"] == "private" and jan["company"] is False
+    assert set(tags.values()) == {"Particulier", "Zakelijk"}
+    private_tag = next(i for i, n in tags.items() if n == "Particulier")
+    business_tag = next(i for i, n in tags.items() if n == "Zakelijk")
+    assert [4, private_tag] in partners[jan["odoo_partner_id"]]["category_id"] and [3, business_tag] in partners[jan["odoo_partner_id"]]["category_id"]
+    # changing it moves the tag; leaving it out is refused
+    body = {k: jan[k] for k in ("name", "email")}
+    assert c.put(f"/api/customers/{jan['id']}", json=body).status_code == 400
+    upd = c.put(f"/api/customers/{jan['id']}", json={**body, "kind": "business"}).json()
+    assert upd["kind"] == "business" and upd["company"] is True
+    assert [4, business_tag] in partners[jan["odoo_partner_id"]]["category_id"]
+
+
+def test_quote_request_from_koodh_website_lands_in_the_quotes_queue():
+    c = setup_owner()
+    r = c.post("/api/platforms", json={"id": "website", "name": "koodh.com", "base_url": "https://koodh.com"})
+    secret = r.json()["secret"]
+    body = json.dumps({"name": "Els Janssens", "email": "els@bakkerij.be", "company": "Bakkerij Janssens", "kind": "business", "lang": "nl",
+                       "lines": [{"label": "Koodh Pro", "amount": "€ 1.950"}, {"label": "Koodh to Go", "amount": "€ 25 / mnd"}],
+                       "once": "€ 1.950", "month": "€ 25", "year": "€ 15", "message": "Graag tegen april."}).encode()
+    assert c.post("/api/integrations/quote-requests", content=body, headers={"Content-Type": "application/json"}).status_code == 401   # not signed
+    r = signed(c, secret, "POST", "/api/integrations/quote-requests", pid="website", body=body)
+    assert r.status_code == 200, r.text
+    t = c.get("/api/tickets", params={"queue": "quotes"}).json()
+    rows = t["tickets"]
+    assert len(rows) == 1 and rows[0]["subject"] == "Offerteaanvraag: Els Janssens (Bakkerij Janssens)" and rows[0]["channel"] == "website"
+    assert t["counts"]["quotes"] == 1
+    full = c.get(f"/api/tickets/{rows[0]['id']}").json()
+    text = full["messages"][0]["text"]
+    assert "Type: Zakelijk" in text and "• Koodh Pro — € 1.950" in text and "Graag tegen april." in text
+    assert full["quote_request"]["kind"] == "business"
+    bad = json.dumps({"name": "X", "email": "nope", "kind": "other"}).encode()
+    assert signed(c, secret, "POST", "/api/integrations/quote-requests", pid="website", body=bad).status_code == 422

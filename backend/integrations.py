@@ -27,7 +27,7 @@ import core as C
 
 router = APIRouter(prefix="/api", tags=["integrations"])
 
-KNOWN = {"clara": "Clara", "campaigns": "Clara Campaigns", "vdc": "Koodh VDC"}
+KNOWN = {"clara": "Clara", "campaigns": "Clara Campaigns", "vdc": "Koodh VDC", "website": "koodh.com"}
 GRANT_MAX_HOURS = 8
 TOKEN_MAX_MINUTES = 30
 
@@ -290,3 +290,55 @@ async def platform_alert(body: AlertIn, request: Request):
         await hub.to_staff(mgr["id"], {"t": "task.assigned", "task": t, "by": p.get("name") or p["id"]})
         await hub.to_staff(mgr["id"], {"t": "notify", "title": title, "body": body.text[:300]})
     return {"ok": True}
+
+
+# ── quote requests from koodh.com (the price calculator) ─────────────────
+class QuoteLine(BaseModel):
+    label: str = Field(..., min_length=1, max_length=200)
+    amount: str = Field("", max_length=60)
+
+
+class QuoteRequestIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    phone: str = Field("", max_length=40)
+    company: str = Field("", max_length=160)
+    kind: str = Field(..., pattern="^(private|business)$")
+    lang: str = Field("nl", pattern="^(nl|en)$")
+    lines: list[QuoteLine] = Field(default_factory=list, max_length=40)
+    once: str = Field("", max_length=40)
+    month: str = Field("", max_length=40)
+    year: str = Field("", max_length=40)
+    combo: str = Field("", max_length=120)
+    message: str = Field("", max_length=4000)
+    page_url: str = Field("", max_length=300)
+
+
+@router.post("/integrations/quote-requests")
+async def quote_request(body: QuoteRequestIn, request: Request):
+    """koodh.com sends a quote request from its price calculator (signed with the "website" platform secret).
+    It becomes a ticket in the Quotes queue, with the customer type and everything that was chosen."""
+    p = await platform_from_request(request)
+    import tickets
+    kind = "Particulier" if body.kind == "private" else "Zakelijk"
+    parts = [f"Offerteaanvraag via de prijscalculator op {p.get('name') or p['id']}.", "",
+             f"Klant: {body.name}" + (f" ({body.company})" if body.company else ""), f"Type: {kind}", f"E-mail: {body.email}"]
+    if body.phone:
+        parts.append(f"Telefoon: {body.phone}")
+    if body.combo:
+        parts.append(f"Combinatie: {body.combo}")
+    if body.lines:
+        parts += ["", "Gekozen:"] + [f"• {ln.label}" + (f" — {ln.amount}" if ln.amount else "") for ln in body.lines]
+    totals = [f"{k} {v}" for k, v in (("Eenmalig", body.once), ("Per maand", body.month), ("Per jaar", body.year)) if v]
+    if totals:
+        parts += ["", "Indicatie: " + ", ".join(totals) + " (geen btw: KOR)"]
+    if body.message.strip():
+        parts += ["", "Bericht:", body.message.strip()]
+    customer = {"platform": p["id"], "platform_name": p.get("name") or "koodh.com", "id": body.email.lower(), "name": body.name.strip(),
+                "email": body.email.strip().lower(), "page_url": body.page_url}
+    by = {"kind": "customer", "id": customer["id"], "name": customer["name"]}
+    t = await tickets.create_ticket(subject=f"Offerteaanvraag: {body.name.strip()}" + (f" ({body.company.strip()})" if body.company.strip() else ""),
+                                    text="\n".join(parts), by=by, customer=customer, channel="website", queue="quotes")
+    await C.db().tickets.update_one({"id": t["id"]}, {"$set": {"quote_request": {**body.model_dump(exclude={"page_url"}), "kind_label": kind}}})
+    await C.audit({"id": "platform:" + p["id"], "name": p.get("name") or p["id"]}, "quote.requested", t["number"], customer=body.email, kind=body.kind)
+    return {"ok": True, "ticket": t["number"]}

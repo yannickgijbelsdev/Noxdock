@@ -155,8 +155,8 @@ async def list_tickets(request: Request, status: str = "", platform: str = "", v
         query["status"] = status
     if platform:
         query["platform"] = platform
-    if queue == "payments":                  # Payments: mail to payments@koodh.com. All: everything.
-        query["queue"] = "payments"
+    if queue in ("payments", "quotes"):      # Payments: mail to payments@koodh.com. Quotes: koodh.com's calculator. All: everything.
+        query["queue"] = queue
     if category:
         query["category_id"] = category
     if view == "mine":
@@ -176,6 +176,7 @@ async def list_tickets(request: Request, status: str = "", platform: str = "", v
         "mine": await C.db().tickets.count_documents({"assigned_to": staff["id"], "status": {"$in": ["open", "in_progress", "waiting"]}}),
         "unread": await C.db().tickets.count_documents({"unread_staff": True, "status": {"$ne": "closed"}}),
         "payments": await C.db().tickets.count_documents({"queue": "payments", "status": {"$in": ["open", "in_progress", "waiting"]}}),
+        "quotes": await C.db().tickets.count_documents({"queue": "quotes", "status": {"$in": ["open", "in_progress", "waiting"]}}),
     }
     return {"tickets": rows, "counts": counts}
 
@@ -287,9 +288,12 @@ async def staff_reply(tid: str, body: ReplyIn, request: Request):
     if not body.text.strip() and not files:
         raise HTTPException(400, "Write a message or attach a file")
     m = await add_message(t, {**staff, "kind": "staff"}, body.text.strip(), body.internal, files)
-    if t.get("channel") == "email" and not body.internal:
+    if t.get("channel") in ("email", "website") and not body.internal:
         import mail
-        err = await mail.send_reply(t, body.text.strip(), files, signer=staff)
+        if (t.get("mail") or {}).get("last_message_id"):
+            err = await mail.send_reply(t, body.text.strip(), files, signer=staff)
+        else:      # no mail to answer yet (quote request from koodh.com): a new e-mail to the customer
+            err = await mail.start_thread(t, body.text.strip(), files, signer=staff)
         note = f"E-mail sent from {(t.get('mail') or {}).get('mailbox', '')}" if not err else f"E-mail not sent: {err}"
         await C.db().tickets.update_one({"id": tid, "messages.id": m["id"]}, {"$set": {"messages.$.mail": {"sent": not err or err.startswith("Sent"), "note": note}},
                                                                                "$push": {"events": {"at": C.iso(), "by": "Noxdock", "text": note}}})

@@ -36,7 +36,7 @@ const svcUntil = (s) => {
 };
 const SVC = { active: ['Active', 'green'], paused: ['Paused', 'amber'], stopped: ['Stopped', 'zinc'], quoted: ['On quote', 'violet'] };
 const PERIOD = { monthly: 'per month', quarterly: 'per quarter', yearly: 'per year', once: 'once' };
-const blank = { name: '', company: true, email: '', phone: '', vat: '', street: '', zip: '', city: '', country: 'BE', platforms: [], no_auto_actions: false, products: [] };
+const blank = { name: '', kind: '', company: true, email: '', phone: '', vat: '', street: '', zip: '', city: '', country: 'BE', platforms: [], no_auto_actions: false, products: [] };
 
 function CustomerForm({ value, onClose, onSaved }) {
   const [f, setF] = useState(null);
@@ -47,6 +47,7 @@ function CustomerForm({ value, onClose, onSaved }) {
   if (!f) return null;
   const save = async (e) => {
     e.preventDefault();
+    if (!f.kind) { toast.error('Choose: private or business customer'); return; }
     try {
       const body = { ...f, odoo_partner_id: link.picked?.id || null, products: f.id ? [] : (f.products || []).map((p) => ({ odoo_id: p.odoo_id, qty: Number(p.qty) || 1 })) };
       const { data } = f.id ? await api.put(`/customers/${f.id}`, body) : await api.post('/customers', body);
@@ -62,7 +63,7 @@ function CustomerForm({ value, onClose, onSaved }) {
       setLook(data);
       const v = data.found?.valid ? data.found : null;
       // fill in only what is still empty
-      setF((x) => ({ ...x, vat: data.vat, country: data.country || x.country, company: true,
+      setF((x) => ({ ...x, vat: data.vat, country: data.country || x.country, company: true, kind: 'business',
         name: x.name || v?.name || data.odoo[0]?.name || '', street: x.street || v?.street || '', zip: x.zip || v?.zip || '', city: x.city || v?.city || data.odoo[0]?.city || '',
         email: x.email || data.odoo[0]?.email || '' }));
       if (data.odoo.length === 1 && !link.picked) setLink((l) => ({ ...l, picked: data.odoo[0] }));
@@ -120,7 +121,16 @@ function CustomerForm({ value, onClose, onSaved }) {
             <input className={field} type="email" value={f.email} onChange={set('email')} placeholder="E-mail (invoices)" />
             <input className={field} value={f.phone} onChange={set('phone')} placeholder="Phone" />
             {f.id && <input className={field} value={f.vat} onChange={set('vat')} placeholder="VAT, e.g. BE0123456789" />}
-            <label className="flex items-center gap-2 text-[13px] text-zinc-700 px-1"><Switch checked={f.company} onCheckedChange={(v) => setF({ ...f, company: v })} />Company</label>
+          </div>
+          <div data-testid="customer-kind">
+            <p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Customer type <span className="text-red-500">*</span></p>
+            <div className="grid grid-cols-2 gap-2">
+              {[['private', 'Private (Particulier)'], ['business', 'Business (Zakelijk)']].map(([k, label]) => (
+                <button key={k} type="button" aria-pressed={f.kind === k} onClick={() => setF({ ...f, kind: k, company: k === 'business' })}
+                  className={`rounded-2xl px-3 py-2.5 text-[13px] font-medium border transition-colors ${f.kind === k ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-200 hover:border-zinc-400'}`}>{label}</button>
+              ))}
+            </div>
+            {!f.kind && <p className="text-[11.5px] text-zinc-400 mt-1 px-1">Required — it becomes the Particulier or Zakelijk tag on the Odoo contact.</p>}
           </div>
           <input className={field} value={f.street} onChange={set('street')} placeholder="Street and number" />
           <div className="grid grid-cols-[1fr_2fr_80px] gap-3">
@@ -476,6 +486,7 @@ function Detail({ id }) {
             <p className="font-display text-[22px] font-semibold text-zinc-900">{c.name}</p>
             <p className="text-[12.5px] text-zinc-500">{[c.email, c.phone, c.vat, [c.zip, c.city].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
+              {c.kind ? <Pill tone="zinc">{c.kind === 'private' ? 'Particulier' : 'Zakelijk'}</Pill> : <Pill tone="amber">Customer type missing — edit to choose</Pill>}
               {c.odoo_partner_id ? <Pill tone="violet"><BrandMark brand="odoo" className="w-3 h-3" />Odoo #{c.odoo_partner_id}</Pill> : <Pill tone="amber">Not in Odoo yet{c.odoo_error ? ` — ${c.odoo_error}` : ''}</Pill>}
               {pay && <Pill tone={pay[1]}>{pay[0]}{c.payment?.open ? ` · ${eur(c.payment.open)} open` : ''}{c.payment?.days_late ? ` · ${c.payment.days_late} days late` : ''}</Pill>}
               {c.no_auto_actions && <Pill>No automatic actions</Pill>}
@@ -1156,7 +1167,7 @@ export default function CustomersPage() {
                 const pay = PAY[c.payment?.state];
                 return (
                   <li key={c.id}><button type="button" onClick={() => navigate(`/customers/${c.id}`)} className={`w-full text-left px-3 py-2.5 rounded-2xl hover:bg-zinc-50 ${c.id === id ? 'bg-zinc-100' : ''}`}>
-                    <span className="flex items-center gap-2"><span className="flex-1 min-w-0 truncate text-[13.5px] font-medium text-zinc-900">{c.name}</span>{pay && <Pill tone={pay[1]}>{pay[0]}</Pill>}</span>
+                    <span className="flex items-center gap-2"><span className="flex-1 min-w-0 truncate text-[13.5px] font-medium text-zinc-900">{c.name}</span>{c.kind ? <Pill tone="zinc">{c.kind === 'private' ? 'Particulier' : 'Zakelijk'}</Pill> : <Pill tone="amber">Type missing</Pill>}{pay && <Pill tone={pay[1]}>{pay[0]}</Pill>}</span>
                     <span className="block text-[11.5px] text-zinc-400 truncate">{(c.services || []).filter((s) => s.status === 'active').length} active services · {(c.platforms || []).map((p) => p.tenant_name).join(', ') || 'no platform'}</span>
                   </button></li>
                 );

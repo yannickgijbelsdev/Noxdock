@@ -171,7 +171,43 @@ async def sync_products(s: dict) -> int:
     return len(rows)
 
 
-PARTNER_FIELDS = ["id", "name", "is_company", "email", "phone", "vat", "street", "zip", "city", "country_id", "customer_rank", "active"]
+PARTNER_FIELDS = ["id", "name", "is_company", "email", "phone", "vat", "street", "zip", "city", "country_id", "customer_rank", "active", "category_id"]
+
+# Every customer is either a private or a business customer. In Odoo this is a contact tag (res.partner.category);
+# Noxdock makes both tags when they are missing and never saves a customer without one.
+KIND_TAGS = {"private": "Particulier", "business": "Zakelijk"}
+_kind_tag_ids: dict = {}
+
+
+async def kind_tag_ids(s: dict) -> dict:
+    """{"private": id, "business": id} — the two Odoo tags, made once if they don't exist yet."""
+    key = f"{s.get('url')}|{s.get('db')}"
+    have = _kind_tag_ids.get(key) or {}
+    if len(have) == 2:
+        return dict(have)
+    for kind, name in KIND_TAGS.items():
+        found = await call(s, "res.partner.category", "search", [[["name", "=ilike", name]]], {"limit": 1})
+        have[kind] = found[0] if found else await call(s, "res.partner.category", "create", [{"name": name}])
+    _kind_tag_ids[key] = have
+    return dict(have)
+
+
+def kind_from_tags(tag_ids: list, ids: dict) -> Optional[str]:
+    have = set(tag_ids or [])
+    kinds = [k for k, tid in ids.items() if tid in have]
+    return kinds[0] if len(kinds) == 1 else None
+
+
+async def kind_tag_commands(s: dict, kind: Optional[str]) -> list:
+    """Odoo x2many commands that leave exactly one kind tag on a contact (other tags stay)."""
+    if kind not in KIND_TAGS:
+        return []
+    try:
+        ids = await kind_tag_ids(s)
+    except Exception as e:  # noqa: BLE001 — the contact is still saved; the tag can be set again by saving once more
+        logger.warning("Odoo tags for private/business: %s", e)
+        return []
+    return [[4, ids[kind]]] + [[3, tid] for k, tid in ids.items() if k != kind]
 _SYNCED = ("name", "company", "email", "phone", "vat", "street", "zip", "city", "country")
 
 
@@ -182,6 +218,10 @@ async def sync_customers(s: dict) -> dict:
     Noxdock never fires flows for them — they are existing customers, not new ones. Odoo is leading for the
     contact data it syncs; Noxdock's own fields (platforms, services, payment, …) are never touched."""
     quoted = await quoted_partners(s)
+    try:
+        tags = await kind_tag_ids(s)
+    except Exception:  # noqa: BLE001
+        tags = {}
     who = ["|", ["customer_rank", ">", 0], ["id", "in", quoted]] if quoted else [["customer_rank", ">", 0]]
     rows = await call(s, "res.partner", "search_read", [[["parent_id", "=", False], *who]],
                       {"fields": PARTNER_FIELDS, "limit": 5000})
@@ -193,9 +233,12 @@ async def sync_customers(s: dict) -> dict:
         data = {"name": p.get("name") or f"Odoo #{p['id']}", "company": bool(p.get("is_company")), "email": p.get("email") or "",
                 "phone": p.get("phone") or "", "vat": (p.get("vat") or "").replace(" ", "").upper() or None,
                 "street": p.get("street") or "", "zip": p.get("zip") or "", "city": p.get("city") or "",
-                "country": await _country_code(s, country[0]) if country[0] else ""}
+                "country": await _country_code(s, country[0]) if country[0] else "",
+                "kind": kind_from_tags(p.get("category_id"), tags) if tags else None}
         c = existing.get(p["id"])
         if c:
+            if not data["kind"]:
+                data.pop("kind")          # no tag in Odoo (yet): keep what Noxdock knows
             changes = {k: v for k, v in data.items() if (c.get(k) or "") != (v or "")}
             if changes:
                 await C.db().customers.update_one({"id": c["id"]}, {"$set": {**changes, "updated_at": C.iso()}})
@@ -455,6 +498,7 @@ class ChosenProduct(BaseModel):
 
 class CustomerIn(BaseModel):
     name: str = Field(min_length=2, max_length=160)
+    kind: Optional[str] = Field(None, pattern="^(private|business)$")   # required: checked in the routes with a clear message
     company: bool = True
     email: str = Field("", max_length=200)
     phone: str = Field("", max_length=60)
@@ -480,6 +524,9 @@ async def _partner_vals(s: dict, c: dict) -> dict:
     vals = {"name": c["name"], "is_company": bool(c.get("company")), "email": c.get("email") or False, "phone": c.get("phone") or False,
             "vat": c.get("vat") or False, "street": c.get("street") or False, "zip": c.get("zip") or False, "city": c.get("city") or False,
             "comment": "Made in Noxdock (Koodh Support)"}
+    tags = await kind_tag_commands(s, c.get("kind"))
+    if tags:
+        vals["category_id"] = tags
     cid = await _country_id(s, c.get("country") or "")
     if cid:
         vals["country_id"] = cid
@@ -487,7 +534,7 @@ async def _partner_vals(s: dict, c: dict) -> dict:
 
 
 def _public_customer(c: dict) -> dict:
-    return {k: c.get(k) for k in ("id", "name", "company", "email", "phone", "vat", "street", "zip", "city", "country", "platforms", "services",
+    return {k: c.get(k) for k in ("id", "name", "kind", "company", "email", "phone", "vat", "street", "zip", "city", "country", "platforms", "services",
                                    "odoo_partner_id", "odoo_error", "no_auto_actions", "payment", "created_at", "updated_at", "created_by", "quote_products")}
 
 
@@ -518,9 +565,16 @@ async def get_customer(cid: str, request: Request):
     return {**_public_customer(c), "invoices": inv, "tickets": tickets, "actions": actions}
 
 
+def _need_kind(body: CustomerIn):
+    if body.kind not in KIND_TAGS:
+        raise HTTPException(400, "Choose whether this is a private or a business customer")
+    body.company = body.kind == "business"
+
+
 @router.post("/customers")
 async def add_customer(body: CustomerIn, request: Request):
     staff = await C.require_page(request, "customers")
+    _need_kind(body)
     s = await odoo_settings()
     chosen = []
     for p in body.products:
@@ -552,6 +606,9 @@ async def add_customer(body: CustomerIn, request: Request):
                 if not found:
                     raise HTTPException(400, "That Odoo contact doesn't exist")
                 c["odoo_partner_id"] = body.odoo_partner_id
+                tags = await kind_tag_commands(s, c["kind"])
+                if tags:
+                    await call(s, "res.partner", "write", [[body.odoo_partner_id], {"category_id": tags}])
             else:
                 c["odoo_partner_id"] = await call(s, "res.partner", "create", [await _partner_vals(s, c)])
         except OdooError as e:
@@ -569,6 +626,7 @@ async def add_customer(body: CustomerIn, request: Request):
 @router.put("/customers/{cid}")
 async def update_customer(cid: str, body: CustomerIn, request: Request):
     staff = await C.require_page(request, "customers")
+    _need_kind(body)
     c = await C.db().customers.find_one({"id": cid}, {"_id": 0})
     if not c:
         raise HTTPException(404, "Not found")

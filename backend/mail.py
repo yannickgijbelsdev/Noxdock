@@ -38,7 +38,7 @@ GRAPH = "https://graph.microsoft.com/v1.0"
 EVERY = 60
 MAX_ATTACHMENT = 10 * 1024 * 1024
 MAX_REPLY_ATTACHMENT = 3 * 1024 * 1024
-QUEUES = {"payments": "Payments", "all": "All"}
+QUEUES = {"payments": "Payments", "quotes": "Quotes", "all": "All"}
 DEFAULT_MAILBOXES = [{"address": "payments@koodh.com", "queue": "payments", "enabled": True},
                      {"address": "info@koodh.com", "queue": "all", "enabled": True}]
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,24}$")
@@ -351,6 +351,46 @@ async def send_reply(t: dict, text: str, attachments: List[dict], signer: Option
                 "@odata.type": "#microsoft.graph.fileAttachment", "name": a.get("name", "file"), "contentType": a.get("type"),
                 "contentBytes": base64.b64encode(data).decode()})
         await graph(s, "POST", f"/users/{box}/messages/{draft['id']}/send")
+        return f"Sent without {', '.join(too_big)} (larger than 3 MB)" if too_big else None
+    except Exception as e:  # noqa: BLE001
+        return str(e)[:300]
+
+
+async def start_thread(t: dict, text: str, attachments: List[dict], signer: Optional[dict] = None) -> Optional[str]:
+    """The first answer on a ticket that did not come in by mail (a quote request from koodh.com): a new e-mail from
+    the info@ mailbox to the customer. Their reply comes back on this ticket (same conversation). Returns an error or None."""
+    import html as _h
+    import files as F
+    import xink
+    s = await mail_settings()
+    to = (t.get("customer_email") or "").strip()
+    if not ready(s) or "@" not in to:
+        return "E-mail is not set up — the answer stays in Noxdock only"
+    boxes = [b for b in (s.get("mailboxes") or DEFAULT_MAILBOXES) if b.get("enabled", True)]
+    box = next((b["address"] for b in boxes if b.get("queue") == "all"), boxes[0]["address"] if boxes else "")
+    if not box:
+        return "No mailbox to send from"
+    try:
+        sig = await xink.signature_html(signer["email"]) if signer and signer.get("email") else None
+        body = "<br>".join(_h.escape(x) for x in text.split("\n"))
+        if sig:
+            body += f'<br><br><div class="nx-signature">{sig}</div>'
+        elif signer and signer.get("email"):
+            body += f"<br><br>{_h.escape(signer.get('name') or '')}<br>Koodh Support"
+        draft = await graph(s, "POST", f"/users/{box}/messages", json_body={
+            "subject": f"{t.get('subject') or 'Koodh'} [#{t.get('number')}]", "body": {"contentType": "HTML", "content": body},
+            "toRecipients": [{"emailAddress": {"address": to, "name": t.get("customer_name") or to}}]})
+        too_big = []
+        for a in attachments or []:
+            data = await F.read_bytes(a["id"])
+            if not data or len(data) > MAX_REPLY_ATTACHMENT:
+                too_big.append(a.get("name", "file"))
+                continue
+            await graph(s, "POST", f"/users/{box}/messages/{draft['id']}/attachments", json_body={
+                "@odata.type": "#microsoft.graph.fileAttachment", "name": a.get("name", "file"), "contentType": a.get("type"),
+                "contentBytes": base64.b64encode(data).decode()})
+        await graph(s, "POST", f"/users/{box}/messages/{draft['id']}/send")
+        await C.db().tickets.update_one({"id": t["id"]}, {"$set": {"mail.mailbox": box, "mail.conversation_id": draft.get("conversationId")}})
         return f"Sent without {', '.join(too_big)} (larger than 3 MB)" if too_big else None
     except Exception as e:  # noqa: BLE001
         return str(e)[:300]
