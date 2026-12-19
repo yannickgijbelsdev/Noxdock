@@ -342,3 +342,30 @@ async def quote_request(body: QuoteRequestIn, request: Request):
     await C.db().tickets.update_one({"id": t["id"]}, {"$set": {"quote_request": {**body.model_dump(exclude={"page_url"}), "kind_label": kind}}})
     await C.audit({"id": "platform:" + p["id"], "name": p.get("name") or p["id"]}, "quote.requested", t["number"], customer=body.email, kind=body.kind)
     return {"ok": True, "ticket": t["number"]}
+
+
+# ── contact form messages from koodh.com ─────────────────────────────────
+class ContactMessageIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    email: str = Field(..., min_length=5, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    message: str = Field(..., min_length=1, max_length=4000)
+    lang: str = Field("nl", pattern="^(nl|en)$")
+    page_url: str = Field("", max_length=300)
+
+
+@router.post("/integrations/contact-messages")
+async def contact_message(body: ContactMessageIn, request: Request):
+    """koodh.com sends a message from its contact form (signed with the "website" platform secret).
+    It becomes an ordinary ticket in the All queue; replies go out from info@ like any other mail ticket."""
+    p = await platform_from_request(request)
+    import tickets
+    name = " ".join(body.name.split())
+    text = "\n".join([f"Bericht via het contactformulier op {p.get('name') or p['id']}.", "",
+                      f"Van: {name}", f"E-mail: {body.email}", f"Taal: {'Nederlands' if body.lang == 'nl' else 'Engels'}", "",
+                      body.message.strip()])
+    customer = {"platform": p["id"], "platform_name": p.get("name") or "koodh.com", "id": body.email.lower(), "name": name,
+                "email": body.email.strip().lower(), "page_url": body.page_url}
+    by = {"kind": "customer", "id": customer["id"], "name": name}
+    t = await tickets.create_ticket(subject=f"Contactformulier: {name}", text=text, by=by, customer=customer, channel="website", queue="all")
+    await C.audit({"id": "platform:" + p["id"], "name": p.get("name") or p["id"]}, "contact.received", t["number"], customer=body.email)
+    return {"ok": True, "ticket": t["number"]}

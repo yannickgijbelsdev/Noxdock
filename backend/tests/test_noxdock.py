@@ -2229,3 +2229,19 @@ def test_quote_request_from_koodh_website_lands_in_the_quotes_queue():
     assert full["quote_request"]["kind"] == "business"
     bad = json.dumps({"name": "X", "email": "nope", "kind": "other"}).encode()
     assert signed(c, secret, "POST", "/api/integrations/quote-requests", pid="website", body=bad).status_code == 422
+
+
+def test_contact_message_from_koodh_website_becomes_a_ticket():
+    c = setup_owner()
+    secret = c.post("/api/platforms", json={"id": "website", "name": "koodh.com", "base_url": "https://koodh.com"}).json()["secret"]
+    body = json.dumps({"name": "Els Janssens", "email": "els@bakkerij.be", "message": "Kunnen we een gesprek plannen over Claude?", "lang": "nl"}).encode()
+    assert c.post("/api/integrations/contact-messages", content=body, headers={"Content-Type": "application/json"}).status_code == 401
+    r = signed(c, secret, "POST", "/api/integrations/contact-messages", pid="website", body=body)
+    assert r.status_code == 200, r.text
+    rows = c.get("/api/tickets").json()["tickets"]
+    row = next(x for x in rows if x["subject"] == "Contactformulier: Els Janssens")
+    assert row["channel"] == "website"
+    text = c.get(f"/api/tickets/{row['id']}").json()["messages"][0]["text"]
+    assert "els@bakkerij.be" in text and "gesprek plannen over Claude" in text
+    bad = json.dumps({"name": "X", "email": "nope", "message": ""}).encode()
+    assert signed(c, secret, "POST", "/api/integrations/contact-messages", pid="website", body=bad).status_code == 422
