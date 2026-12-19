@@ -117,6 +117,7 @@ async def indexes():
         await d.staff.create_index("email", unique=True)
         await d.staff.create_index("id", unique=True)
         await d.sessions.create_index("sid", unique=True)
+        await d.signed_seen.create_index([("sig", 1), ("platform", 1)], unique=True)
         await d.tickets.create_index("id", unique=True)
         await d.tickets.create_index([("platform", 1), ("customer_id", 1)])
         await d.tickets.create_index([("status", 1), ("updated_at", -1)])

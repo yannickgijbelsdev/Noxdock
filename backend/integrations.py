@@ -156,7 +156,7 @@ async def customer_from_token(raw: str) -> dict:
     except jwt.PyJWTError:
         raise HTTPException(401, "Invalid support token")
     p = await platform(str(unverified.get("iss", "")))
-    if not p:
+    if not p or not platform_secret(p):
         raise HTTPException(401, "Unknown platform")
     try:
         claims = jwt.decode(raw, platform_secret(p), algorithms=["HS256"], audience="noxdock-widget", issuer=p["id"],
@@ -178,7 +178,8 @@ def sign(secret: str, ts: int, method: str, path: str, body: bytes) -> str:
     return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
 
 
-async def platform_from_request(request: Request) -> dict:
+async def platform_from_request(request: Request, once: bool = False) -> dict:
+    """once=True: the call creates something (ticket, task, event), so the exact same signed request is refused a second time."""
     auth = request.headers.get("authorization", "")
     m = re.fullmatch(r"Noxdock ([a-z][a-z0-9-]{1,30}):(\d{10}):([0-9a-f]{64})", auth.strip())
     if not m:
@@ -189,10 +190,24 @@ async def platform_from_request(request: Request) -> dict:
     p = await platform(pid)
     if not p:
         raise HTTPException(401, "Unknown platform")
+    secret = platform_secret(p)
+    if not secret:      # no (readable) secret: never accept a signature made with an empty key
+        raise HTTPException(401, "Platform has no usable secret")
     body = await request.body()
-    want = sign(platform_secret(p), ts, request.method, request.scope["path"], body)
+    want = sign(secret, ts, request.method, request.scope["path"], body)
     if not hmac.compare_digest(want, sig):
         raise HTTPException(401, "Bad signature")
+    if once:
+        # a signed call that creates something works once: the same signature within the 5-minute window is a replay
+        seen = C.db().signed_seen
+        await seen.delete_many({"at": {"$lt": time.time() - 900}})
+        from pymongo.errors import DuplicateKeyError
+        try:
+            res = await seen.update_one({"sig": sig, "platform": pid}, {"$setOnInsert": {"at": time.time()}}, upsert=True)
+        except DuplicateKeyError:      # the same request at the same moment
+            res = None
+        if res is None or res.upserted_id is None:
+            raise HTTPException(401, "Request already used")
     if (p.get("last_seen_at") or "") < C.iso(C.now() - timedelta(minutes=5)):
         await C.db().platforms.update_one({"id": pid}, {"$set": {"last_seen_at": C.iso()}})
     return p
@@ -257,7 +272,7 @@ class GrantEvent(BaseModel):
 @router.post("/integrations/grants/{grant_id}/events")
 async def grant_event(grant_id: str, body: GrantEvent, request: Request):
     """The platform reports what an agent did with support rights; it lands in the ticket and the audit log."""
-    p = await platform_from_request(request)
+    p = await platform_from_request(request, once=True)
     g = await C.db().grants.find_one({"id": grant_id, "platform": p["id"]}, {"_id": 0})
     if not g:
         raise HTTPException(404, "Unknown grant")
@@ -276,7 +291,7 @@ class AlertIn(BaseModel):
 async def platform_alert(body: AlertIn, request: Request):
     """A connected platform reports something the Manager must know (e.g. VDC's emergency account was used).
     It becomes a task for the Manager plus a live notice; it is also kept in the audit log."""
-    p = await platform_from_request(request)
+    p = await platform_from_request(request, once=True)
     title = f"{p.get('name') or p['id']}: {body.title}"
     mgr = await C.db().staff.find_one({"email": C.MANAGER_EMAIL, "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1})
     t = {"id": C.new_id(), "title": title[:200], "notes": body.text, "status": "todo",
@@ -318,7 +333,7 @@ class QuoteRequestIn(BaseModel):
 async def quote_request(body: QuoteRequestIn, request: Request):
     """koodh.com sends a quote request from its price calculator (signed with the "website" platform secret).
     It becomes a ticket in the Quotes queue, with the customer type and everything that was chosen."""
-    p = await platform_from_request(request)
+    p = await platform_from_request(request, once=True)
     import tickets
     kind = "Particulier" if body.kind == "private" else "Zakelijk"
     parts = [f"Offerteaanvraag via de prijscalculator op {p.get('name') or p['id']}.", "",
@@ -357,7 +372,7 @@ class ContactMessageIn(BaseModel):
 async def contact_message(body: ContactMessageIn, request: Request):
     """koodh.com sends a message from its contact form (signed with the "website" platform secret).
     It becomes an ordinary ticket in the All queue; replies go out from info@ like any other mail ticket."""
-    p = await platform_from_request(request)
+    p = await platform_from_request(request, once=True)
     import tickets
     name = " ".join(body.name.split())
     text = "\n".join([f"Bericht via het contactformulier op {p.get('name') or p['id']}.", "",

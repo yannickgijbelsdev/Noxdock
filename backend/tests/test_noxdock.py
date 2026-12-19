@@ -2245,3 +2245,19 @@ def test_contact_message_from_koodh_website_becomes_a_ticket():
     assert "els@bakkerij.be" in text and "gesprek plannen over Claude" in text
     bad = json.dumps({"name": "X", "email": "nope", "message": ""}).encode()
     assert signed(c, secret, "POST", "/api/integrations/contact-messages", pid="website", body=bad).status_code == 422
+
+
+def test_signed_website_call_cannot_be_replayed_and_empty_secret_is_refused():
+    c = setup_owner()
+    secret = c.post("/api/platforms", json={"id": "website", "name": "koodh.com", "base_url": "https://koodh.com"}).json()["secret"]
+    body = json.dumps({"name": "Els Janssens", "email": "els@bakkerij.be", "message": "Hallo", "lang": "nl"}).encode()
+    ts = int(time.time())
+    path = "/api/integrations/contact-messages"
+    sig = hmac.new(secret.encode(), f"{ts}\nPOST\n{path}\n{hashlib.sha256(body).hexdigest()}".encode(), hashlib.sha256).hexdigest()
+    h = {"Authorization": f"Noxdock website:{ts}:{sig}", "Content-Type": "application/json"}
+    assert c.post(path, content=body, headers=h).status_code == 200
+    assert c.post(path, content=body, headers=h).status_code == 401          # the same signed request again: a replay
+    # a platform whose stored secret can't be read (e.g. another encryption key) must not accept an empty-key signature
+    asyncio_run(core.db().platforms.update_one({"id": "website"}, {"$set": {"secret": "not-a-fernet-token"}}))
+    body2 = json.dumps({"name": "Mallory", "email": "m@x.be", "message": "Hallo", "lang": "nl"}).encode()
+    assert signed(c, "", "POST", path, pid="website", body=body2).status_code == 401
