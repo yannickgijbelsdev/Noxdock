@@ -2209,6 +2209,39 @@ def test_customer_must_be_private_or_business_and_gets_the_odoo_tag(monkeypatch)
     assert [4, business_tag] in partners[jan["odoo_partner_id"]]["category_id"]
 
 
+def test_customer_imported_from_odoo_can_be_changed_to_business(monkeypatch):
+    """The edit form sends the whole customer back; an imported one has empty (null) fields such as VAT and no_auto_actions."""
+    import odoo
+    odoo._kind_tag_ids.clear()
+    tags = {51: "Particulier", 52: "Zakelijk"}
+    partner = {"id": 41, "name": "Jan Peeters", "is_company": False, "email": "jan@peeters.be", "phone": False, "vat": False, "street": False,
+               "zip": False, "city": False, "country_id": False, "customer_rank": 1, "active": True, "category_id": [51]}
+    written = []
+
+    async def fake_rpc(url, service, method, args):
+        if service == "common":
+            return 7 if method == "authenticate" else {"server_version": "18.0"}
+        model, meth, a = args[3], args[4], args[5]
+        if model == "res.partner.category" and meth == "search":
+            return [i for i, n in tags.items() if n == a[0][0][2]]
+        if model == "res.partner" and meth == "search_read":
+            return [partner]
+        if model == "res.partner" and meth == "write":
+            written.append(a[1])
+            return True
+        return []
+    monkeypatch.setattr(odoo, "_rpc", fake_rpc)
+    c = setup_owner()
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "noxdock@koodh.com", "api_key": "k", "enabled": True})
+    c.post("/api/odoo/sync")
+    jan = c.get("/api/customers").json()["customers"][0]
+    assert jan["kind"] == "private" and jan["vat"] is None and jan["no_auto_actions"] is None
+    r = c.put(f"/api/customers/{jan['id']}", json={**jan, "kind": "business", "company": True, "products": []})
+    assert r.status_code == 200, r.text
+    assert r.json()["kind"] == "business" and r.json()["company"] is True and r.json()["odoo_error"] is None
+    assert written[-1]["is_company"] is True and written[-1]["category_id"] == [[4, 52], [3, 51]]
+
+
 def test_quote_request_from_koodh_website_lands_in_the_quotes_queue():
     c = setup_owner()
     r = c.post("/api/platforms", json={"id": "website", "name": "koodh.com", "base_url": "https://koodh.com"})
