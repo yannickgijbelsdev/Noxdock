@@ -3,6 +3,9 @@
 **Repository:** `yannickgijbelsdev/Noxdock` (publiek) – gescand op commit `29c2e4bc69410c2ea3949e4fe739dff1936f135f`
 **Branch met fixes:** `security/pentest-2026-12-19-0338`
 
+**Update 22-12-2026 00:38 (incrementele run):** `main` (nu commit `e23170d2e2dc12cea1e0012e92f7d74fb53edf4a`) is in deze branch gemerged (gewone merge, geen rebase). Nieuw op `main`: één commit van 21-12-2026 (`e23170d`) waardoor klanten die uit Odoo geïmporteerd zijn opnieuw bewaard kunnen worden. `CustomerIn` krijgt een `model_validator` die velden met `null` weglaat, zodat ze hun standaardwaarde krijgen (`backend/odoo.py` regel 515–519). Nagekeken: de route blijft achter staff-authenticatie, de lengte- en typecontroles van de overige velden blijven gelden, onbekende velden worden door Pydantic nog altijd genegeerd. **Geen nieuwe bevindingen.**
+Tests na de merge: `pytest` 67 geslaagd, 3 mislukt. Dezelfde 3 tests mislukken ook op `main` zelf (zonder de fixes van deze branch): het zijn datumgevoelige asserties over het aantal dagen sinds een vervaldag (verwacht 10/45, kreeg 9/44) en de tekst van een betalingsherinnering. Dat hangt niet samen met deze branch of met security. `pip-audit` op `backend/requirements.txt`: geen gekende kwetsbaarheden.
+
 ## Samenvatting
 | Ernst | Aantal | Opgelost in deze branch |
 |---|---|---|
