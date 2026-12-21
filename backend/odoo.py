@@ -23,7 +23,7 @@ from typing import List, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 import core as C
 
@@ -511,6 +511,12 @@ class CustomerIn(BaseModel):
     no_auto_actions: bool = False      # never pause/stop this customer automatically
     odoo_partner_id: Optional[int] = None   # link an existing Odoo contact instead of making one
     products: List[ChosenProduct] = Field(default_factory=list, max_length=50)   # for the first quote (a flow uses them)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _null_is_empty(cls, data):
+        """Customers imported from Odoo have null for what Odoo doesn't know (VAT, …); the edit form sends that back as is."""
+        return {k: v for k, v in data.items() if v is not None} if isinstance(data, dict) else data
 
 
 async def _country_id(s: dict, code: str) -> Optional[int]:
