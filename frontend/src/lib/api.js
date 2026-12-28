@@ -4,6 +4,14 @@ import axios from 'axios';
 export const API = process.env.REACT_APP_BACKEND_URL || '';
 export const api = axios.create({ baseURL: `${API}/api`, withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
 
+// Clocked out in the meantime (by badge, or forgotten): the gate in ClockGate.js takes over the screen.
+export const CLOCK_EVENT = 'noxdock:clock';
+export const clockChanged = () => window.dispatchEvent(new Event(CLOCK_EVENT));
+api.interceptors.response.use(undefined, (e) => {
+  if (e.response?.headers?.['x-noxdock-clock'] === 'out') clockChanged();
+  return Promise.reject(e);
+});
+
 export function errText(e, fallback = 'Something went wrong') {
   const d = e?.response?.data?.detail;
   if (typeof d === 'string') return d;

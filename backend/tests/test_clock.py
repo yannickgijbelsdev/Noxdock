@@ -3,12 +3,13 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from starlette.websockets import WebSocketDisconnect
 
 import clock
 import core
 import server
 from fastapi.testclient import TestClient
-from test_noxdock import GW, setup_owner, sign_in, staff_client
+from test_noxdock import GW, setup_owner, sign_in, staff_client, staff_ws
 
 
 @pytest.fixture
@@ -145,6 +146,52 @@ def test_admin_chooses_the_ways_to_clock(at):
     assert c.patch(f"/api/clock/devices/{did}", json={"reader": "usb"}).status_code == 200
     assert k.get("/api/clock/kiosk").json()["reader"] == "usb"
     assert c.patch(f"/api/clock/devices/{did}", json={"reader": "x"}).status_code == 400
+
+
+@pytest.mark.clock_gate
+def test_nothing_opens_before_clocking_in(at):
+    c = setup_owner()
+    do(c, "in")
+    agent, sid = colleague(c)
+    r = agent.get("/api/tickets")
+    assert r.status_code == 403 and r.headers["x-noxdock-clock"] == "out"
+    today = "?start=2026-12-01&end=2026-12-01"
+    for path in ("/api/customers", "/api/staff", "/api/queue-bar", "/api/vault", "/api/avatar/x", f"/api/clock/hours{today}", f"/api/clock/hours.csv{today}"):
+        assert agent.get(path).status_code == 403, path
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with staff_ws(agent) as w:
+            w.receive_text()
+    assert closed.value.code == 4409
+    # signing in and clocking in keep working
+    assert agent.get("/api/auth/me").status_code == 200 and agent.get("/api/clock/me").json()["state"] == "out"
+    do(agent, "in")
+    assert agent.get("/api/tickets").status_code == 200
+    do(agent, "break_start")
+    assert agent.get("/api/tickets").status_code == 200                # a break is still clocked in
+    with staff_ws(agent) as w:
+        assert w.receive_json()["t"] == "queue"
+        do(agent, "out")                                               # clocking out ends the live connection too
+        with pytest.raises(WebSocketDisconnect):
+            for _ in range(10):
+                w.receive_text()
+    assert agent.get("/api/tickets").status_code == 403
+    assert agent.post("/api/auth/logout").status_code == 200
+
+
+@pytest.mark.clock_gate
+def test_admin_can_always_put_the_time_clock_right(at):
+    c = setup_owner()
+    at(8); do(c, "in")
+    c.put("/api/clock/ways", json={"web": False, "badge": True, "tag": False})
+    at(9, day=2)                                                       # forgot to clock out, and no badge at hand
+    assert c.get("/api/tickets").status_code == 403 and do(c, "in").status_code == 403
+    assert c.get("/api/staff").status_code == 200 and c.post("/api/staff/invite", json={"email": "x@koodh.com", "name": "Xx"}).status_code == 403
+    c.get("/api/clock/me")
+    e = day(c).json()["entries"][0]
+    assert e["missing"]
+    assert c.put(f"/api/clock/entries/{e['id']}", json={"start": e["start"], "end": "2026-12-01T16:00:00Z"}).status_code == 200
+    assert c.put("/api/clock/ways", json={"web": True, "badge": True, "tag": False}).status_code == 200
+    assert do(c, "in").status_code == 200 and c.get("/api/tickets").status_code == 200
 
 
 def test_badge_numbers():

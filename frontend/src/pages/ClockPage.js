@@ -8,7 +8,7 @@ import { Switch } from '../components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { useConfirm } from '../components/ConfirmDialog';
-import { api, API, ago, errText } from '../lib/api';
+import { api, API, ago, clockChanged, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { hasNfc, useNfcReader, useUsbReader, writeTag } from '../lib/badgeReader';
 import { addDays, clockTime, dayName, DONE, fromLocal, hm, today, toLocal } from '../lib/clock';
@@ -34,7 +34,7 @@ function MyClock() {
   useLive(useCallback((m) => { if (m.t === 'clock.changed' || m.t === 'live.connected') load(); }, [load]));
   const act = async (action) => {
     setBusy(true);
-    try { await api.post('/clock/me', { action }); toast.success(DONE[action][0]); } catch (e) { toast.error(errText(e)); }
+    try { await api.post('/clock/me', { action }); toast.success(DONE[action][0]); if (action === 'in' || action === 'out') clockChanged(); } catch (e) { toast.error(errText(e)); }
     await load(); setBusy(false);
   };
   if (!me) return <div className="h-44 rounded-[28px] clara-skel mb-5" />;
@@ -422,7 +422,7 @@ export function TapPage() {
             {r.ok && r.today > 0 && <p className="mt-1 text-[14px] opacity-80">{hm(r.today)} worked today</p>}
           </>)}
       </div>
-      <button type="button" className={`${softBtn} mt-5 mx-auto !flex`} onClick={() => navigate('/clock')}>Breaks and hours</button>
+      {r && r.state !== 'out' && <button type="button" className={`${softBtn} mt-5 mx-auto !flex`} onClick={() => navigate('/clock')}>{r.ok ? 'Breaks and hours' : 'Open Noxdock'}</button>}
     </div>
   );
 }

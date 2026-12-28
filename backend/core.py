@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -126,8 +127,22 @@ async def staff_from_session(raw: str) -> dict:
     return staff
 
 
+# Nobody works in Noxdock, or looks something up in it, without being clocked in. Always open: signing in and out, and
+# clocking in itself. Admins can also always open the time clock's own pages (hours, corrections, badges, settings):
+# if clocking in ever doesn't work anymore, that is where it is put right.
+_CLOCK_FREE = re.compile(r"^/api/(auth/.+|clock/(me|tap))$")
+_CLOCK_ADMIN = re.compile(r"^/api/(clock/.+|staff|avatar/[^/]+)$")
+
+
 async def current_staff(request: Request) -> dict:
-    return await staff_from_session(request.cookies.get(COOKIE, ""))
+    staff = await staff_from_session(request.cookies.get(COOKIE, ""))
+    path = request.scope["path"]
+    if _CLOCK_FREE.match(path) or (is_admin(staff) and _CLOCK_ADMIN.match(path) and (path.startswith("/api/clock/") or request.method == "GET")):
+        return staff
+    import clock
+    if not await clock.clocked_in(staff["id"]):
+        raise HTTPException(403, "Clock in first", headers={"X-Noxdock-Clock": "out"})
+    return staff
 
 
 # The Manager account: always owner, can always do everything, and nobody else can demote, block or reset it.

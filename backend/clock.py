@@ -10,6 +10,8 @@ Three ways to clock, all giving the same entries:
 An admin chooses which of the three are allowed (all of them by default), and per time clock device whether it reads
 with a USB reader, with the tablet's own NFC, or both. Everything stays behind the VPN gateway, like the rest of Noxdock.
 
+Noxdock itself only opens for who is clocked in (core.current_staff asks clocked_in here; a break counts as clocked in).
+
 An entry is one stretch of work with its breaks. It counts on the (Brussels) day it started. Someone who forgets to
 clock out doesn't get a 20-hour day: after MAX_HOURS the entry is closed as "missing" and counts for nothing until an
 admin fills in the end. Entries are never really deleted, and every correction is kept on the entry and in the audit log.
@@ -102,6 +104,12 @@ async def current(staff_id: str) -> Optional[dict]:
     return await C.db().clock_entries.find_one({"staff_id": staff_id, "open": True}, {"_id": 0})
 
 
+async def clocked_in(staff_id: str) -> bool:
+    """Asked on every staff request, so it only reads: an entry that is open for too long doesn't count anymore."""
+    limit = C.iso(_now() - timedelta(hours=MAX_HOURS))
+    return await C.db().clock_entries.find_one({"staff_id": staff_id, "open": True, "start": {"$gte": limit}}, {"_id": 1}) is not None
+
+
 def state_of(e: Optional[dict]) -> str:
     if not e:
         return "out"
@@ -114,6 +122,8 @@ async def _changed(staff_id: str):
     for s in admins:
         if s["id"] == staff_id or C.is_admin(s):
             await hub.to_staff(s["id"], {"t": "clock.changed"})
+    if not await clocked_in(staff_id):
+        await hub.close_staff(staff_id)          # clocked out: no more live chats, calls and queue either
 
 
 async def clock(staff: dict, action: str, via: str, place: str = "") -> dict:

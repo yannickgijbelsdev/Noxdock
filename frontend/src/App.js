@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { Toaster } from './components/ui/sonner';
 import { ConfirmProvider } from './components/ConfirmDialog';
@@ -22,14 +22,16 @@ import OrdersPage from './pages/OrdersPage';
 import ManagerSettingsPage from './pages/ManagerSettingsPage';
 import VpnCheck from './components/VpnCheck';
 import ClockPage, { TapPage } from './pages/ClockPage';
+import ClockGate from './components/ClockGate';
 import KioskPage from './pages/KioskPage';
 
-function Protected({ admin = false }) {
+/* Signed in. Without `bare` you must be clocked in as well before anything of Noxdock opens. */
+function Protected({ bare = false }) {
   const { staff, loading } = useAuth();
   const location = useLocation();
   if (loading) return <div className="min-h-screen clara-canvas-bg flex items-center justify-center"><Loader2 className="w-5 h-5 animate-spin text-zinc-400" /></div>;
   if (!staff) return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
-  return <Layout />;
+  return bare ? <main className="min-h-screen clara-canvas-bg px-6 py-10"><Outlet /></main> : <ClockGate><Layout /></ClockGate>;
 }
 
 function AdminOnly({ children }) {
@@ -61,6 +63,7 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/invite/:token" element={<InvitePage />} />
+            <Route element={<Protected bare />}><Route path="/clock/tap" element={<TapPage />} /></Route>
             <Route element={<Protected />}>
               <Route path="/" element={<QueuePage />} />
               <Route path="/tickets" element={<PageOnly page="tickets"><TicketsPage /></PageOnly>} />
@@ -70,7 +73,6 @@ export default function App() {
               <Route path="/live" element={<PageOnly page="live"><LivePage /></PageOnly>} />
               <Route path="/tasks" element={<PageOnly page="tasks"><TasksPage /></PageOnly>} />
               <Route path="/clock" element={<ClockPage />} />
-              <Route path="/clock/tap" element={<TapPage />} />
               <Route path="/vault" element={<PageOnly page="vault"><VaultPage /></PageOnly>} />
               <Route path="/agent" element={<PageOnly page="agent"><AgentPage /></PageOnly>} />
               <Route path="/customers" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />

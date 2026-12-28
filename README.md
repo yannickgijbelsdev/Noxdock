@@ -62,4 +62,7 @@ An admin chooses the ways to clock in under *NFC and settings*:
   number, or with the tablet's own NFC (Web NFC: only Chrome on Android, NTAG badges).
 * **Buttons** on the page itself.
 
+Noxdock only opens for who is clocked in: `core.current_staff` answers 403 with `X-Noxdock-Clock: out`, and the live socket
+closes. Signing in and out and clocking in always work, and admins can always open the time clock's own pages.
+
 All of it stays behind the VPNs, so phones and time clock devices must be in them too.
