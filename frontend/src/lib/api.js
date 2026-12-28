@@ -19,7 +19,7 @@ export function errText(e, fallback = 'Something went wrong') {
   return fallback;
 }
 
-export const PLATFORM_LABEL = { clara: 'Clara', campaigns: 'Clara Campaigns', vdc: 'VDC' };
+export const PLATFORM_LABEL = { clara: 'Clara', campaigns: 'Clara Campaigns', frames: 'Clara Frames', vdc: 'VDC' };
 export const STATUS_LABEL = { open: 'Open', in_progress: 'In progress', waiting: 'Waiting on customer', solved: 'Solved', closed: 'Closed' };
 export const STATUS_TONE = {
   open: 'bg-[#7380b6]/10 text-[#4f5c95]', in_progress: 'bg-sky-500/10 text-sky-700', waiting: 'bg-amber-500/10 text-amber-800',

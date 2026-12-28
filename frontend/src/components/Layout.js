@@ -57,7 +57,7 @@ const adminNav = [
 const THEME_LABEL = { auto: 'Auto', light: 'Light', dark: 'Dark' };
 const isActive = (pathname, item) => (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + '/'));
 
-const APP_TILE = { clara: ['C', '#004cb4'], campaigns: ['CC', '#0284c7'], vdc: ['V', '#18181b'] };
+const APP_TILE = { clara: ['C', '#004cb4'], campaigns: ['CC', '#0284c7'], frames: ['CF', '#7380b6'], vdc: ['V', '#18181b'] };
 
 /* The Noxdock tile at the top of the rail opens the app menu: Clara and Clara Campaigns open with your Noxdock login
    (your own account, linked in Team). */

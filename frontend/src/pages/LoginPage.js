@@ -99,8 +99,8 @@ export default function LoginPage() {
   useEffect(() => { api.get('/setup').then(({ data }) => data.needed && setStep('first')).catch(() => {}); }, []);
 
   if (loading) return <div className="min-h-screen clara-canvas-bg flex items-center justify-center"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>;
-  // someone who tapped the time clock tag while signed out still gets clocked in after signing in
-  if (staff) return <Navigate to={from.startsWith('/clock') ? from : '/'} replace />;
+  // someone who tapped the time clock tag, or came from another app to sign in, goes on after signing in
+  if (staff) return <Navigate to={/^\/(clock|open\/)/.test(from) ? from : '/'} replace />;
 
   const run = async (fn) => { setError(''); setBusy(true); try { await fn(); } catch (e) { setError(errText(e)); } finally { setBusy(false); } };
 

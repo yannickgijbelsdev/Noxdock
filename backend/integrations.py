@@ -1,4 +1,4 @@
-"""Platforms connected to Noxdock (Clara, Clara Campaigns, VDC) and the support rights they grant.
+"""Platforms connected to Noxdock (Clara, Clara Campaigns, Clara Frames, VDC) and the support rights they grant.
 
 Each platform has one secret (shown once, stored encrypted). It is used three ways:
 
@@ -11,6 +11,9 @@ Each platform has one secret (shown once, stored encrypted). It is used three wa
   60-second SSO JWT (aud "noxdock-sso") for the platform's /api/noxdock/sso. The platform gives
   that agent admin rights on that one customer while GET /api/integrations/grants/{id} says
   active; closing the ticket (or revoking) ends them.
+* Sign-in — Noxdock is where Koodh Support signs in for every platform. A platform sends somebody without a
+  session to {PUBLIC_URL}/open/<platform>?next=/page; Noxdock asks for its own sign-in (VPN, password, 2FA, clocked
+  in) when needed and sends them back with a one-minute, one-time token (POST /api/me/apps/{id}/open).
 """
 import hashlib
 import hmac
@@ -27,7 +30,7 @@ import core as C
 
 router = APIRouter(prefix="/api", tags=["integrations"])
 
-KNOWN = {"clara": "Clara", "campaigns": "Clara Campaigns", "vdc": "Koodh VDC", "website": "koodh.com"}
+KNOWN = {"clara": "Clara", "campaigns": "Clara Campaigns", "frames": "Clara Frames", "vdc": "Koodh VDC", "website": "koodh.com"}
 GRANT_MAX_HOURS = 8
 TOKEN_MAX_MINUTES = 30
 
@@ -70,7 +73,7 @@ def platform_secret(p: dict) -> str:
     return env or C.decrypt(p.get("secret", ""))
 
 
-APP_LOGIN = {"clara": "Clara", "campaigns": "Clara Campaigns", "vdc": "Koodh VDC"}   # Koodh Support staff open all three from Noxdock
+APP_LOGIN = {"clara": "Clara", "campaigns": "Clara Campaigns", "frames": "Clara Frames", "vdc": "Koodh VDC"}   # Koodh Support staff open these from Noxdock
 
 
 @router.get("/me/apps")
@@ -86,9 +89,20 @@ async def my_apps(request: Request):
     return {"apps": out}
 
 
+class OpenIn(BaseModel):
+    next: str = Field("", max_length=600)
+
+
+def safe_next(path: str) -> str:
+    """A page on the platform itself (/shows?x=1), never another address."""
+    path = (path or "").strip()
+    return path if re.match(r"^/(?![/\\])[^\s\\]*$", path) and path != "/" else ""
+
+
 @router.post("/me/apps/{pid}/open")
-async def open_app(pid: str, request: Request):
-    """A one-time, one-minute sign-in link onto your OWN account on Clara, Clara Campaigns or VDC (the one linked to you in Team)."""
+async def open_app(pid: str, request: Request, body: Optional[OpenIn] = None):
+    """A one-time, one-minute sign-in link onto your OWN account on a platform (the one linked to you in Team).
+    next: the page they were on their way to; it travels inside the signed token."""
     import secrets as _s
     staff = await C.current_staff(request)
     if pid not in APP_LOGIN:
@@ -100,8 +114,10 @@ async def open_app(pid: str, request: Request):
     if not p or not (p.get("base_url") or "").startswith("https://"):
         raise HTTPException(404, f"{APP_LOGIN[pid]} isn't connected to Noxdock")
     now = int(time.time())
-    tok = jwt.encode({"aud": "noxdock-login", "iss": "noxdock", "sub": staff["id"], "email": email, "jti": _s.token_hex(16), "iat": now, "exp": now + 60},
-                     platform_secret(p), algorithm="HS256")
+    claims = {"aud": "noxdock-login", "iss": "noxdock", "sub": staff["id"], "email": email, "jti": _s.token_hex(16), "iat": now, "exp": now + 60}
+    if body and safe_next(body.next):
+        claims["next"] = safe_next(body.next)
+    tok = jwt.encode(claims, platform_secret(p), algorithm="HS256")
     await C.audit(staff, "app.open", APP_LOGIN[pid], account=email)
     return {"url": f"{p['base_url'].rstrip('/')}/api/noxdock/login?token={tok}"}
 
