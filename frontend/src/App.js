@@ -24,6 +24,7 @@ import VpnCheck from './components/VpnCheck';
 import ClockPage, { TapPage } from './pages/ClockPage';
 import ClockGate from './components/ClockGate';
 import KioskPage from './pages/KioskPage';
+import PrintersPage from './pages/PrintersPage';
 
 /* Signed in. Without `bare` you must be clocked in as well before anything of Noxdock opens. */
 function Protected({ bare = false }) {
@@ -73,6 +74,7 @@ export default function App() {
               <Route path="/live" element={<PageOnly page="live"><LivePage /></PageOnly>} />
               <Route path="/tasks" element={<PageOnly page="tasks"><TasksPage /></PageOnly>} />
               <Route path="/clock" element={<ClockPage />} />
+              <Route path="/printers" element={<PrintersPage />} />
               <Route path="/vault" element={<PageOnly page="vault"><VaultPage /></PageOnly>} />
               <Route path="/agent" element={<PageOnly page="agent"><AgentPage /></PageOnly>} />
               <Route path="/customers" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />

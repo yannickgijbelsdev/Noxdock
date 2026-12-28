@@ -70,3 +70,14 @@ which hours were corrected afterwards and by whom. Whoever is still clocked in g
 in the same settings), and a question when they sign out.
 
 All of it stays behind the VPNs, so phones and time clock devices must be in them too.
+
+## Printers
+
+`/printers`: print invoices, quotes, delivery slips, files and uploads straight on a printer in the office. The server can't reach that
+printer, so a Windows PC in the office does: an admin adds the PC (*Computer*), runs the downloaded `.cmd` there once
+(`backend/noxdock_print.ps1`, no admin rights needed) and picks which of its printers, network or USB, Noxdock may use.
+
+* The PC only makes outgoing calls to `/api/print/agent/*` with its own token (encrypted for that Windows user), so it must be in both VPNs.
+  The program runs while that Windows user is signed in and starts by itself at sign-in. Removed in Noxdock → it stops and removes its autostart.
+* Noxdock turns each page into a 300 dpi image, so any printer works. A job is handed out once, expires after 10 minutes, and its
+  document is deleted as soon as it is over. "Sent to printer" means Windows accepted it.
