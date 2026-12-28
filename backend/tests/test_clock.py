@@ -194,6 +194,29 @@ def test_admin_can_always_put_the_time_clock_right(at):
     assert do(c, "in").status_code == 200 and c.get("/api/tickets").status_code == 200
 
 
+def test_reminders_to_clock_out(at):
+    c = setup_owner()
+    agent, _ = colleague(c)
+    due = lambda: c.get("/api/clock/me").json()["remind"]["due"]  # noqa: E731
+    at(8); assert due() is None
+    do(c, "in"); at(16, 29); assert due() is None
+    at(16, 30); assert due() == "end"                              # 17:30 in Brussels
+    do(c, "break_start"); assert due() == "end"                    # forgotten during a break as well
+    do(c, "out"); assert due() is None
+    at(18); do(c, "in"); assert due() is None                      # an evening shift: only after many hours
+    at(2, 59, day=2); assert due() is None
+    at(3, day=2); assert due() == "hours"
+    new = {"on": True, "end": "16:00", "hours": 4, "every": 15}
+    assert agent.put("/api/clock/reminders", json=new).status_code == 403
+    for bad in ({"end": "25:00"}, {"end": "9:00"}, {"hours": 0}, {"every": 1}):
+        assert c.put("/api/clock/reminders", json={**new, **bad}).status_code == 422
+    assert c.put("/api/clock/reminders", json=new).json() == new
+    assert c.get("/api/clock/setup").json()["remind"] == new and c.get("/api/clock/me").json()["remind"]["every"] == 15
+    c.put("/api/clock/ways", json={"web": True, "badge": True, "tag": False})
+    assert c.get("/api/clock/setup").json()["remind"] == new       # the other settings leave it alone
+    c.put("/api/clock/reminders", json={**new, "on": False}); assert due() is None
+
+
 def test_badge_numbers():
     assert clock.uids("04:a2:3b:1c:5d:60:80")[0] == "04A23B1C5D6080"
     assert clock.uids("hello") == [] and clock.uids("") == []

@@ -65,4 +65,7 @@ An admin chooses the ways to clock in under *NFC and settings*:
 Noxdock only opens for who is clocked in: `core.current_staff` answers 403 with `X-Noxdock-Clock: out`, and the live socket
 closes. Signing in and out and clocking in always work, and admins can always open the time clock's own pages.
 
+Whoever is still clocked in gets a popup from the usual end of the day, or after many hours, and again every so often (adjustable
+in the same settings), and a question when they sign out.
+
 All of it stays behind the VPNs, so phones and time clock devices must be in them too.

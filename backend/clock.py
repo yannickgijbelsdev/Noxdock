@@ -215,6 +215,43 @@ async def set_ways(body: WaysIn, request: Request):
     return new
 
 
+# ── reminders to clock out ────────────────────────────────────────────────
+REMIND = {"on": True, "end": "17:30", "hours": 9, "every": 30}
+
+
+async def reminders() -> dict:
+    s = await C.db().settings.find_one({"_id": "clock"}, {"_id": 0}) or {}
+    return {**REMIND, **(s.get("remind") or {})}
+
+
+def due(e: Optional[dict], r: dict) -> Optional[str]:
+    """Time for a popup? "end": the usual end of the day has passed (for who started before it), "hours": in for long."""
+    if not e or not r["on"]:
+        return None
+    start, now = _dt(e["start"]), _now()
+    h, m = map(int, r["end"].split(":"))
+    end = start.astimezone(BRUSSELS).replace(hour=h, minute=m, second=0)
+    if start < end <= now:
+        return "end"
+    return "hours" if now - start >= timedelta(hours=r["hours"]) else None
+
+
+class RemindIn(BaseModel):
+    on: bool
+    end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")      # Brussels time
+    hours: int = Field(ge=1, le=MAX_HOURS - 1)
+    every: int = Field(ge=5, le=240)                             # minutes between two popups
+
+
+@router.put("/reminders")
+async def set_reminders(body: RemindIn, request: Request):
+    admin = await C.require_admin(request)
+    r = body.model_dump()
+    await C.db().settings.update_one({"_id": "clock"}, {"$set": {"remind": r}}, upsert=True)
+    await C.audit(admin, "clock.reminders", "on" if r["on"] else "off", end=r["end"], hours=r["hours"], every=r["every"])
+    return r
+
+
 # ── your own clock ────────────────────────────────────────────────────────
 class ActionIn(BaseModel):
     action: str = Field(max_length=20)
@@ -229,7 +266,8 @@ async def me(request: Request):
     week = await _entries(monday, today, staff["id"])
     # an entry that is still running can have started yesterday
     running = view(e) if e else None
-    return {"state": state_of(e), "entry": running, "today": sum(x["work"] for x in week if x["day"] == today.isoformat()),
+    r = await reminders()
+    return {"state": state_of(e), "entry": running, "remind": {"due": due(e, r), "every": r["every"]}, "today": sum(x["work"] for x in week if x["day"] == today.isoformat()),
             "week": sum(x["work"] for x in week), "server_now": C.iso(_now()), "ways": await ways()}
 
 
@@ -448,7 +486,7 @@ async def setup(request: Request):
     badges = await C.db().clock_badges.find({}, {"_id": 0}).sort("staff_name", 1).to_list(1000)
     devices = await C.db().clock_devices.find({}, {"_id": 0, "token_hash": 0}).sort("name", 1).to_list(200)
     unknown = await C.db().clock_unknown.find({"at": {"$gte": since}}, {"_id": 0}).sort("at", -1).to_list(10)
-    return {"ways": await ways(), "badges": [{**{k: b.get(k) for k in ("id", "staff_id", "staff_name", "label", "last_used", "created_at")}, "tail": _tail(b["uids"][0])} for b in badges],
+    return {"ways": await ways(), "remind": await reminders(), "badges": [{**{k: b.get(k) for k in ("id", "staff_id", "staff_name", "label", "last_used", "created_at")}, "tail": _tail(b["uids"][0])} for b in badges],
             "devices": devices, "unknown": [{"id": u["id"], "tail": _tail(u["uids"][0]), "device": u["device"], "at": u["at"]} for u in unknown]}
 
 

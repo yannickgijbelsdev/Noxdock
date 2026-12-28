@@ -264,6 +264,7 @@ function Setup({ staff }) {
             <span className="flex-1"><span className="block text-[13.5px] font-medium text-zinc-900">{title}</span><span className="block text-[12.5px] text-zinc-500">{text}</span></span>
             <Switch checked={s.ways[k]} onCheckedChange={(v) => setWay(k, v)} data-testid={`way-${k}`} /></label></li>))}</ul>
       </div>
+      <RemindCard value={s.remind} onSaved={load} />
       <div className="grid lg:grid-cols-2 gap-5 items-start">
         {s.ways.tag && (
           <div className={card}>
@@ -312,6 +313,33 @@ function Setup({ staff }) {
         </DialogContent>
       </Dialog>
       {made && <LinkDialog made={made} onClose={() => setMade(null)} />}
+    </div>
+  );
+}
+
+function RemindCard({ value, onSaved }) {
+  const [f, setF] = useState(value);
+  const save = async (patch) => {
+    const next = { ...f, ...patch };
+    setF(next);
+    if (!next.end || !next.hours || !next.every) return;
+    try { await api.put('/clock/reminders', { ...next, hours: Number(next.hours), every: Number(next.every) }); toast.success('Saved'); onSaved(); }
+    catch (e) { toast.error(errText(e)); setF(value); }
+  };
+  const label = 'block text-[12px] font-medium text-zinc-500 mb-1 px-1';
+  const blur = (k) => (e) => { if (String(e.target.value) !== String(value[k])) save({ [k]: e.target.value }); };
+  const input = (k, rest) => <input className={field} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} onBlur={blur(k)} data-testid={`remind-${k}`} {...rest} />;
+  return (
+    <div className={card} data-testid="remind-card">
+      <label className="flex items-center gap-4 cursor-pointer"><LogOut className="w-6 h-6 text-[#7380b6] shrink-0" />
+        <span className="flex-1"><span className="block text-[15px] font-semibold text-zinc-900">Remind people to clock out</span><span className="block text-[12.5px] text-zinc-500">A popup in Noxdock for whoever is still clocked in. It comes back until they clock out.</span></span>
+        <Switch checked={f.on} onCheckedChange={(v) => save({ on: v })} data-testid="remind-on" /></label>
+      {f.on && (
+        <div className="grid sm:grid-cols-3 gap-3 mt-4">
+          <label><span className={label}>From this time</span>{input('end', { type: 'time' })}</label>
+          <label><span className={label}>Or after this many hours</span>{input('hours', { type: 'number', min: 1, max: 15 })}</label>
+          <label><span className={label}>Again every (minutes)</span>{input('every', { type: 'number', min: 5, max: 240, step: 5 })}</label>
+        </div>)}
     </div>
   );
 }

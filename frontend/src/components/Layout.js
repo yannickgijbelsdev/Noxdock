@@ -25,6 +25,7 @@ import { connect, disconnect, useQueue, useLive } from '../lib/live';
 import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
 import OrderBubble from './OrderBubble';
 import OdooBubble from './OdooBubble';
+import ClockReminder, { SignOutDialog } from './ClockReminder';
 
 /*
  * App shell — exactly VDC's (and Clara's): floating rail on the left, transparent top bar with the
@@ -174,6 +175,11 @@ export default function Layout() {
   const [barPulse, setBarPulse] = useState(0);
   useLive(useCallback((m) => { if (m.t === 'queue') setBarPulse((n) => n + 1); }, []));   // sent on every status change
   const signOut = async () => { disconnect(); await logout(); navigate('/login'); };
+  const [leaving, setLeaving] = useState(null);     // still clocked in while signing out: ask first
+  const askSignOut = async () => {
+    try { const { data } = await api.get('/clock/me'); if (data.state !== 'out') { setLeaving(data); return; } } catch { /* sign out anyway */ }
+    signOut();
+  };
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -232,6 +238,8 @@ export default function Layout() {
         </main>
 
         <LiveLayer />
+        <ClockReminder />
+        <SignOutDialog me={leaving} onClose={() => setLeaving(null)} signOut={signOut} />
 
         <ProfileDock user={staff} dotClass={shown.dot} label={shown.label} open={menuOpen} onOpenChange={setMenuOpen}>
           <PresenceMenu closeMenu={() => setMenuOpen(false)} />
@@ -264,7 +272,7 @@ export default function Layout() {
             <span className="text-xs text-zinc-400 ml-3">{themeMode === 'auto' ? `Auto · ${theme === 'light' ? 'dark' : 'light'} at ${formatTime(nextChange())}` : THEME_LABEL[themeMode]}</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator className="bg-zinc-100" />
-          <DropdownMenuItem onClick={signOut} data-testid="logout" className="cursor-pointer rounded-xl text-[#7380b6] focus:text-[#5f6ca3] focus:bg-[#7380b6]/10">
+          <DropdownMenuItem onClick={askSignOut} data-testid="logout" className="cursor-pointer rounded-xl text-[#7380b6] focus:text-[#5f6ca3] focus:bg-[#7380b6]/10">
             <LogOut className="w-4 h-4 mr-2" /> Sign out
           </DropdownMenuItem>
         </ProfileDock>
