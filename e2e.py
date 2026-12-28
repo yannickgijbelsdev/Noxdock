@@ -44,4 +44,9 @@ subprocess.run(["powershell","-Command",f"Remove-Printer -Name '{name}'"])
 j=c.post("/api/print/upload",files={"file":("x.pdf",b.getvalue(),"application/pdf")},data={"printer_id":p["id"]}).json(); print("gone printer:", wait(j) if "id" in j else j)
 c.delete(f"/api/print/stations/{st['id']}"); time.sleep(25)
 print(subprocess.run(["powershell","-Command","Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | % CommandLine; Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run; dir $env:LOCALAPPDATA\\NoxdockPrint; gc $env:LOCALAPPDATA\\NoxdockPrint\\log.txt"],capture_output=True,text=True).stdout)
-os._exit(0)
+import pypdfium2, base64
+d=pypdfium2.PdfDocument(str(out/"result.pdf")); ims=[]
+for p in d: print("size mm",[round(x/72*25.4) for x in p.get_size()]); ims.append(p.render(scale=0.35).to_pil().convert("RGB"))
+o=Image.new("RGB",(sum(i.width+20 for i in ims),max(i.height for i in ims)+20),"gray"); x=10
+for i in ims: o.paste(i,(x,10)); x+=i.width+20
+b=io.BytesIO(); o.quantize(16).save(b,"PNG"); print("SHEET:"+base64.b64encode(b.getvalue()).decode()); sys.stdout.flush(); os._exit(0)
