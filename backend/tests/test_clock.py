@@ -194,6 +194,67 @@ def test_admin_can_always_put_the_time_clock_right(at):
     assert do(c, "in").status_code == 200 and c.get("/api/tickets").status_code == 200
 
 
+@pytest.mark.clock_gate
+def test_you_fill_in_a_forgotten_clock_out_yourself(at):
+    c = setup_owner()
+    do(c, "in"); agent, sid = colleague(c)
+    at(8); do(agent, "in")
+    at(8, day=2)
+    f = agent.get("/api/clock/me").json()["fix"]
+    assert f["day"] == "2026-12-01" and f["end"] == "17:30" and f["break_start"] is None
+    fill = lambda **k: agent.post("/api/clock/me/fix", json={"id": f["id"], "end": "16:45", **k})  # noqa: E731
+    assert do(agent, "in").status_code == 409 and agent.get("/api/tickets").status_code == 403
+    assert fill(end="25:00").status_code == 422
+    assert fill(end="08:30").status_code == 400                   # before 09:00 is the next morning: 23.5 hours
+    assert c.post("/api/clock/me/fix", json={"id": f["id"], "end": "16:45"}).status_code == 409      # someone else's shift
+    assert fill().status_code == 200 and fill().status_code == 409
+    assert agent.get("/api/clock/me").json()["fix"] is None and do(agent, "in").status_code == 200
+    e = day(c, staff_id=sid).json()["entries"][0]
+    assert e["work"] == 7.75 * 3600 and e["corrected_by"] == "Chiel Test" and "filled in afterwards: 16:45" in e["events"][-1]["text"]
+    assert "Corrected by Chiel Test" in c.get("/api/clock/hours.csv", params={"start": "2026-12-01", "end": "2026-12-01"}).text
+
+
+def test_forgotten_during_a_break_and_after_midnight(at):
+    c = setup_owner()
+    at(17); do(c, "in"); at(20); do(c, "break_start")
+    at(6, day=2)                                                  # 13 hours later, the next day: not a clock-out at 7:00
+    f = c.get("/api/clock/me").json()["fix"]
+    assert f["break_start"] and f["break_end"] == "21:30"
+    fill = lambda **k: c.post("/api/clock/me/fix", json={"id": f["id"], **k}).status_code  # noqa: E731
+    assert fill(end="00:30") == 400 and fill(end="21:15", break_end="21:30") == 400
+    assert fill(end="00:30", break_end="21:30") == 200
+    e = day(c).json()["entries"][0]
+    assert e["work"] == 6 * 3600 and e["break"] == 1800
+
+
+def test_a_night_shift_still_clocks_out(at):
+    c = setup_owner()
+    at(21); do(c, "in"); at(6, day=2)
+    assert do(c, "out").json()["state"] == "out" and day(c).json()["entries"][0]["work"] == 9 * 3600
+
+
+def test_forgotten_clock_out_with_a_badge_or_the_tag(at):
+    c = setup_owner()
+    agent, sid = colleague(c)
+    k, k2, tag = kiosk(device(c, "kiosk")), kiosk(device(c, "kiosk", "Other")), device(c, "tag")
+    c.post("/api/clock/badges", json={"staff_id": sid, "uid": "04A23B1C"})
+    tap = lambda: k.post("/api/clock/kiosk/scan", json={"uid": "04A23B1C"}).json()  # noqa: E731
+    at(8); tap(); at(8, day=2)
+    r = tap()
+    assert r["done"] == "fix" and r["name"] == "Chiel" and r["state"] == "out"
+    body = {"token": r["fix"]["token"], "end": "17:00"}
+    assert k2.post("/api/clock/kiosk/fix", json=body).status_code == 410          # only on the time clock with the badge
+    assert k.post("/api/clock/kiosk/fix", json={**body, "token": "x"}).status_code == 410
+    assert k.post("/api/clock/kiosk/fix", json={**body, "end": "08:00"}).status_code == 400
+    assert k.post("/api/clock/kiosk/fix", json=body).json()["done"] == "in"
+    assert k.post("/api/clock/kiosk/fix", json=body).status_code == 409           # once
+    at(8, day=3)
+    r = agent.post("/api/clock/tap", json={"token": tag}).json()
+    assert r["done"] == "fix" and "token" not in r["fix"]
+    agent.post("/api/clock/me/fix", json={"id": r["fix"]["id"], "end": "16:00"})
+    assert agent.post("/api/clock/tap", json={"token": tag}).json()["done"] == "in"
+
+
 def test_reminders_to_clock_out(at):
     c = setup_owner()
     agent, _ = colleague(c)
@@ -234,13 +295,14 @@ def test_forgotten_clock_out_counts_for_nothing_until_corrected(at):
     at(8); do(c, "in")
     at(8, day=2)
     assert c.get("/api/clock/me").json()["state"] == "out"
-    assert do(c, "in").json()["state"] == "in"                    # the next morning simply starts a new day
+    assert do(c, "in").status_code == 409                         # first the end of yesterday
     r = day(c).json()
     assert r["entries"][0]["missing"] and r["people"][0]["work"] == 0 and r["people"][0]["missing"] == 1
     eid = r["entries"][0]["id"]
     fix = {"start": "2026-12-01T09:00:00+01:00", "end": "2026-12-01T17:00:00+01:00", "breaks": [{"start": "2026-12-01T12:00:00+01:00", "end": "2026-12-01T12:30:00+01:00"}]}
     e = c.put(f"/api/clock/entries/{eid}", json=fix).json()
     assert e["work"] == 7.5 * 3600 and not e["missing"] and e["corrected"] and "Corrected" in e["events"][-1]["text"]
+    assert e["corrected_by"] == "Yannick Gijbels" and do(c, "in").status_code == 200
     assert c.get("/api/clock/me").json()["state"] == "in"
 
 

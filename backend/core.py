@@ -130,7 +130,7 @@ async def staff_from_session(raw: str) -> dict:
 # Nobody works in Noxdock, or looks something up in it, without being clocked in. Always open: signing in and out, and
 # clocking in itself. Admins can also always open the time clock's own pages (hours, corrections, badges, settings):
 # if clocking in ever doesn't work anymore, that is where it is put right.
-_CLOCK_FREE = re.compile(r"^/api/(auth/.+|clock/(me|tap))$")
+_CLOCK_FREE = re.compile(r"^/api/(auth/.+|clock/(me|me/fix|tap))$")
 _CLOCK_ADMIN = re.compile(r"^/api/(clock/.+|staff|avatar/[^/]+)$")
 
 

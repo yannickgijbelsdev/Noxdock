@@ -23,8 +23,8 @@ export function useUsbReader(on, onBadge) {
     let last = 0;
     const key = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const now = Date.now();
-      if (now - last > 400) buf = '';            // a reader types fast; a person's stray key is dropped
+      const now = e.timeStamp;                   // when the key was pressed: a busy page may handle it later
+      if (now - last > 800) buf = '';            // a reader types fast; a person's stray key is dropped
       last = now;
       if (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Tab') {
         if (buf.length >= 6) { e.preventDefault(); e.stopPropagation(); cb.current(buf); }

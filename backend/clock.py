@@ -13,8 +13,9 @@ with a USB reader, with the tablet's own NFC, or both. Everything stays behind t
 Noxdock itself only opens for who is clocked in (core.current_staff asks clocked_in here; a break counts as clocked in).
 
 An entry is one stretch of work with its breaks. It counts on the (Brussels) day it started. Someone who forgets to
-clock out doesn't get a 20-hour day: after MAX_HOURS the entry is closed as "missing" and counts for nothing until an
-admin fills in the end. Entries are never really deleted, and every correction is kept on the entry and in the audit log.
+clock out doesn't get a 20-hour day: the next day (or after MAX_HOURS) the entry is closed as "missing" and counts for
+nothing until the end is filled in. They do that themselves, and only then can they clock in again: in Noxdock, on their
+phone, or on the time clock right after holding their badge. Entries are never really deleted, and every correction is kept on the entry and in the audit log.
 """
 import asyncio
 import csv
@@ -35,6 +36,7 @@ import core as C
 router = APIRouter(prefix="/api/clock", tags=["clock"])
 BRUSSELS = ZoneInfo("Europe/Brussels")
 MAX_HOURS = 16              # open longer than this: forgotten to clock out
+NEXT_DAY_HOURS = 12         # … or longer than this and started on an earlier day (a normal night shift is shorter)
 DOUBLE_TAP = 30             # seconds in which a second tap of the same person does nothing
 MAX_RANGE = 370             # days in one overview
 UNKNOWN_LIMIT = 20          # unknown badges per device per 5 minutes
@@ -83,7 +85,7 @@ def seconds(e: dict, at: Optional[datetime] = None) -> dict:
 def view(e: dict) -> dict:
     s = seconds(e)
     return {**{k: e.get(k) for k in ("id", "staff_id", "staff_name", "start", "end", "note", "place")}, "breaks": e.get("breaks") or [],
-            "open": bool(e.get("open")), "missing": bool(e.get("missing")), "corrected": bool(e.get("corrected")),
+            "open": bool(e.get("open")), "missing": bool(e.get("missing")), "corrected": bool(e.get("corrected")), "corrected_by": e.get("corrected_by"),
             "via": e.get("via"), "day": _day(e["start"]), "work": s["work"], "break": s["break"], "events": e.get("events") or []}
 
 
@@ -92,9 +94,16 @@ def _event(by: str, text: str, via: str = "", place: str = "") -> dict:
     return {"at": C.iso(_now()), "by": by, "text": text, "via": via, "place": place}
 
 
+def _limit() -> str:
+    """An open entry that started before this is a forgotten clock-out."""
+    now = _now()
+    midnight = _dt(_midnight(now.astimezone(BRUSSELS).date()))
+    return C.iso(max(now - timedelta(hours=MAX_HOURS), min(now - timedelta(hours=NEXT_DAY_HOURS), midnight)))
+
+
 async def _settle(q: dict):
     """Entries that are open for too long: someone forgot to clock out."""
-    limit = C.iso(_now() - timedelta(hours=MAX_HOURS))
+    limit = _limit()
     await C.db().clock_entries.update_many({**q, "open": True, "start": {"$lt": limit}},
                                            {"$set": {"open": False, "missing": True}, "$push": {"events": _event("Noxdock", "No clock-out: the end is missing")}})
 
@@ -106,7 +115,7 @@ async def current(staff_id: str) -> Optional[dict]:
 
 async def clocked_in(staff_id: str) -> bool:
     """Asked on every staff request, so it only reads: an entry that is open for too long doesn't count anymore."""
-    limit = C.iso(_now() - timedelta(hours=MAX_HOURS))
+    limit = _limit()
     return await C.db().clock_entries.find_one({"staff_id": staff_id, "open": True, "start": {"$gte": limit}}, {"_id": 1}) is not None
 
 
@@ -147,6 +156,11 @@ async def clock(staff: dict, action: str, via: str, place: str = "") -> dict:
             raise HTTPException(409, {"in": "You are already clocked in", "out": "You are not clocked in",
                                       "break_start": "Clock in first" if state == "out" else "You are already on a break",
                                       "break_end": "You are not on a break"}[action])
+        forgot = await missing(staff["id"]) if action == "in" else None
+        if forgot:                               # first the end of the previous shift
+            if via == "web":
+                raise HTTPException(409, "First fill in when you stopped last time")
+            return {"done": "fix", "state": "out", "fix": await fix_view(forgot)}
         text = {"in": "Clocked in", "out": "Clocked out", "break_start": "Break started", "break_end": "Back from break"}[action]
         ev = _event(staff["name"], text, via, place)
         if action == "in":
@@ -164,6 +178,70 @@ async def clock(staff: dict, action: str, via: str, place: str = "") -> dict:
             await d.update_one({"id": e["id"]}, {"$set": upd, "$push": {"events": ev}})
     await _changed(staff["id"])
     return {"done": action, "state": state_of(await current(staff["id"])), "at": now}
+
+
+# ── a forgotten clock-out, filled in by the colleague ─────────────────────
+async def missing(staff_id: str) -> Optional[dict]:
+    return await C.db().clock_entries.find_one({"staff_id": staff_id, "missing": True, "deleted": {"$ne": True}}, {"_id": 0}, sort=[("start", 1)])
+
+
+def _open_break(e: dict) -> Optional[str]:
+    b = (e.get("breaks") or [{}])[-1]
+    return b["start"] if b.get("start") and not b.get("end") else None
+
+
+def _hm(value: str) -> str:
+    return _dt(value).astimezone(BRUSSELS).strftime("%H:%M")
+
+
+async def fix_view(e: dict) -> dict:
+    """What to ask, with a first guess: the usual end of the day, and half an hour of break."""
+    usual, br = (await reminders())["end"], _open_break(e)
+    after = br or e["start"]
+    return {"id": e["id"], "day": _day(e["start"]), "start": e["start"], "break_start": br,
+            "end": usual if usual > _hm(after) else _hm(C.iso(_dt(after) + timedelta(hours=1))),
+            "break_end": _hm(C.iso(_dt(br) + timedelta(minutes=30))) if br else None}
+
+
+def _after(ref: str, hm: str) -> str:
+    """The first moment after ref that the clock in Brussels shows this time: 01:30 after an evening shift is the next day."""
+    h, m = map(int, hm.split(":"))
+    start = _dt(ref).astimezone(BRUSSELS)
+    t = start.replace(hour=h, minute=m, second=0)
+    if t <= start:
+        t += timedelta(days=1)
+    return C.iso(t.astimezone(timezone.utc))
+
+
+HM = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class FixIn(BaseModel):
+    end: str = Field(pattern=HM)
+    break_end: Optional[str] = Field(None, pattern=HM)      # only when the shift stopped during a break
+
+
+async def fix(staff: dict, eid: str, body: FixIn, via: str, place: str = ""):
+    async with _lock:
+        old = await missing(staff["id"])
+        if not old or old["id"] != eid:
+            raise HTTPException(409, "This shift was already corrected")
+        breaks, br = [b for b in old.get("breaks") or [] if b.get("end")], _open_break(old)
+        if br:
+            if not body.break_end:
+                raise HTTPException(400, "Fill in when your break ended")
+            breaks.append({"start": br, "end": _after(br, body.break_end)})
+        end = _after(old["start"], body.end)
+        if breaks and end < breaks[-1]["end"]:
+            raise HTTPException(400, f"You can't have stopped before your break ended ({_hm(breaks[-1]['end'])})")
+        if _dt(end) - _dt(old["start"]) > timedelta(hours=MAX_HOURS):
+            raise HTTPException(400, f"That would be a shift of more than {MAX_HOURS} hours. You clocked in at {_hm(old['start'])}.")
+        new = await _checked(EntryIn(start=old["start"], end=end, breaks=breaks, note=old.get("note") or ""), staff["id"], old)
+        new["corrected_by"] = staff["name"]
+        await C.db().clock_entries.update_one({"id": eid}, {"$set": new, "$push": {"events": _event(
+            staff["name"], f"Clock-out filled in afterwards: {_hm(end)}", via, place)}})
+    await C.audit(staff, "clock.entry_filled_in", staff["name"], after=_span(new), via=via)
+    await _changed(staff["id"])
 
 
 async def _entries(start: date, end: date, staff_id: str = "") -> List[dict]:
@@ -266,8 +344,8 @@ async def me(request: Request):
     week = await _entries(monday, today, staff["id"])
     # an entry that is still running can have started yesterday
     running = view(e) if e else None
-    r = await reminders()
-    return {"state": state_of(e), "entry": running, "remind": {"due": due(e, r), "every": r["every"]}, "today": sum(x["work"] for x in week if x["day"] == today.isoformat()),
+    r, forgot = await reminders(), None if e else await missing(staff["id"])
+    return {"state": state_of(e), "fix": await fix_view(forgot) if forgot else None, "entry": running, "remind": {"due": due(e, r), "every": r["every"]}, "today": sum(x["work"] for x in week if x["day"] == today.isoformat()),
             "week": sum(x["work"] for x in week), "server_now": C.iso(_now()), "ways": await ways()}
 
 
@@ -278,6 +356,18 @@ async def me_clock(body: ActionIn, request: Request):
         raise HTTPException(400, "Unknown action")
     await _allowed("web")
     return await clock(staff, body.action, "web")
+
+
+class MyFixIn(FixIn):
+    id: str = Field(max_length=40)
+
+
+@router.post("/me/fix")
+async def me_fix(body: MyFixIn, request: Request):
+    """Forgotten to clock out: when did you stop? Needed before clocking in again, whichever way you clock."""
+    staff = await C.current_staff(request)
+    await fix(staff, body.id, body, "web")
+    return {"ok": True}
 
 
 class TapIn(BaseModel):
@@ -347,9 +437,9 @@ async def hours_csv(request: Request, start: str, end: str, staff_id: str = ""):
     hm = lambda x: _dt(x).astimezone(BRUSSELS).strftime("%H:%M") if x else ""  # noqa: E731
     for e in rows:
         m = e["work"] // 60
-        remark = "Clock-out missing" if e["missing"] else "Still running" if e["open"] else "Corrected" if e["corrected"] else "Added by hand" if e["via"] == "admin" else ""
+        remark = "Clock-out missing" if e["missing"] else "Still running" if e["open"] else f"Corrected by {e['corrected_by']}" if e["corrected"] else "Added by hand" if e["via"] == "admin" else ""
         w.writerow([_cell(e["staff_name"]), e["day"], hm(e["start"]), hm(e["end"]), e["break"] // 60, f"{m // 60}:{m % 60:02d}",
-                    f"{e['work'] / 3600:.2f}".replace(".", ","), remark, _cell(e["note"])])
+                    f"{e['work'] / 3600:.2f}".replace(".", ","), _cell(remark), _cell(e["note"])])
     return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="noxdock-hours-{start}-{end}.csv"'})
 
@@ -441,7 +531,7 @@ async def change_entry(eid: str, body: EntryIn, request: Request):
     async with _lock:
         await _settle({"id": eid})
         old = await _entry(eid)
-        new = await _checked(body, old["staff_id"], old)
+        new = {**await _checked(body, old["staff_id"], old), "corrected_by": admin["name"]}
         await C.db().clock_entries.update_one({"id": eid}, {"$set": new, "$push": {"events": _event(
             admin["name"], f"Corrected: {_span(old)} → {_span(new)}", "admin")}})
     await C.audit(admin, "clock.entry_corrected", old["staff_name"], before=_span(old), after=_span(new), note=new["note"])
@@ -628,10 +718,37 @@ async def scan(body: ScanIn, request: Request):
     if not staff:
         raise HTTPException(403, "This badge is blocked")
     r = await clock(staff, "tap_break" if body.take_break else "tap", "badge", dev["name"])
+    return await _scanned(r, staff, b, dev)
+
+
+async def _scanned(r: dict, staff: dict, b: dict, dev: dict) -> dict:
+    if r["done"] == "fix":        # the badge was just here: this device may fill in that one shift, for a few minutes
+        r["fix"]["token"] = C.make_jwt({"typ": "clock_fix", "sub": staff["id"], "entry": r["fix"]["id"], "badge": b["id"], "dev": dev["id"]}, 3)
     now = C.iso(_now())
     await C.db().clock_badges.update_one({"id": b["id"]}, {"$set": {"last_used": now}})
     await C.db().clock_devices.update_one({"id": dev["id"]}, {"$set": {"last_used": now}})
     return {**r, "name": staff["name"].split(" ")[0], "today": await _today(staff["id"])}
+
+
+class KioskFixIn(FixIn):
+    token: str = Field(max_length=1000)
+
+
+@router.post("/kiosk/fix")
+async def kiosk_fix(body: KioskFixIn, request: Request):
+    """On the time clock, right after the badge: fill in when the previous shift ended, and clock in."""
+    dev = await _kiosk(request)
+    await _allowed("badge")
+    try:
+        t = C.read_jwt(body.token, "clock_fix")
+    except HTTPException:
+        t = {}
+    b = await C.db().clock_badges.find_one({"id": t.get("badge") or "", "staff_id": t.get("sub")}, {"_id": 0}) if t.get("dev") == dev["id"] else None
+    staff = await C.db().staff.find_one({"id": b["staff_id"], "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "email": 1}) if b else None
+    if not staff:
+        raise HTTPException(410, "That took too long. Hold your badge against the reader again")
+    await fix(staff, t["entry"], body, "badge", dev["name"])
+    return await _scanned(await clock(staff, "tap", "badge", dev["name"]), staff, b, dev)
 
 
 async def indexes():

@@ -7,6 +7,7 @@ import { card, softBtn, primary, field, Avatar, Empty, Pill } from '../component
 import { Switch } from '../components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
+import FixShift from '../components/FixShift';
 import { useConfirm } from '../components/ConfirmDialog';
 import { api, API, ago, clockChanged, errText } from '../lib/api';
 import { useLive } from '../lib/live';
@@ -83,6 +84,7 @@ function Hours({ admin, staff }) {
   const [data, setData] = useState(null);
   const [inNow, setInNow] = useState([]);
   const [edit, setEdit] = useState(null);
+  const [onlyCorrected, setOnlyCorrected] = useState(false);
   const load = useCallback(() => {
     if (start && end) api.get('/clock/hours', { params: { start, end, staff_id: who } }).then(({ data: d }) => setData(d)).catch((e) => toast.error(errText(e)));
     if (admin) api.get('/clock/now').then(({ data: d }) => setInNow(d.people)).catch(() => {});
@@ -93,8 +95,10 @@ function Hours({ admin, staff }) {
     if (!(await confirm({ title: 'Remove these hours?', description: `${e.staff_name}, ${dayName(e.day)}, ${clockTime(e.start)} – ${e.end ? clockTime(e.end) : '…'}. The removal is kept in the audit log.`, confirmLabel: 'Remove', destructive: true }))) return;
     try { await api.delete(`/clock/entries/${e.id}`); toast.success('Removed'); load(); } catch (err) { toast.error(errText(err)); }
   };
-  const rows = data?.entries || [];
-  const missing = rows.filter((e) => e.missing).length;
+  const all = data?.entries || [];
+  const corrected = all.filter((e) => e.corrected).length;
+  const rows = onlyCorrected ? all.filter((e) => e.corrected) : all;
+  const missing = all.filter((e) => e.missing).length;
   const total = (data?.people || []).reduce((n, p) => n + p.work, 0);
   return (
     <>
@@ -131,7 +135,7 @@ function Hours({ admin, staff }) {
         </div>
         {missing > 0 && (
           <p className="mb-4 rounded-2xl bg-amber-500/10 px-4 py-3 text-[13px] text-amber-800 flex items-center gap-2" data-testid="missing">
-            <AlertTriangle className="w-4 h-4 shrink-0" />{missing === 1 ? 'One clock-out is missing' : `${missing} clock-outs are missing`} and doesn't count yet. {admin ? 'Fill in when the work ended.' : 'Ask an admin to fill it in.'}
+            <AlertTriangle className="w-4 h-4 shrink-0" />{missing === 1 ? 'One clock-out is missing' : `${missing} clock-outs are missing`} and doesn't count yet. {admin ? 'Fill in when the work ended, or leave it: they have to do it themselves before they can clock in again.' : 'You fill it in before you clock in again.'}
           </p>
         )}
         {data && data.people.length > 0 && (
@@ -140,6 +144,9 @@ function Hours({ admin, staff }) {
             {data.people.map((p) => <StatTile key={p.staff_id} label={p.name} value={hm(p.work)} sub={`${p.days} day${p.days === 1 ? '' : 's'} · ${hm(p.break)} break`} tone={p.missing ? 'warn' : 'default'} onClick={admin ? () => setWho(who ? '' : p.staff_id) : undefined} />)}
           </div>
         )}
+        {(corrected > 0 || onlyCorrected) && (
+          <button type="button" aria-pressed={onlyCorrected} onClick={() => setOnlyCorrected(!onlyCorrected)} data-testid="only-corrected"
+            className={`h-8 px-3 mb-2 rounded-full text-[12.5px] ${onlyCorrected ? 'bg-violet-600 text-white' : 'bg-violet-500/12 text-violet-700'}`}>Corrected afterwards · {corrected}</button>)}
         {!data ? <div className="h-40 rounded-2xl clara-skel" /> : rows.length === 0 ? <Empty icon={Clock} title="No hours in this period" /> : (
           <ul className="divide-y divide-zinc-100" data-testid="hours-list">
             {rows.map((e) => (
@@ -149,7 +156,7 @@ function Hours({ admin, staff }) {
                 <span className="w-[120px] text-[13px] text-zinc-800 tabular-nums">{clockTime(e.start)} – {e.end ? clockTime(e.end) : e.missing ? '?' : 'now'}</span>
                 <span className="w-[90px] text-[12px] text-zinc-500 tabular-nums">{e.break ? `${hm(e.break)} break` : 'no break'}</span>
                 <span className="flex-1 min-w-[140px] flex flex-wrap items-center gap-1.5">
-                  {e.missing && <Pill tone="amber">Clock-out missing</Pill>}{e.open && <Pill tone="green">Running</Pill>}{e.corrected && <Pill>Corrected</Pill>}
+                  {e.missing && <Pill tone="amber">Clock-out missing</Pill>}{e.open && <Pill tone="green">Running</Pill>}{e.corrected && <Pill tone="violet">{e.corrected_by ? `Corrected by ${e.corrected_by}` : 'Corrected'}</Pill>}
                   <span className="text-[11.5px] text-zinc-400">{VIA[e.via]}{e.place ? ` · ${e.place}` : ''}</span>{e.note && <span className="text-[12px] text-zinc-500">{e.note}</span>}
                 </span>
                 <span className="text-[14px] font-semibold text-zinc-900 tabular-nums">{e.missing ? '–' : hm(e.work)}</span>
@@ -430,13 +437,18 @@ export function TapPage() {
   const [token] = useState(() => location.hash.slice(1));
   const sent = useRef(false);
   const [r, setR] = useState(null);
+  const tap = () => api.post('/clock/tap', { token }).then(({ data }) => setR({ ok: true, ...data })).catch((e) => setR({ ok: false, text: errText(e, 'No connection: you are not registered. Tap again.') }));
   useEffect(() => {
     if (!token || sent.current) return;
     sent.current = true;
     navigate('/clock/tap', { replace: true });
-    api.post('/clock/tap', { token }).then(({ data }) => setR({ ok: true, ...data })).catch((e) => setR({ ok: false, text: errText(e, 'No connection: you are not registered. Tap again.') }));
-  }, [token, navigate]);
+    tap();
+  }, [token, navigate]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!token) return <Navigate to="/clock" replace />;
+  if (r?.done === 'fix') return (
+    <div className="max-w-md mx-auto mt-6 rounded-[32px] bg-white clara-soft px-7 py-9 text-center">
+      <FixShift key={r.fix.id} fix={r.fix} save={async (body) => { await api.post('/clock/me/fix', { id: r.fix.id, ...body }); await tap(); }} />
+    </div>);
   const [title, sub] = r?.ok ? DONE[r.done] : [];
   const tone = !r ? 'bg-white clara-soft text-zinc-900' : !r.ok ? 'bg-red-500 text-white' : r.done === 'out' ? 'bg-zinc-900 text-white' : 'bg-emerald-500 text-white';
   return (

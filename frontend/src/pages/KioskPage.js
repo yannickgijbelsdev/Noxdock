@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errText } from '../lib/api';
 import { useNfcReader, useUsbReader } from '../lib/badgeReader';
 import { clockTime, hm, DONE } from '../lib/clock';
+import FixShift from '../components/FixShift';
 import { Check, Coffee, Contactless, LogIn, LogOut, X } from '../lib/icons';
 
 /*
@@ -27,6 +28,7 @@ export default function KioskPage() {
   const [now, setNow] = useState(new Date());
   const [pause, setPause] = useState(false);
   const [result, setResult] = useState(null);     // {ok, title, sub, ...} shown for a few seconds
+  const [fix, setFix] = useState(null);           // forgot to clock out last time: first ask when they stopped
   const busy = useRef(false);
   const timer = useRef(null);
   const headers = { Authorization: `Kiosk ${token}` };
@@ -46,13 +48,28 @@ export default function KioskPage() {
     return () => { document.removeEventListener('visibilitychange', on); lock?.release?.(); };
   }, []);
 
+  const show = (data) => {
+    if (data.done === 'fix') { setResult(null); setFix(data); return; }
+    setFix(null); setResult({ ok: true, ...data });
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setResult(null), 4000);
+  };
+  useEffect(() => { if (!fix) return undefined; const t = setTimeout(() => setFix(null), 120000); return () => clearTimeout(t); }, [fix]);
+  const saveFix = async (body) => {
+    try { const { data } = await api.post('/clock/kiosk/fix', { token: fix.fix.token, ...body }, { headers, timeout: 10000 }); show(data); }
+    catch (e) {
+      if (![409, 410].includes(e.response?.status)) throw e;          // a wrong time: stays on the screen
+      setFix(null); setResult({ ok: false, title: errText(e) });
+      clearTimeout(timer.current); timer.current = setTimeout(() => setResult(null), 4000);
+    }
+  };
   const scan = async (uid) => {
     if (busy.current) return;
     busy.current = true;
     try {
       const { data } = await api.post('/clock/kiosk/scan', { uid, take_break: pause }, { headers, timeout: 10000 });
-      setResult({ ok: true, ...data });
-    } catch (e) { setResult({ ok: false, title: errText(e, 'No connection: you are not registered. Try again.') }); }
+      show(data);
+    } catch (e) { setFix(null); setResult({ ok: false, title: errText(e, 'No connection: you are not registered. Try again.') }); }
     finally {
       busy.current = false;
       setPause(false);
@@ -72,7 +89,7 @@ export default function KioskPage() {
   return (
     <div className="min-h-[100dvh] clara-canvas-bg flex flex-col select-none" data-testid="kiosk">
       <header className="flex items-center justify-between px-8 pt-7">
-        <img src="/brand/noxdock.png" alt="Noxdock" className="h-6 w-auto object-contain" draggable="false" />
+        <img src="/brand/noxdock.png" alt="Noxdock" className="h-6 w-auto object-contain nx-logo" draggable="false" />
         <span className="text-[15px] font-medium text-zinc-500">{dev?.name}</span>
       </header>
       <main className="flex-1 flex flex-col items-center justify-center text-center px-6 py-8 gap-8">
@@ -81,6 +98,12 @@ export default function KioskPage() {
           <p className="mt-3 text-[18px] text-zinc-500">{now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Brussels' })}</p>
         </div>
 
+        {fix ? (
+          <div className="w-full max-w-[600px] rounded-[32px] px-8 py-8 bg-white clara-soft" data-testid="kiosk-fix">
+            <FixShift key={fix.fix.id} fix={fix.fix} name={fix.name} big save={saveFix} />
+            <button type="button" className="mt-4 h-11 px-5 text-[15px] text-zinc-500" onClick={() => setFix(null)}>Cancel, don't clock in</button>
+          </div>
+        ) : <>
         <div className={`w-full max-w-[560px] rounded-[32px] px-8 py-9 transition-colors duration-200 ${result ? `${tone} text-white` : 'bg-white clara-soft text-zinc-900'}`} aria-live="polite" data-testid="kiosk-card">
           <Icon className={`w-14 h-14 mx-auto ${result ? 'text-white' : 'text-[#7380b6]'}`} />
           {result ? (
@@ -107,6 +130,7 @@ export default function KioskPage() {
           className={`h-14 px-8 rounded-full text-[17px] font-medium inline-flex items-center gap-2.5 disabled:opacity-40 ${pause ? 'bg-amber-500 text-white' : 'bg-white clara-soft text-zinc-700'}`}>
           <Coffee className="w-5 h-5" />{pause ? 'Cancel the break' : 'I’m taking a break'}
         </button>
+        </>}
       </main>
     </div>
   );
