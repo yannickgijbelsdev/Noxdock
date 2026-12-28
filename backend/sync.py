@@ -232,8 +232,12 @@ async def queue_bar(staff: dict) -> dict:
     """What the bar shows: your status and time in it, open tickets (waiting for a reply first), yours,
     chats waiting and calls ringing, and the colleagues who are on."""
     from realtime import hub
+    import clock
     p = C.presence_of(staff)
     d = C.db()
+    shift = await clock.current(staff["id"])
+    # the queue runs from clocking in, or from your last change of status during this shift
+    since = max(p.get("since") or "", shift["start"]) if shift else p.get("since")
     see_tickets, see_live = C.can(staff, "tickets"), C.can(staff, "live")
     tickets = await d.tickets.find({"status": {"$in": ACTIVE}}, TICKET_FIELDS).sort([("unread_staff", -1), ("updated_at", -1)]).to_list(30) if see_tickets else []
     colleagues = []
@@ -244,7 +248,7 @@ async def queue_bar(staff: dict) -> dict:
                            "avatar": f"/api/avatar/{s['id']}?v={s['avatar_hash']}" if s.get("avatar_file") and s.get("avatar_hash") else None,
                            "since": sp.get("since"), "connected": bool(hub.staff.get(s["id"]))})
     return {
-        "me": {"id": staff["id"], "name": staff.get("name", ""), "status": p["status"], "since": p.get("since"),
+        "me": {"id": staff["id"], "name": staff.get("name", ""), "status": p["status"], "since": since,
                "focus_until": p["focus"].get("until") if p["status"] == "focus" else None,
                "takes": [ch for ch in C.CHANNELS if C.takes(p, ch)]},
         "stats": {"open": await d.tickets.count_documents({"status": {"$in": ACTIVE}}) if see_tickets else 0,
@@ -272,7 +276,10 @@ async def queue_for_platform(body: QueueIn, request: Request):
     s = await staff_for(p["id"], body.email)
     if not s:
         return {"linked": False}
-    return {"linked": True, **await queue_bar(s)}
+    import clock
+    if not await clock.clocked_in(s["id"]):
+        return {"linked": True, "clocked_in": False}      # no "me": the platforms then show no bar
+    return {"linked": True, "clocked_in": True, **await queue_bar(s)}
 
 
 @router.get("/queue-bar")

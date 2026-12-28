@@ -1,5 +1,6 @@
 """The time clock: web, badge on a time clock device, tag on the wall, hours and corrections."""
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -9,7 +10,7 @@ import clock
 import core
 import server
 from fastapi.testclient import TestClient
-from test_noxdock import GW, setup_owner, sign_in, staff_client, staff_ws
+from test_noxdock import GW, _until, add_platform, setup_owner, sign_in, signed, staff_client, staff_ws
 
 
 @pytest.fixture
@@ -373,3 +374,60 @@ def test_two_taps_at_the_same_moment_open_one_entry():
     clock._lock = asyncio.Lock()
     asyncio.run(run())
     clock._lock = asyncio.Lock()
+
+
+@pytest.mark.clock_gate
+def test_the_support_queue_runs_only_while_you_are_clocked_in(at):
+    from realtime import hub
+    import tickets
+    c = setup_owner()
+    do(c, "in")
+    secret = add_platform(c)
+    agent, sid = colleague(c)
+    c.patch(f"/api/staff/{sid}", json={"links": {"clara": "chiel@koodh.com"}})
+    asyncio.run(core.db().staff.update_one({"id": sid}, {"$set": {"presence": {"status": "online", "since": "2026-11-20T08:00:00+00:00"}}}))
+    body = json.dumps({"email": "chiel@koodh.com"}).encode()
+    bar = lambda: signed(c, secret, "POST", "/api/integrations/queue", body=body).json()  # noqa: E731
+    assert bar() == {"linked": True, "clocked_in": False}              # not clocked in: no bar on Clara either
+
+    start = at(9)
+    do(agent, "in")
+    assert bar()["me"]["since"] == start == agent.get("/api/queue-bar").json()["me"]["since"]   # counts from clocking in, not from days ago
+    do(agent, "break_start")
+    assert bar()["me"]["status"] == "online"                           # a break is still clocked in
+
+    on = lambda m: next(s for s in m["staff"] if s["id"] == sid)["connected"]  # noqa: E731
+    with staff_ws(c) as boss:
+        with staff_ws(agent) as w:
+            w.receive_json()
+            _until(boss, "queue", where=on)                            # the others see you come ...
+            assert asyncio.run(tickets.pick_agent("clara")) is not None
+            at(17)
+            do(agent, "out")
+            assert sid not in hub.staff                                # ... nothing comes to you anymore ...
+            _until(boss, "queue", where=lambda m: not on(m))           # ... and they see you go
+    assert bar() == {"linked": True, "clocked_in": False}
+
+
+@pytest.mark.clock_gate
+def test_a_shift_that_is_open_too_long_leaves_the_queue(at):
+    from realtime import hub
+    c = setup_owner()
+    do(c, "in")
+
+    class Socket:
+        closed = None
+
+        async def send_text(self, _):
+            pass
+
+        async def close(self, code):
+            self.closed = code
+    ws, sid = Socket(), c.get("/api/auth/me").json()["staff"]["id"]
+    hub.staff[sid].add(ws)
+    at(12)
+    asyncio.run(clock.sweep())
+    assert ws.closed is None and sid in hub.staff
+    at(9, day=2)
+    asyncio.run(clock.sweep())
+    assert ws.closed == 4409 and sid not in hub.staff

@@ -20,6 +20,8 @@ phone, or on the time clock right after holding their badge. Entries are never r
 import asyncio
 import csv
 import io
+import logging
+import os
 import re
 import time
 from collections import defaultdict, deque
@@ -40,6 +42,7 @@ NEXT_DAY_HOURS = 12         # … or longer than this and started on an earlier 
 DOUBLE_TAP = 30             # seconds in which a second tap of the same person does nothing
 MAX_RANGE = 370             # days in one overview
 UNKNOWN_LIMIT = 20          # unknown badges per device per 5 minutes
+logger = logging.getLogger("noxdock.clock")
 _lock = asyncio.Lock()      # one change at a time: two quick taps can't open two entries (Noxdock runs as one process)
 _unknown: dict = defaultdict(deque)
 
@@ -133,6 +136,28 @@ async def _changed(staff_id: str):
             await hub.to_staff(s["id"], {"t": "clock.changed"})
     if not await clocked_in(staff_id):
         await hub.close_staff(staff_id)          # clocked out: no more live chats, calls and queue either
+
+
+async def sweep():
+    """A shift that is open for too long doesn't count anymore: that colleague leaves the queue too, without a tap."""
+    from realtime import hub
+    for sid in list(hub.staff):
+        if not await clocked_in(sid):
+            await hub.close_staff(sid)
+
+
+async def loop():
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await sweep()
+        except Exception:  # noqa: BLE001
+            logger.exception("clock loop")
+
+
+def start_loop():
+    if os.environ.get("NOXDOCK_CLOCK_LOOP", "1") != "0":
+        asyncio.get_event_loop().create_task(loop())
 
 
 async def clock(staff: dict, action: str, via: str, place: str = "") -> dict:

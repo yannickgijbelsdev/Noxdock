@@ -15,6 +15,7 @@ os.environ.setdefault("NOXDOCK_SETUP_TOKEN", "setup-token-for-tests")
 os.environ.setdefault("NOXDOCK_GATEWAY_SECRET", "gw-secret")
 os.environ["JWT_SECRET"] = "clara-secret-that-noxdock-must-ignore-" + "y" * 10
 os.environ["NOXDOCK_SYNC_LOOP"] = "0"
+os.environ["NOXDOCK_CLOCK_LOOP"] = "0"
 os.environ["NOXDOCK_MAIL_LOOP"] = "0"
 os.environ["NOXDOCK_AGENT_LOOP"] = "0"
 os.environ["NOXDOCK_ODOO_LOOP"] = "0"

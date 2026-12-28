@@ -136,6 +136,7 @@ async def indexes():
     # the Manager account is always an active owner
     await d.staff.update_one({"email": C.MANAGER_EMAIL}, {"$set": {"role": "owner", "disabled": False}})
     start_sync_loop()
+    clock_mod.start_loop()
     start_mail_loop()
     await agent_mod.on_startup()
     odoo_mod.start_loop()

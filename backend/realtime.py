@@ -71,11 +71,26 @@ class Hub:
         await self._send(self.staff.get(staff_id, set()), msg)
 
     async def close_staff(self, staff_id: str):
+        """Out of the queue right away, also when a connection is half dead and takes a while to really close."""
         for ws in list(self.staff.get(staff_id, set())):
+            await self.staff_left(staff_id, ws)
             try:
                 await ws.close(code=4409)
             except Exception:  # noqa: BLE001 — already closed
                 pass
+
+    async def staff_left(self, staff_id: str, ws):
+        """One connection less. After the last one this colleague gets nothing new and the others see that."""
+        socks = self.staff.get(staff_id)
+        if socks is None:                        # already gone
+            return
+        socks.discard(ws)
+        if not socks:
+            self.staff.pop(staff_id, None)
+            self.idle.discard(staff_id)
+            import team_calls
+            await team_calls.drop(self, staff_id)
+            await self.to_all_staff(await self.queue_snapshot())
 
     async def to_all_staff(self, msg: dict, only: Optional[list] = None):
         ids = [sid for sid, socks in list(self.staff.items()) if socks and (only is None or sid in only)]
@@ -370,9 +385,12 @@ async def staff_socket(ws: WebSocket):
         await ws.close(code=4409)
         return
     await ws.accept()
+    first = not hub.staff.get(staff["id"])
     hub.staff[staff["id"]].add(ws)
     try:
         await ws.send_text(json.dumps(for_staff(await hub.queue_snapshot(), staff), default=str))
+        if first:                                # the colleagues see right away that you are in the queue
+            await hub.to_all_staff(await hub.queue_snapshot(), only=[sid for sid in hub.staff if sid != staff["id"]])
         # what this colleague is in the middle of (after a reload)
         for chat in await C.db().chats.find({"agent_id": staff["id"], "status": "active"}, {"_id": 0}).to_list(20):
             await ws.send_text(json.dumps({"t": "chat.open", "chat": chat}, default=str))
@@ -390,13 +408,7 @@ async def staff_socket(ws: WebSocket):
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
-        hub.staff[staff["id"]].discard(ws)
-        if not hub.staff[staff["id"]]:
-            hub.staff.pop(staff["id"], None)
-            hub.idle.discard(staff["id"])
-            import team_calls
-            await team_calls.drop(hub, staff["id"])
-            await hub.to_all_staff(await hub.queue_snapshot())
+        await hub.staff_left(staff["id"], ws)
 
 
 async def _staff_message(ws: WebSocket, staff: dict, msg: dict):
