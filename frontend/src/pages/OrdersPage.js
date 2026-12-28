@@ -9,6 +9,7 @@ import { Switch } from '../components/ui/switch';
 import { useConfirm } from '../components/ConfirmDialog';
 import BrandMark from '../components/BrandMark';
 import TemplatePicker from '../components/TemplatePicker';
+import { FilePrint } from '../components/PrintButton';
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
@@ -142,7 +143,7 @@ function Detail({ id, onChanged }) {
               <Pill tone={st[1]}>{st[0]}</Pill>
               <Link to={`/customers/${o.customer_id}`} className="text-[12.5px] text-[#5f6ca3] hover:underline">{o.customer_name}</Link>
               <span className="text-[12.5px] text-zinc-500">· {o.quote_name} · {eur(o.amount)}</span>
-              {o.files.map((f) => <a key={f.id} href={`/api/customer-files/${f.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-emerald-500/12 text-emerald-800 text-[12px]"><Download className="w-3.5 h-3.5" />{f.name}</a>)}
+              {o.files.map((f) => <span key={f.id} className="inline-flex items-center"><a href={`/api/customer-files/${f.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-emerald-500/12 text-emerald-800 text-[12px]"><Download className="w-3.5 h-3.5" />{f.name}</a><FilePrint f={f} kind="customer-file" /></span>)}
               <a href={`https://koodh.odoo.com/odoo/sales/${o.quote_odoo_id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[12px] text-zinc-500 hover:text-zinc-800"><BrandMark brand="odoo" className="w-3.5 h-3.5" />Odoo</a>
             </div>
           </div>
@@ -206,7 +207,7 @@ function Detail({ id, onChanged }) {
               <li key={e.id} className={`rounded-2xl px-3.5 py-2.5 ${e.kind === 'log' ? 'bg-zinc-50 vdc-soft-panel' : ''}`}>
                 <p className="text-[11.5px] text-zinc-400">{e.by} · {when(e.at)}{e.minutes ? ` · ${hm(e.minutes)}` : ''}</p>
                 <p className={`text-[13px] whitespace-pre-wrap ${e.kind === 'log' ? 'text-zinc-800' : 'text-zinc-500'}`}>{e.text}</p>
-                {(e.files || []).length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{e.files.map((f) => <a key={f.id} href={`/api/files/${f.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-white text-[12px] text-zinc-700"><Paperclip className="w-3 h-3" />{f.name}</a>)}</div>}
+                {(e.files || []).length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{e.files.map((f) => <span key={f.id} className="inline-flex items-center"><a href={`/api/files/${f.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-white text-[12px] text-zinc-700"><Paperclip className="w-3 h-3" />{f.name}</a><FilePrint f={f} /></span>)}</div>}
               </li>
             ))}
           </ul>

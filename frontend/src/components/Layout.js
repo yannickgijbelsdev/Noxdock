@@ -6,7 +6,7 @@ import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
-  Package, Clock, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
+  Package, Clock, Printer, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -25,6 +25,7 @@ import { connect, disconnect, useQueue, useLive } from '../lib/live';
 import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
 import OrderBubble from './OrderBubble';
 import OdooBubble from './OdooBubble';
+import { PrintResults } from './PrintButton';
 
 /*
  * App shell — exactly VDC's (and Clara's): floating rail on the left, transparent top bar with the
@@ -42,6 +43,7 @@ const mainNav = [
   { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },
   { to: '/customers', page: 'customers', label: 'Customers', icon: withBrandBadge(AddressBook, 'odoo') },
   { to: '/billing', page: 'billing', label: 'Billing', icon: withBrandBadge(Receipt, 'odoo') },
+  { to: '/printers', label: 'Printers', icon: Printer },
   { to: '/announcements', page: 'announcements', label: 'Announcements', icon: Megaphone },
 ];
 const adminNav = [
@@ -275,6 +277,7 @@ export default function Layout() {
           <OdooBubble />
         </div>
       <TeamCallLayer />
+      <PrintResults />
         <input ref={photoInput} type="file" accept="image/*" className="hidden" data-testid="photo-input" onChange={async (e) => {
           const f = e.target.files?.[0]; e.target.value = '';
           if (!f) return;

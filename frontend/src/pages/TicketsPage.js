@@ -13,6 +13,7 @@ import { CategoryPill, NewTaskDialog, TaskRow } from './TasksPage';
 import AccountCard from '../components/AccountCard';
 import ContactCard from '../components/ContactCard';
 import TemplatePicker from '../components/TemplatePicker';
+import { FilePrint } from '../components/PrintButton';
 import {
   Search, Ticket, Plus, Send, Paperclip, NotePencil, ExternalLink, ShieldCheck, ShieldOff, Globe, User, Loader2, History, X, Phone, MessageCircle, Server, Mail,
 } from '../lib/icons';
@@ -112,11 +113,11 @@ export default function TicketsPage() {
 
 function FileChip({ f }) {
   return (
-    <a href={`${API}/api/files/${f.id}`} target="_blank" rel="noreferrer"
+    <span className="inline-flex items-center max-w-full"><a href={`${API}/api/files/${f.id}`} target="_blank" rel="noreferrer"
       className="inline-flex items-center gap-1.5 rounded-xl bg-black/5 px-2.5 py-1.5 text-[12px] hover:bg-black/10 max-w-full">
       {f.type?.startsWith('image/') ? <img src={`${API}/api/files/${f.id}`} alt="" className="w-10 h-10 rounded-lg object-cover" /> : <Paperclip className="w-3.5 h-3.5" />}
       <span className="truncate">{f.name}</span>
-    </a>
+    </a><FilePrint f={f} /></span>
   );
 }
 
