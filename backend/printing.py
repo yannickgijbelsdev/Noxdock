@@ -163,7 +163,7 @@ class StationIn(BaseModel):
 
 def _installer(token: str) -> str:
     """One .cmd to double-click: it puts the program next to its settings and starts its setup. Windows lines, plain ASCII."""
-    head = ("@echo off\nsetlocal\ntitle Noxdock Print\n"
+    head = ("@echo off\nsetlocal\ntitle Noxdock Print\nset \"PSModulePath=\"\n"        # started from PowerShell 7, that would break PowerShell 5
             f'set "NOXDOCK_PRINT_URL={C.PUBLIC_URL}"\nset "NOXDOCK_PRINT_TOKEN={token}"\nset "NOXDOCK_PRINT_SELF=%~f0"\n'
             'set "NOXDOCK_PRINT_DIR=%LOCALAPPDATA%\\NoxdockPrint"\nif not exist "%NOXDOCK_PRINT_DIR%" mkdir "%NOXDOCK_PRINT_DIR%"\n'
             "powershell -NoProfile -ExecutionPolicy RemoteSigned -Command \"$s = [IO.File]::ReadAllText($env:NOXDOCK_PRINT_SELF); "

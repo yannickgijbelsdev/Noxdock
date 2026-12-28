@@ -199,7 +199,7 @@ if ($Setup) {
         $code = Get-Code $_
         Write-Host '  That did not work.' -ForegroundColor Red
         if ($code -eq 410) { Write-Host '  This file is no longer valid. Download a new one in Noxdock (Printers).' }
-        elseif ($code -eq 403 -or $code -eq 0) { Write-Host '  Noxdock is not reachable from this PC. Connect it to both VPNs (KOODH NOXDOCK VPN and KOODH AUTH VPN) and run this file again.' }
+        elseif ($code -eq 403 -or $_.Exception -is [Net.WebException]) { Write-Host '  Noxdock is not reachable from this PC. Connect it to both VPNs (KOODH NOXDOCK VPN and KOODH AUTH VPN) and run this file again.' }
         Write-Host "  ($($_.Exception.Message))"
         exit 1
     }
