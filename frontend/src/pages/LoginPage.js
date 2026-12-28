@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../contexts/AuthContext';
 import { Input } from '../components/ui/input';
@@ -83,6 +83,7 @@ const Title = ({ children, sub }) => (
 
 export default function LoginPage() {
   const { staff, loading, setStaff } = useAuth();
+  const from = useLocation().state?.from || '';
   const [step, setStep] = useState('login');        // login | mfa | setup | first
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -98,7 +99,8 @@ export default function LoginPage() {
   useEffect(() => { api.get('/setup').then(({ data }) => data.needed && setStep('first')).catch(() => {}); }, []);
 
   if (loading) return <div className="min-h-screen clara-canvas-bg flex items-center justify-center"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>;
-  if (staff) return <Navigate to="/" replace />;
+  // someone who tapped the time clock tag while signed out still gets clocked in after signing in
+  if (staff) return <Navigate to={from.startsWith('/clock') ? from : '/'} replace />;
 
   const run = async (fn) => { setError(''); setBusy(true); try { await fn(); } catch (e) { setError(errText(e)); } finally { setBusy(false); } };
 

@@ -3,6 +3,12 @@
 // unchanged; each one renders the Phosphor equivalent.
 import React from 'react';
 import { ChatCircleDots as PhChatCircleDots } from '@phosphor-icons/react/dist/csr/ChatCircleDots';
+import { Coffee as PhCoffeeX } from '@phosphor-icons/react/dist/csr/Coffee';
+import { SignIn as PhSignInX } from '@phosphor-icons/react/dist/csr/SignIn';
+import { ContactlessPayment as PhContactlessX } from '@phosphor-icons/react/dist/csr/ContactlessPayment';
+import { IdentificationBadge as PhIdBadgeX } from '@phosphor-icons/react/dist/csr/IdentificationBadge';
+import { DeviceTablet as PhTabletX } from '@phosphor-icons/react/dist/csr/DeviceTablet';
+import { DeviceMobile as PhMobileX } from '@phosphor-icons/react/dist/csr/DeviceMobile';
 import { Ticket as PhTicket } from '@phosphor-icons/react/dist/csr/Ticket';
 import { PhoneIncoming as PhPhoneIncoming } from '@phosphor-icons/react/dist/csr/PhoneIncoming';
 import { PhoneDisconnect as PhPhoneDisconnect } from '@phosphor-icons/react/dist/csr/PhoneDisconnect';
@@ -306,3 +312,9 @@ export const FlowIcon = wrap(PhTreeStructureX, 'FlowIcon');
 export const Package = wrap(PhPackageX, 'Package');
 export const Truck = wrap(PhTruckX, 'Truck');
 export const ClipboardText = wrap(PhClipboardTextX, 'ClipboardText');
+export const Coffee = wrap(PhCoffeeX, 'Coffee');
+export const LogIn = wrap(PhSignInX, 'LogIn');
+export const Contactless = wrap(PhContactlessX, 'Contactless');
+export const IdBadge = wrap(PhIdBadgeX, 'IdBadge');
+export const Tablet = wrap(PhTabletX, 'Tablet');
+export const Smartphone = wrap(PhMobileX, 'Smartphone');

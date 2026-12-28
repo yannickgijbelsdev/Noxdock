@@ -51,3 +51,15 @@ Each platform gets a secret in Noxdock → Platforms (`NOXDOCK_SECRET` on the pl
 Every customer is a private (`private`) or a business (`business`) customer — Noxdock refuses to save one without it.
 In Odoo this is a contact tag, **Particulier** or **Zakelijk**; Noxdock makes both tags when they are missing, puts
 exactly one on the customer's contact (and on people made under it), and reads it back when it syncs from Odoo.
+
+## Time clock
+
+`/clock`: clock in and out, breaks, hours (CSV) and corrections; every colleague can use it and sees their own hours, admins see everyone's.
+An admin chooses the ways to clock in under *NFC and settings*:
+
+* **Own phone** — an NFC tag on the wall with the link `/clock/tap#<token>`; the phone must be signed in to Noxdock.
+* **Badge** — a tablet or PC that shows `/kiosk` (opened once with its own link). It reads badges with a USB reader that types the
+  number, or with the tablet's own NFC (Web NFC: only Chrome on Android, NTAG badges).
+* **Buttons** on the page itself.
+
+All of it stays behind the VPNs, so phones and time clock devices must be in them too.

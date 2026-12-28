@@ -38,6 +38,7 @@ import detect as detect_mod
 import orders as orders_mod
 import templates as templates_mod
 import xink as xink_mod
+import clock as clock_mod
 from tickets import router as tickets_router
 from widget import router as widget_router
 
@@ -75,7 +76,7 @@ async def gate(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_credentials=False,
                    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
-for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, accounts_mod.router, contacts_mod.router, detect_mod.router, orders_mod.router, templates_mod.router, xink_mod.router, flows_mod.router, tickets_router, integrations_router, widget_router, extras_router):
+for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, accounts_mod.router, contacts_mod.router, detect_mod.router, orders_mod.router, templates_mod.router, xink_mod.router, flows_mod.router, clock_mod.router, tickets_router, integrations_router, widget_router, extras_router):
     app.include_router(r)
 
 
@@ -123,6 +124,7 @@ async def indexes():
         await d.file_chunks.create_index([("file_id", 1), ("n", 1)])
         await d.grants.create_index("id", unique=True)
         await d.audit.create_index([("at", -1)])
+        await clock_mod.indexes()
     except Exception as e:  # noqa: BLE001
         logging.getLogger("noxdock").warning(f"indexes: {e}")
     # chats/calls that were ringing when the server restarted: nobody can answer them anymore

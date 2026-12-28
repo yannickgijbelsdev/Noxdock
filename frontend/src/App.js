@@ -21,12 +21,14 @@ import './App.css';
 import OrdersPage from './pages/OrdersPage';
 import ManagerSettingsPage from './pages/ManagerSettingsPage';
 import VpnCheck from './components/VpnCheck';
+import ClockPage, { TapPage } from './pages/ClockPage';
+import KioskPage from './pages/KioskPage';
 
 function Protected({ admin = false }) {
   const { staff, loading } = useAuth();
   const location = useLocation();
   if (loading) return <div className="min-h-screen clara-canvas-bg flex items-center justify-center"><Loader2 className="w-5 h-5 animate-spin text-zinc-400" /></div>;
-  if (!staff) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!staff) return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
   return <Layout />;
 }
 
@@ -49,6 +51,8 @@ function PageOnly({ page, children }) {
 export default function App() {
   // The customer widget runs inside Clara / Campaigns / VDC (iframe) and needs no staff session.
   if (window.location.pathname.startsWith('/widget')) return <WidgetPage />;
+  // A time clock (tablet or PC with a badge reader) has a token of its own and no staff session either.
+  if (window.location.pathname === '/kiosk') return <KioskPage />;
   return (
     <AuthProvider>
       <ConfirmProvider>
@@ -65,6 +69,8 @@ export default function App() {
               <Route path="/orders/:id" element={<PageOnly page="orders"><OrdersPage /></PageOnly>} />
               <Route path="/live" element={<PageOnly page="live"><LivePage /></PageOnly>} />
               <Route path="/tasks" element={<PageOnly page="tasks"><TasksPage /></PageOnly>} />
+              <Route path="/clock" element={<ClockPage />} />
+              <Route path="/clock/tap" element={<TapPage />} />
               <Route path="/vault" element={<PageOnly page="vault"><VaultPage /></PageOnly>} />
               <Route path="/agent" element={<PageOnly page="agent"><AgentPage /></PageOnly>} />
               <Route path="/customers" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
