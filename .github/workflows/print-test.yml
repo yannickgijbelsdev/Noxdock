@@ -1,0 +1,23 @@
+name: print test
+on: {push: {branches: [tmp-print-windows-test]}}
+permissions: {contents: read}
+jobs:
+  t:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - run: pip install -q -r backend/requirements.txt mongomock_motor pytest tzdata
+      - shell: powershell
+        run: |
+          mkdir C:\out | Out-Null
+          Add-PrinterPort -Name 'C:\out\o.pdf'
+          Add-Printer -Name "Test $([char]0xE9) printer" -DriverName 'Microsoft Print To PDF' -PortName 'C:\out\o.pdf'
+          Get-Printer | Format-List Name, DriverName, PortName
+      - run: python e2e.py
+        env: {PYTHONIOENCODING: utf-8}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: out, path: 'C:\out\*.pdf'}
