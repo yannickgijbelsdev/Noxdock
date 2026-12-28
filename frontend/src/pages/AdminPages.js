@@ -120,7 +120,7 @@ export function StaffPage() {
         <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6">
           <DialogHeader>
             <DialogTitle className="font-display text-xl">{acc?.name} on the platforms</DialogTitle>
-            <DialogDescription className="text-zinc-500">The account {acc?.name?.split(' ')[0]} signs in with on each platform. Their status and focus follow them there, and dev mode is set from here.</DialogDescription>
+            <DialogDescription className="text-zinc-500">The account {acc?.name?.split(' ')[0]} signs in with on each platform. Admins of a whole platform can only sign in there through Noxdock. Their status and focus follow them, and dev mode is set from here.</DialogDescription>
           </DialogHeader>
           {acc && (
             <form className="space-y-3 mt-2" onSubmit={async (e) => {
@@ -129,7 +129,7 @@ export function StaffPage() {
               await patch(acc.id, { links, dev_mode: !!acc.dev_mode, calendar_email: acc.calendar_email || '', calendar_off: !!acc.calendar_off }, 'Saved — the platforms are updated');
               setAcc(null);
             }}>
-              {['clara', 'campaigns', 'vdc'].map((pid) => (
+              {['clara', 'campaigns', 'frames', 'vdc'].map((pid) => (
                 <label key={pid} className="block">
                   <span className="flex items-center justify-between text-[12px] font-medium text-zinc-500 mb-1 px-1">
                     {PLATFORM_LABEL[pid]}
@@ -253,10 +253,10 @@ export function PlatformsPage() {
     if (!(await confirm({ title: `New secret for ${p.name}?`, description: `${p.name} stops reaching Noxdock until you put the new secret in its settings (NOXDOCK_SECRET).`, confirmLabel: 'Make new secret', destructive: true }))) return;
     try { const { data } = await api.post(`/platforms/${p.id}/rotate`); setSecret({ value: data.secret, title: `New secret for ${p.name}` }); load(); } catch (e) { toast.error(errText(e)); }
   };
-  const presets = { clara: ['Clara', 'https://clr.koodh.com'], campaigns: ['Clara Campaigns', 'https://campaigns.koodh.com'], vdc: ['Koodh VDC', 'https://vdc.koodh.com'] };
+  const presets = { clara: ['Clara', 'https://clr.koodh.com'], campaigns: ['Clara Campaigns', 'https://campaigns.koodh.com'], frames: ['Clara Frames', 'https://frames.koodh.com'], vdc: ['Koodh VDC', 'https://vdc.koodh.com'] };
   return (
     <div data-testid="platforms-page">
-      <PageHeader title="Platforms" subtitle="Clara, Clara Campaigns and VDC connect to Noxdock with a secret of their own." />
+      <PageHeader title="Platforms" subtitle="Clara, Clara Campaigns, Clara Frames and VDC connect to Noxdock with a secret of their own." />
       <div className="grid lg:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start">
         <div className={card}>
           {!rows ? <div className="h-32 rounded-2xl clara-skel" /> : rows.length === 0 ? <Empty icon={Plug} title="Nothing connected yet" text="Connect Clara first; the secret goes into Clara's settings." /> : (

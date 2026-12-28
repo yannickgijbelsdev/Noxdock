@@ -4,6 +4,14 @@ import axios from 'axios';
 export const API = process.env.REACT_APP_BACKEND_URL || '';
 export const api = axios.create({ baseURL: `${API}/api`, withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
 
+// Clocked out in the meantime (by badge, or forgotten): the gate in ClockGate.js takes over the screen.
+export const CLOCK_EVENT = 'noxdock:clock';
+export const clockChanged = () => window.dispatchEvent(new Event(CLOCK_EVENT));
+api.interceptors.response.use(undefined, (e) => {
+  if (e.response?.headers?.['x-noxdock-clock'] === 'out') clockChanged();
+  return Promise.reject(e);
+});
+
 export function errText(e, fallback = 'Something went wrong') {
   const d = e?.response?.data?.detail;
   if (typeof d === 'string') return d;
@@ -11,7 +19,7 @@ export function errText(e, fallback = 'Something went wrong') {
   return fallback;
 }
 
-export const PLATFORM_LABEL = { clara: 'Clara', campaigns: 'Clara Campaigns', vdc: 'VDC' };
+export const PLATFORM_LABEL = { clara: 'Clara', campaigns: 'Clara Campaigns', frames: 'Clara Frames', vdc: 'VDC' };
 export const STATUS_LABEL = { open: 'Open', in_progress: 'In progress', waiting: 'Waiting on customer', solved: 'Solved', closed: 'Closed' };
 export const STATUS_TONE = {
   open: 'bg-[#7380b6]/10 text-[#4f5c95]', in_progress: 'bg-sky-500/10 text-sky-700', waiting: 'bg-amber-500/10 text-amber-800',

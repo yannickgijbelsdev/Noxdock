@@ -1,6 +1,6 @@
 """Your Noxdock account on every platform: status (with focus) and dev mode follow you everywhere.
 
-Noxdock is the source. Each colleague can be linked to an account on Clara, Clara Campaigns and VDC
+Noxdock is the source. Each colleague can be linked to an account on Clara, Clara Campaigns, Clara Frames and VDC
 (staff.links = {platform: email}). Noxdock pushes to each platform:
 
     POST {base_url}/api/noxdock/sync
@@ -9,6 +9,10 @@ Noxdock is the source. Each colleague can be linked to an account on Clara, Clar
 
 — whenever a status, link or dev-mode setting changes, and every 10 minutes for everyone (full=true:
 linked accounts that are not in the list are no longer linked).
+
+The full round also asks, with "lookup": [emails], which colleagues without a link have an ADMIN account there with
+the same address. The platform answers "found": [emails] and Noxdock links them: such accounts can only sign in
+through Noxdock, so nobody has to be linked by hand first. A link an admin took away (links_off) is not made again.
 
 When a linked person changes their status on a platform, the platform tells Noxdock with a signed
 POST /api/integrations/presence; Noxdock stores it and passes it on to the other platforms.
@@ -47,8 +51,8 @@ def entry(s: dict, pid: str) -> dict:
             "avatar_hash": s.get("avatar_hash") if s.get("avatar_file") else None}
 
 
-async def _post(p: dict, payload: dict) -> Optional[str]:
-    """Send one sync to one platform. Returns an error text, or None when it worked."""
+async def _post(p: dict, payload: dict, answer: Optional[dict] = None) -> Optional[str]:
+    """Send one sync to one platform. Returns an error text, or None when it worked (answer gets what it said)."""
     from integrations import sign
     # Server-to-server address: SYNC_URL_<PLATFORM> (e.g. SYNC_URL_VDC=http://vdc-backend:8001 — a container on the
     # same Docker host, for platforms behind the VPN/Cloudflare Access), else the platform's public web address.
@@ -65,6 +69,11 @@ async def _post(p: dict, payload: dict) -> Optional[str]:
         err = None if r.status_code == 200 else (
             "The platform doesn't know Noxdock yet (NOXDOCK_URL/NOXDOCK_SECRET not set)" if r.status_code in (404, 503)
             else "The platform did not accept the signature — check the secret" if r.status_code == 401 else f"HTTP {r.status_code}")
+        if err is None and answer is not None:
+            try:
+                answer.update(r.json())
+            except ValueError:
+                pass
     except httpx.HTTPError as e:
         err = f"Not reachable ({type(e).__name__})"
     await C.db().platforms.update_one({"id": p["id"]}, {"$set": {"last_sync_at": C.iso(), "last_sync_error": err}})
@@ -84,8 +93,37 @@ async def push(staff_ids: Optional[list] = None, *, skip: str = "", removed: Opt
         rows += [{"email": e, "linked": False, "dev_mode": False} for pid, e in (removed or []) if pid == p["id"]]
         if not rows and not full:
             continue
-        out[p["id"]] = await _post(p, {"full": full, "staff": rows})
+        ask = lookup(staff, p["id"]) if full and staff_ids is None else []
+        answer: dict = {}
+        out[p["id"]] = await _post(p, {"full": full, "staff": rows, **({"lookup": ask} if ask else {})}, answer)
+        if ask:
+            await link_found(p["id"], ask, answer.get("found"))
     return out
+
+
+def lookup(staff: list, pid: str) -> list:
+    """The addresses to ask this platform about: colleagues who can sign in here and have no link there."""
+    from integrations import APP_LOGIN
+    if pid not in APP_LOGIN:
+        return []
+    return [s["email"].lower() for s in staff if s.get("email") and not s.get("disabled") and not (s.get("links") or {}).get(pid)
+            and pid not in (s.get("links_off") or [])]
+
+
+async def link_found(pid: str, asked: list, found) -> int:
+    """Link colleagues to the admin account with their own address. Only addresses we asked about."""
+    n = 0
+    for email in {str(e).strip().lower() for e in (found if isinstance(found, list) else [])} & set(asked):
+        if await C.db().staff.find_one({f"links.{pid}": email}, {"_id": 1}):
+            continue
+        s = await C.db().staff.find_one({"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}, "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1})
+        if not s:
+            continue
+        await C.db().staff.update_one({"id": s["id"]}, {"$set": {f"links.{pid}": email}})
+        await C.audit({"id": s["id"], "name": s.get("name")}, "staff.linked", email, platform=pid, how="same address")
+        push_later([s["id"]])
+        n += 1
+    return n
 
 
 def push_later(staff_ids: Optional[list] = None, **kw):

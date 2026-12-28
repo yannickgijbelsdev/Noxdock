@@ -16,6 +16,7 @@ import ProductPicker from '../components/ProductPicker';
 import ProductSearch from '../components/ProductSearch';
 import EnvironmentPicker from '../components/EnvironmentPicker';
 import TemplatePicker from '../components/TemplatePicker';
+import PrintButton, { FilePrint } from '../components/PrintButton';
 
 /* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
 export const eur = (n) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(n || 0);
@@ -628,10 +629,10 @@ const dt = (v) => (v ? new Date(v.includes('T') ? v : v.replace(' ', 'T') + 'Z')
 
 function FileChip({ f, signed }) {
   return (
-    <a href={`/api/customer-files/${f.id}`} target="_blank" rel="noopener noreferrer" data-testid={`qfile-${f.kind || 'att'}`}
+    <span className="inline-flex items-center"><a href={`/api/customer-files/${f.id}`} target="_blank" rel="noopener noreferrer" data-testid={`qfile-${f.kind || 'att'}`}
       className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12px] ${signed ? 'bg-emerald-500/12 text-emerald-800 hover:bg-emerald-500/20' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}>
       {signed ? <Download className="w-3.5 h-3.5" /> : <Paperclip className="w-3.5 h-3.5" />}<span className="max-w-[220px] truncate">{f.name}</span>
-    </a>
+    </a><FilePrint f={f} kind="customer-file" /></span>
   );
 }
 
@@ -939,6 +940,7 @@ function InvoiceDialog({ id, onClose }) {
         </div>
         <div className="shrink-0 px-6 py-4 flex justify-end gap-2 border-t border-zinc-100">
           <button type="button" className={softBtn} onClick={onClose}>Close</button>
+          <PrintButton kind="invoice" id={id} name={d?.number} disabled={!d} />
           <button type="button" className={primary} onClick={openPdf} disabled={pdfBusy || !d} data-testid="invoice-pdf"><Download className="w-4 h-4" />{pdfBusy ? 'Getting PDF…' : 'Open PDF'}</button>
         </div>
       </DialogContent>
@@ -1060,6 +1062,19 @@ export function QuoteDialog({ id, onClose, onChanged }) {
                     ))}
                   </ul></div>
               )}
+              {(d.deliveries || []).length > 0 && (
+                <div><p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Delivery slips</p>
+                  <ul className="rounded-2xl bg-zinc-50 vdc-soft-panel divide-y divide-zinc-100" data-testid="deliveries">
+                    {d.deliveries.map((x) => (
+                      <li key={x.odoo_id} className="pl-4 pr-2 py-1.5 flex items-center gap-3 text-[13px]">
+                        <span className="font-mono text-[12px] text-zinc-600">{x.name}</span><span className="flex-1 text-zinc-500">{x.date}</span>
+                        {x.done ? <Pill tone="green">Delivered</Pill> : <Pill tone="blue">Planned</Pill>}
+                        <a href={`/api/deliveries/${x.odoo_id}/pdf`} target="_blank" rel="noopener noreferrer" className="text-[12px] text-[#5f6ca3] hover:underline">Open PDF</a>
+                        <PrintButton small kind="delivery" id={x.odoo_id} name={x.name} />
+                      </li>
+                    ))}
+                  </ul></div>
+              )}
               {(d.files || []).length > 0 && (
                 <div><p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Files</p>
                   <div className="flex flex-wrap gap-1.5">{d.files.map((f) => <FileChip key={f.id} f={f} signed={f.kind === 'signed_pdf'} />)}</div></div>
@@ -1083,6 +1098,7 @@ export function QuoteDialog({ id, onClose, onChanged }) {
           {d && <span className="mr-auto"><QuoteActions q={d} onDone={() => { load(); onChanged?.(); }} /></span>}
           {d?.odoo_id && <a href={`https://koodh.odoo.com/odoo/sales/${d.odoo_id}`} target="_blank" rel="noopener noreferrer" className={softBtn}>Odoo<ExternalLink className="w-3.5 h-3.5" /></a>}
           <button type="button" className={softBtn} onClick={onClose}>Close</button>
+          <PrintButton kind="quote" id={id} name={d?.name} disabled={!d?.odoo_id} />
           <button type="button" className={primary} onClick={openPdf} disabled={pdfBusy || !d?.odoo_id} data-testid="quote-pdf"><Download className="w-4 h-4" />{pdfBusy ? 'Getting PDF…' : 'Open PDF'}</button>
         </div>
         <InvoiceDialog id={inv} onClose={() => setInv(null)} />

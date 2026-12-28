@@ -287,7 +287,7 @@ def test_linked_accounts_get_status_and_dev_mode(monkeypatch):
     import sync
     sent = []
 
-    async def fake_post(p, payload):
+    async def fake_post(p, payload, answer=None):
         sent.append((p["id"], payload))
         return None
     monkeypatch.setattr(sync, "_post", fake_post)
@@ -490,7 +490,7 @@ def test_profile_photo_is_kept_in_noxdock_and_handed_to_linked_platforms(monkeyp
     from PIL import Image
     sent = []
 
-    async def fake_post(p, payload):
+    async def fake_post(p, payload, answer=None):
         sent.append((p["id"], payload))
         return None
     monkeypatch.setattr(sync, "_post", fake_post)
@@ -2294,3 +2294,55 @@ def test_signed_website_call_cannot_be_replayed_and_empty_secret_is_refused():
     asyncio_run(core.db().platforms.update_one({"id": "website"}, {"$set": {"secret": "not-a-fernet-token"}}))
     body2 = json.dumps({"name": "Mallory", "email": "m@x.be", "message": "Hallo", "lang": "nl"}).encode()
     assert signed(c, "", "POST", path, pid="website", body=body2).status_code == 401
+
+
+def test_sign_in_for_another_app_brings_you_back_to_your_page():
+    import jwt as _jwt
+    from integrations import safe_next
+    c = setup_owner()
+    secret = add_platform(c, "frames", "https://frames.koodh.com")
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    assert c.patch(f"/api/staff/{me['id']}", json={"links": {"frames": "yannick@koodh.com"}}).status_code == 200
+
+    def claims(**body):
+        r = c.post("/api/me/apps/frames/open", json=body).json()
+        assert r["url"].startswith("https://frames.koodh.com/api/noxdock/login?token=")
+        return _jwt.decode(r["url"].split("token=")[1], secret, algorithms=["HS256"], audience="noxdock-login", issuer="noxdock")
+    assert claims(next="/studio?x=1&y=2")["next"] == "/studio?x=1&y=2"
+    for bad in ("https://evil.test", "//evil.test", "/\\evil.test", "javascript:1", "/a b", "/", ""):
+        assert safe_next(bad) == "" and "next" not in claims(next=bad)
+    from fastapi.testclient import TestClient
+    assert TestClient(server.app, base_url="https://testserver").post("/api/me/apps/frames/open", json={}, headers={"X-Requested-With": "XMLHttpRequest"}).status_code in (401, 403)
+
+
+def test_colleague_is_linked_to_the_admin_account_with_the_same_address(monkeypatch):
+    import sync
+    asked, sent = [], []
+
+    async def fake_post(p, payload, answer=None):
+        sent.append((p["id"], payload))
+        if payload.get("lookup"):
+            asked.append((p["id"], payload["lookup"]))
+            answer["found"] = ["YANNICK@koodh.com", "someone.else@koodh.com"]      # only what was asked counts
+        return None
+    monkeypatch.setattr(sync, "_post", fake_post)
+    c = setup_owner()
+    add_platform(c)
+    asyncio_run(sync.push(full=True))
+    assert asked == [("clara", ["yannick@koodh.com"])]
+
+    def links():
+        me = c.get("/api/auth/me").json()
+        return me.get("staff", me)["links"]
+    assert links() == {"clara": "yannick@koodh.com"}
+    asyncio_run(sync.push(full=True))
+    assert len(asked) == 1                                                         # linked: nothing to ask
+    # taken away on purpose: not linked again by itself, until an admin does
+    me = c.get("/api/auth/me").json()
+    me = me.get("staff", me)
+    c.patch(f"/api/staff/{me['id']}", json={"links": {}})
+    asyncio_run(sync.push(full=True))
+    assert len(asked) == 1 and links() == {}
+    c.patch(f"/api/staff/{me['id']}", json={"links": {"clara": "yannick@koodh.com"}})
+    assert asyncio_run(server.C.db().staff.find_one({"id": me["id"]}))["links_off"] == []

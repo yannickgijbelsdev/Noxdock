@@ -47,3 +47,20 @@ def _fresh_odoo_field_cache():
     import odoo
     odoo._att_field.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _clocked_in(request, monkeypatch):
+    """Noxdock only opens for who is clocked in. Tests about something else count everyone as clocked in;
+    @pytest.mark.clock_gate tests the real check."""
+    if not request.node.get_closest_marker("clock_gate"):
+        import clock
+
+        async def yes(_staff_id):
+            return True
+        monkeypatch.setattr(clock, "clocked_in", yes)
+    yield
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "clock_gate: with the real check that you are clocked in")

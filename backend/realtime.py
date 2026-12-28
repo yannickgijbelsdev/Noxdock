@@ -70,6 +70,13 @@ class Hub:
     async def to_staff(self, staff_id: str, msg: dict):
         await self._send(self.staff.get(staff_id, set()), msg)
 
+    async def close_staff(self, staff_id: str):
+        for ws in list(self.staff.get(staff_id, set())):
+            try:
+                await ws.close(code=4409)
+            except Exception:  # noqa: BLE001 — already closed
+                pass
+
     async def to_all_staff(self, msg: dict, only: Optional[list] = None):
         ids = [sid for sid, socks in list(self.staff.items()) if socks and (only is None or sid in only)]
         if not ids:
@@ -357,6 +364,10 @@ async def staff_socket(ws: WebSocket):
         staff = await C.staff_from_session(ws.cookies.get(C.COOKIE, ""))
     except Exception:  # noqa: BLE001
         await ws.close(code=4401)
+        return
+    import clock
+    if not await clock.clocked_in(staff["id"]):
+        await ws.close(code=4409)
         return
     await ws.accept()
     hub.staff[staff["id"]].add(ws)

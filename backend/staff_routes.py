@@ -115,6 +115,9 @@ async def update_staff(staff_id: str, body: StaffUpdate, request: Request):
                 raise HTTPException(400, f"{email} is already linked to {other['name']}")
         removed = [(pid, e) for pid, e in (target.get("links") or {}).items() if links.get(pid) != e]
         upd["links"] = links
+        # taken away on purpose: the sync doesn't link the account with the same address again
+        off = (set(target.get("links_off") or []) | {pid for pid in (target.get("links") or {}) if pid not in links}) - set(links)
+        upd["links_off"] = sorted(off)
     if body.dev_mode is not None:
         upd["dev_mode"] = body.dev_mode
     if body.calendar_email is not None:

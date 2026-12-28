@@ -479,6 +479,19 @@ async def _sale_fields() -> set:
     return _order_fields["f"]
 
 
+async def _deliveries(ids: list) -> list:
+    """Delivery slips of an order (Odoo Inventory). An Odoo user without rights on Inventory just sees none."""
+    if not ids:
+        return []
+    try:
+        rows = await _call("stock.picking", "search_read", [[["id", "in", ids], ["state", "!=", "cancel"]]],
+                           {"fields": ["name", "state", "scheduled_date", "date_done"], "order": "id"})
+    except QuoteError as e:
+        logger.info("deliveries: %s", e)
+        return []
+    return [{"odoo_id": p["id"], "name": p.get("name") or "", "done": p.get("state") == "done", "date": (p.get("date_done") or p.get("scheduled_date") or "")[:10]} for p in rows]
+
+
 @router.get("/quotes/{qid}")
 async def quote_detail(qid: str, request: Request):
     """Everything on the quote — lines, VAT, totals, terms — read live from Odoo, plus what Noxdock keeps (approval, replies, files)."""
@@ -494,7 +507,7 @@ async def quote_detail(qid: str, request: Request):
         have = await _sale_fields()
         want = [f for f in ("name", "state", "date_order", "validity_date", "amount_untaxed", "amount_tax", "amount_total", "client_order_ref",
                             "note", "payment_term_id", "user_id", "signed_by", "signed_on", "invoice_ids", "is_subscription", "plan_id",
-                            "next_invoice_date", "commitment_date") if f in have]
+                            "next_invoice_date", "commitment_date", "picking_ids") if f in have]
         o = ((await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": want})) or [{}])[0]
         lines = await _call("sale.order.line", "search_read", [[["order_id", "=", q["odoo_id"]]]],
                             {"fields": ["name", "product_id", "product_uom_qty", "price_unit", "discount", "price_subtotal", "price_total", "tax_id", "display_type"],
@@ -503,6 +516,7 @@ async def quote_detail(qid: str, request: Request):
         taxes = {x["id"]: x["name"] for x in (await _call("account.tax", "read", [tax_ids], {"fields": ["name"]}) if tax_ids else [])}
         inv_ids = o.get("invoice_ids") or []
         invs = await C.db().invoices.find({"odoo_id": {"$in": inv_ids}}, {"_id": 0, "odoo_id": 1, "number": 1, "total": 1, "open": 1, "date": 1}).to_list(50) if inv_ids else []
+        deliveries = await _deliveries(o.get("picking_ids") or [])
     except QuoteError as e:
         out["error"] = str(e)
         return out
@@ -514,7 +528,7 @@ async def quote_detail(qid: str, request: Request):
         "note": html.unescape(re.sub(r"\s+", " ", note)).strip(), "payment_terms": name(o.get("payment_term_id")), "salesperson": name(o.get("user_id")),
         "signed_by": o.get("signed_by") or q.get("signed_by"), "signed_on": o.get("signed_on") or q.get("signed_on"),
         "subscription": bool(o.get("is_subscription")), "plan": name(o.get("plan_id")), "next_invoice": o.get("next_invoice_date") or "",
-        "invoices": invs,
+        "invoices": invs, "deliveries": deliveries,
         "lines": [{"kind": l.get("display_type") or "product", "name": l.get("name") or "", "product": name(l.get("product_id")),
                    "qty": l.get("product_uom_qty"), "price": l.get("price_unit"), "discount": l.get("discount") or 0,
                    "subtotal": l.get("price_subtotal"), "total": l.get("price_total"),
@@ -523,32 +537,54 @@ async def quote_detail(qid: str, request: Request):
     return out
 
 
-@router.get("/quotes/{qid}/pdf")
-async def quote_pdf(qid: str, request: Request):
-    """The quote PDF as Odoo renders it for the customer (via the portal link)."""
+async def _order_pdf(order_id: int, path: str, name: str, missing: str):
+    """A PDF from Odoo's customer portal, opened with the order's own access token."""
     import httpx
     from fastapi import Response
-    await C.require_page(request, "customers")
     try:
-        q = await _quote(qid)
-        if not q.get("odoo_id"):
-            raise HTTPException(404, "This quote isn't in Odoo")
         s = await _s()
-        o = ((await _call("sale.order", "read", [[q["odoo_id"]]], {"fields": ["access_token"]})) or [{}])[0]
+        o = ((await _call("sale.order", "read", [[order_id]], {"fields": ["access_token"]})) or [{}])[0]
         token = o.get("access_token")
         if not token:
             import secrets as _sec
             token = _sec.token_hex(16)
-            await _call("sale.order", "write", [[q["odoo_id"]], {"access_token": token}])
+            await _call("sale.order", "write", [[order_id], {"access_token": token}])
     except QuoteError as e:
         raise HTTPException(502, str(e))
-    url = f"{s['url'].rstrip('/')}/my/orders/{q['odoo_id']}?access_token={token}&report_type=pdf"
+    url = f"{s['url'].rstrip('/')}{path}?access_token={token}&report_type=pdf"
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         r = await client.get(url)
     if r.status_code == 200 and r.content[:4] == b"%PDF":
-        fname = re.sub(r"[^A-Za-z0-9._-]+", "_", q.get("name") or "quote") + ".pdf"
+        fname = re.sub(r"[^A-Za-z0-9._-]+", "_", name) + ".pdf"
         return Response(r.content, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{fname}"', "Cache-Control": "no-store"})
-    raise HTTPException(404, "Odoo has no PDF for this quote")
+    raise HTTPException(404, missing)
+
+
+@router.get("/quotes/{qid}/pdf")
+async def quote_pdf(qid: str, request: Request):
+    """The quote PDF as Odoo renders it for the customer (via the portal link)."""
+    await C.require_page(request, "customers")
+    try:
+        q = await _quote(qid)
+    except QuoteError as e:
+        raise HTTPException(502, str(e))
+    if not q.get("odoo_id"):
+        raise HTTPException(404, "This quote isn't in Odoo")
+    return await _order_pdf(q["odoo_id"], f"/my/orders/{q['odoo_id']}", q.get("name") or "quote", "Odoo has no PDF for this quote")
+
+
+@router.get("/deliveries/{picking_id}/pdf")
+async def delivery_pdf(picking_id: int, request: Request):
+    """The delivery slip of an order that Noxdock knows."""
+    await C.require_page(request, "customers")
+    try:
+        p = (await _call("stock.picking", "read", [[picking_id]], {"fields": ["name", "sale_id"]}) or [{}])[0]
+    except QuoteError as e:
+        raise HTTPException(502, str(e))
+    order = (p.get("sale_id") or [None])[0]
+    if not order or not await C.db().quotes.find_one({"odoo_id": order}, {"_id": 1}):
+        raise HTTPException(404, "Not found")
+    return await _order_pdf(order, f"/my/picking/pdf/{picking_id}", p.get("name") or "delivery", "Odoo has no PDF for this delivery")
 
 
 @router.get("/customers/{cid}/quotes")

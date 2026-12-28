@@ -6,7 +6,7 @@ import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
-  Package, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
+  Package, Clock, Printer, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -25,6 +25,8 @@ import { connect, disconnect, useQueue, useLive } from '../lib/live';
 import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
 import OrderBubble from './OrderBubble';
 import OdooBubble from './OdooBubble';
+import ClockReminder, { SignOutDialog } from './ClockReminder';
+import { PrintResults } from './PrintButton';
 
 /*
  * App shell — exactly VDC's (and Clara's): floating rail on the left, transparent top bar with the
@@ -36,11 +38,13 @@ const mainNav = [
   { to: '/orders', page: 'orders', label: 'Orders', icon: Package },
   { to: '/live', page: 'live', label: 'Live chats & calls', icon: MessageCircle },
   { to: '/tasks', page: 'tasks', label: 'Tasks', icon: ListChecks },
+  { to: '/clock', label: 'Time clock', icon: Clock },
   { to: '/agent', page: 'agent', label: 'Agent', icon: ClaudeIcon },
   { to: '/flows', page: 'flows', label: 'Flows', icon: FlowIcon },
   { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },
   { to: '/customers', page: 'customers', label: 'Customers', icon: withBrandBadge(AddressBook, 'odoo') },
   { to: '/billing', page: 'billing', label: 'Billing', icon: withBrandBadge(Receipt, 'odoo') },
+  { to: '/printers', label: 'Printers', icon: Printer },
   { to: '/announcements', page: 'announcements', label: 'Announcements', icon: Megaphone },
 ];
 const adminNav = [
@@ -53,7 +57,7 @@ const adminNav = [
 const THEME_LABEL = { auto: 'Auto', light: 'Light', dark: 'Dark' };
 const isActive = (pathname, item) => (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + '/'));
 
-const APP_TILE = { clara: ['C', '#004cb4'], campaigns: ['CC', '#0284c7'], vdc: ['V', '#18181b'] };
+const APP_TILE = { clara: ['C', '#004cb4'], campaigns: ['CC', '#0284c7'], frames: ['CF', '#7380b6'], vdc: ['V', '#18181b'] };
 
 /* The Noxdock tile at the top of the rail opens the app menu: Clara and Clara Campaigns open with your Noxdock login
    (your own account, linked in Team). */
@@ -173,6 +177,11 @@ export default function Layout() {
   const [barPulse, setBarPulse] = useState(0);
   useLive(useCallback((m) => { if (m.t === 'queue') setBarPulse((n) => n + 1); }, []));   // sent on every status change
   const signOut = async () => { disconnect(); await logout(); navigate('/login'); };
+  const [leaving, setLeaving] = useState(null);     // still clocked in while signing out: ask first
+  const askSignOut = async () => {
+    try { const { data } = await api.get('/clock/me'); if (data.state !== 'out') { setLeaving(data); return; } } catch { /* sign out anyway */ }
+    signOut();
+  };
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -231,6 +240,8 @@ export default function Layout() {
         </main>
 
         <LiveLayer />
+        <ClockReminder />
+        <SignOutDialog me={leaving} onClose={() => setLeaving(null)} signOut={signOut} />
 
         <ProfileDock user={staff} dotClass={shown.dot} label={shown.label} open={menuOpen} onOpenChange={setMenuOpen}>
           <PresenceMenu closeMenu={() => setMenuOpen(false)} />
@@ -263,7 +274,7 @@ export default function Layout() {
             <span className="text-xs text-zinc-400 ml-3">{themeMode === 'auto' ? `Auto · ${theme === 'light' ? 'dark' : 'light'} at ${formatTime(nextChange())}` : THEME_LABEL[themeMode]}</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator className="bg-zinc-100" />
-          <DropdownMenuItem onClick={signOut} data-testid="logout" className="cursor-pointer rounded-xl text-[#7380b6] focus:text-[#5f6ca3] focus:bg-[#7380b6]/10">
+          <DropdownMenuItem onClick={askSignOut} data-testid="logout" className="cursor-pointer rounded-xl text-[#7380b6] focus:text-[#5f6ca3] focus:bg-[#7380b6]/10">
             <LogOut className="w-4 h-4 mr-2" /> Sign out
           </DropdownMenuItem>
         </ProfileDock>
@@ -274,6 +285,7 @@ export default function Layout() {
           <OdooBubble />
         </div>
       <TeamCallLayer />
+      <PrintResults />
         <input ref={photoInput} type="file" accept="image/*" className="hidden" data-testid="photo-input" onChange={async (e) => {
           const f = e.target.files?.[0]; e.target.value = '';
           if (!f) return;

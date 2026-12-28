@@ -51,3 +51,33 @@ Each platform gets a secret in Noxdock → Platforms (`NOXDOCK_SECRET` on the pl
 Every customer is a private (`private`) or a business (`business`) customer — Noxdock refuses to save one without it.
 In Odoo this is a contact tag, **Particulier** or **Zakelijk**; Noxdock makes both tags when they are missing, puts
 exactly one on the customer's contact (and on people made under it), and reads it back when it syncs from Odoo.
+
+## Time clock
+
+`/clock`: clock in and out, breaks, hours (CSV) and corrections; every colleague can use it and sees their own hours, admins see everyone's.
+An admin chooses the ways to clock in under *NFC and settings*:
+
+* **Own phone** — an NFC tag on the wall with the link `/clock/tap#<token>`; the phone must be signed in to Noxdock.
+* **Badge** — a tablet or PC that shows `/kiosk` (opened once with its own link). It reads badges with a USB reader that types the
+  number, or with the tablet's own NFC (Web NFC: only Chrome on Android, NTAG badges).
+* **Buttons** on the page itself.
+
+Noxdock only opens for who is clocked in: `core.current_staff` answers 403 with `X-Noxdock-Clock: out`, and the live socket
+closes. Signing in and out and clocking in always work, and admins can always open the time clock's own pages.
+
+Whoever forgot to clock out fills in the end of that shift before clocking in again, also on the time clock or phone; admins see
+which hours were corrected afterwards and by whom. Whoever is still clocked in gets a popup from the usual end of the day, or after many hours, and again every so often (adjustable
+in the same settings), and a question when they sign out.
+
+All of it stays behind the VPNs, so phones and time clock devices must be in them too.
+
+## Printers
+
+`/printers`: print invoices, quotes, delivery slips, files and uploads straight on a printer in the office. The server can't reach that
+printer, so a Windows PC in the office does: an admin adds the PC (*Computer*), runs the downloaded `.cmd` there once
+(`backend/noxdock_print.ps1`, no admin rights needed) and picks which of its printers, network or USB, Noxdock may use.
+
+* The PC only makes outgoing calls to `/api/print/agent/*` with its own token (encrypted for that Windows user), so it must be in both VPNs.
+  The program runs while that Windows user is signed in and starts by itself at sign-in. Removed in Noxdock → it stops and removes its autostart.
+* Noxdock turns each page into a 300 dpi image, so any printer works. A job is handed out once, expires after 10 minutes, and its
+  document is deleted as soon as it is over. "Sent to printer" means Windows accepted it.
