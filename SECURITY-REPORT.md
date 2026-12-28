@@ -8,6 +8,8 @@ Tests na de merge: `pytest` 67 geslaagd, 3 mislukt. Dezelfde 3 tests mislukken o
 
 **Bijgewerkt:** 23-12-2026 03:38 (volledige run) – `main` ongewijzigd sinds de vorige run (commit `e23170d`). Opnieuw gescand met gitleaks (geen nieuwe geheimen), pip-audit en `yarn audit`. Nieuw: bevinding 9 (Info, build-tooling) en 10 (Info, Pillow). Geen nieuwe code-fixes. De samenvattingstabel hieronder telt de bevindingen van vóór deze update.
 
+**Bijgewerkt:** 28-12-2026 18:38 (incrementele run) – zeven nieuwe commits op `main` (`5912571` t/m `bcdaa72cf04f1789aeabf22ee9857967441761ff`: prikklok met telefoon, badge en knoppen; Noxdock enkel open voor wie ingeklokt is; printen via een Windows-pc op kantoor; aanmelden bij Clara, Campaigns, Frames en VDC vanuit Noxdock met terugkeer naar de pagina; automatisch koppelen van beheerdersaccounts met hetzelfde adres) nagekeken en in deze branch gemerged (gewone merge). Nagekeken met gitleaks (geen geheimen), pip-audit en een handmatige review van `clock.py`, `printing.py`, `noxdock_print.ps1`, `core.py`, `integrations.py`, `sync.py`, `realtime.py` en de nieuwe frontendpagina's. Semgrep kon niet draaien (register `semgrep.dev` geblokkeerd door de netwerkinstellingen van de sessie). Geen nieuwe Kritiek/Hoog/Middel. Nieuw: bevinding 11 en 12 (Info). Geen nieuwe code-fixes.
+
 ## Samenvatting
 | Ernst | Aantal | Opgelost in deze branch |
 |---|---|---|
@@ -87,7 +89,20 @@ Wat goed zit (gecontroleerd in de code):
 - **Hoe zou een aanvaller dit gebruiken (concept):** een gemanipuleerde TIFF uploaden naar code die `ImageMath` gebruikt. Die code bestaat hier niet.
 - **Fix:** er is nog geen Pillow-versie met een fix. Bij de eerstvolgende Pillow-release de versie vastpinnen op die release (bv. `Pillow==13.0.1`), zodat builds ook voorspelbaar blijven.
 
+### 11. [Info] Printen: Noxdock opent nu PDF's en afbeeldingen van gebruikers op de server – GEEN ACTIE NU (run 28-12-2026)
+- **Bestand:** `backend/printing.py` (`_count`, `_render`, `_image_pdf`, `print_upload`), `backend/requirements.txt` regel 12–14 (`Pillow>=10.4`, `pypdfium2>=5.16,<6`, beide niet vastgepind).
+- **Wat is het risico?** Collega's kunnen een eigen PDF of afbeelding uploaden om te printen. De server opent die met PDFium (`pypdfium2`) en Pillow. Dat is code die complexe bestanden parst; een fout erin kan de backend laten crashen of erger. Pillow 13.0.0 heeft het bekende advies CVE-2026-137940 (bevinding 10), maar dat zit in `ImageMath`, en Noxdock gebruikt `ImageMath` nog steeds nergens. De route vraagt een ingelogde, ingeklokte collega, er is een grens van 50 MB, 200 pagina's en 40 miljoen pixels, en PDFium verwerkt één document tegelijk.
+- **Hoe zou een aanvaller dit gebruiken (concept):** Enkel iemand met een Noxdock-account (of een overgenomen account) kan een kwaadaardig bestand laten verwerken. Een speciaal gemaakte PDF zou de backend kunnen laten vastlopen.
+- **Fix (aanbeveling):** `pypdfium2` en `Pillow` vastpinnen op een exacte versie, zodat een build voorspelbaar is en updates bewust gebeuren. Bij een nieuw PDFium- of Pillow-advies snel bijwerken.
+
+### 12. [Info] "Ingeklokt" is geen plaatscontrole – GEEN ACTIE (run 28-12-2026)
+- **Bestand:** `backend/core.py` regel 133–145 (`_CLOCK_FREE`, `current_staff`), `backend/clock.py` regel 377–413 (`/clock/me`, `/clock/tap`).
+- **Wat is het risico?** Noxdock gaat nu alleen open voor wie ingeklokt is, en Clara en Campaigns vermelden "VPN, 2FA en ingeklokt" als voorwaarde. Inklokken kan met de knoppen in de app (standaard aan) of met de tag aan de muur. De tag-link (`/clock/tap#<token>`) blijft geldig tot een beheerder hem verwijdert, en staat in de geschiedenis van elke telefoon die hem ooit opende. Wie aangemeld is (VPN en 2FA), kan dus van overal inklokken. Als beveiliging voegt "ingeklokt" daarom weinig toe aan VPN en 2FA; als registratie van werktijd is het wel nuttig. De badge-kiosk zelf is goed afgeschermd (eigen token, limiet op onbekende badges, korte JWT voor correcties).
+- **Fix:** Geen nodig. Wil je inklokken op kantoor afdwingen, zet dan de knoppen uit (`PUT /api/clock/ways`) en vervang de tag-token periodiek.
+
 ## Build- en testresultaten (na de fix)
+
+**Run 28-12-2026 18:38:** geen code gewijzigd door deze run. Lokaal gedraaid na de merge: `pytest tests/test_clock.py tests/test_printing.py` → 34 geslaagd. `tests/test_noxdock.py` bewust niet gedraaid (bevinding 7: maakt uitgaande verbindingen naar productiehosts). Er draait geen CI op deze repository.
 - `python -m py_compile` op `backend/integrations.py`, `backend/server.py`, `backend/tests/test_noxdock.py`: OK.
 - `pytest` (backend, venv met `requirements.txt` + mongomock-motor, `--timeout=20`, uitgaand verkeer geblokkeerd):
   - Baseline op `main`: 64 geslaagd, 4 gefaald (alle 4 time-outs in websocket/oproeptests en de IP-spoofing-logintest).
