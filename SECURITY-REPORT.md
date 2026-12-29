@@ -10,6 +10,8 @@ Tests na de merge: `pytest` 67 geslaagd, 3 mislukt. Dezelfde 3 tests mislukken o
 
 **Bijgewerkt:** 28-12-2026 18:38 (incrementele run) – zeven nieuwe commits op `main` (`5912571` t/m `bcdaa72cf04f1789aeabf22ee9857967441761ff`: prikklok met telefoon, badge en knoppen; Noxdock enkel open voor wie ingeklokt is; printen via een Windows-pc op kantoor; aanmelden bij Clara, Campaigns, Frames en VDC vanuit Noxdock met terugkeer naar de pagina; automatisch koppelen van beheerdersaccounts met hetzelfde adres) nagekeken en in deze branch gemerged (gewone merge). Nagekeken met gitleaks (geen geheimen), pip-audit en een handmatige review van `clock.py`, `printing.py`, `noxdock_print.ps1`, `core.py`, `integrations.py`, `sync.py`, `realtime.py` en de nieuwe frontendpagina's. Semgrep kon niet draaien (register `semgrep.dev` geblokkeerd door de netwerkinstellingen van de sessie). Geen nieuwe Kritiek/Hoog/Middel. Nieuw: bevinding 11 en 12 (Info). Geen nieuwe code-fixes.
 
+**Bijgewerkt:** 29-12-2026 03:38 (volledige run) – `main` ongewijzigd sinds de vorige run (commit `bcdaa72`). Opnieuw gescand met gitleaks (werkboom en volledige historie van alle branches: geen nieuwe geheimen, alleen de bekende treffers) en pip-audit (geen nieuwe adviezen ten opzichte van de vorige run). `yarn audit` vond drie nieuwe adviezen in de build-keten: **bevindingen 13 en 14 (Info, opgelost) en 15 (Info, aanbeveling)**. `yarn audit` (dependencies) ging van 1 kritiek / 24 hoog / 32 middel / 8 laag naar 1 / 21 / 30 / 5 (de rest is de bekende CRA-keten en zod). `yarn install` en `yarn build`: OK (Compiled successfully). De samenvattingstabel hieronder telt de bevindingen van vóór deze update.
+
 ## Samenvatting
 | Ernst | Aantal | Opgelost in deze branch |
 |---|---|---|
@@ -100,6 +102,24 @@ Wat goed zit (gecontroleerd in de code):
 - **Wat is het risico?** Noxdock gaat nu alleen open voor wie ingeklokt is, en Clara en Campaigns vermelden "VPN, 2FA en ingeklokt" als voorwaarde. Inklokken kan met de knoppen in de app (standaard aan) of met de tag aan de muur. De tag-link (`/clock/tap#<token>`) blijft geldig tot een beheerder hem verwijdert, en staat in de geschiedenis van elke telefoon die hem ooit opende. Wie aangemeld is (VPN en 2FA), kan dus van overal inklokken. Als beveiliging voegt "ingeklokt" daarom weinig toe aan VPN en 2FA; als registratie van werktijd is het wel nuttig. De badge-kiosk zelf is goed afgeschermd (eigen token, limiet op onbekende badges, korte JWT voor correcties).
 - **Fix:** Geen nodig. Wil je inklokken op kantoor afdwingen, zet dan de knoppen uit (`PUT /api/clock/ways`) en vervang de tag-token periodiek.
 
+### 13. [Info] node-forge 1.4.4 in de dev-server-keten (react-scripts) – OPGELOST (run 29-12-2026)
+- **Bestand:** `frontend/yarn.lock` (`node-forge@^1`, via `react-scripts` → `webpack-dev-server` → `selfsigned`).
+- **Wat is het risico?** Sinds de vorige run zijn er nieuwe adviezen voor node-forge tot en met 1.4.5, o.a. GHSA-9qhm-wq3j-j774 en GHSA-q5xr-2c22-5qfr (hoog volgens de advisory): een hostnaamcontrole die `subjectAltName` negeert en certificaten die gewijzigd kunnen worden zonder dat de handtekening ongeldig wordt. node-forge maakt hier alleen het self-signed certificaat voor `yarn start` met HTTPS; de app zelf en de productiebuild gebruiken het niet.
+- **Hoe zou een aanvaller dit gebruiken (concept):** in deze opzet niet realistisch; de fouten zijn pas bruikbaar als een programma met node-forge certificaten van anderen controleert.
+- **Fix:** alleen de lockfile bijgewerkt naar node-forge 1.6.0 (binnen het bestaande bereik `^1`, geen wijziging in `package.json`). Build getest, zie de update bovenaan.
+
+### 14. [Info] underscore 1.13.6 in de build-keten (react-scripts) – OPGELOST (run 29-12-2026)
+- **Bestand:** `frontend/package.json` (nieuw `resolutions`-blok) en `frontend/yarn.lock` (via `react-scripts` → `bfj` → `jsonpath`).
+- **Wat is het risico?** GHSA-qpx9-hpmf-5gmw (hoog volgens de advisory): onbeperkte recursie in `_.flatten` en `_.isEqual` bij extreem diep geneste invoer, wat het proces kan laten crashen. underscore draait hier alleen tijdens het bouwen en zit niet in de bundle voor bezoekers.
+- **Hoe zou een aanvaller dit gebruiken (concept):** niet via de website; alleen een kwaadaardig invoerbestand tijdens de build zou die kunnen laten vastlopen.
+- **Fix:** `"resolutions": { "underscore": "^1.13.8" }` toegevoegd (patch binnen 1.13, lockfile nu 1.13.9); dezelfde aanpak die KDH_Clara_NEW al gebruikt. Build getest, zie de update bovenaan.
+
+### 15. [Info] Nieuw advies voor webpack-dev-middleware in de dev-server (react-scripts) – AANBEVELING (run 29-12-2026)
+- **Bestand:** `frontend/package.json` (`react-scripts 5.0.1` → `webpack-dev-server 4` → `webpack-dev-middleware 5.3.4`) en `frontend/yarn.lock`; vastgesteld met `yarn audit --groups dependencies`.
+- **Wat is het risico?** GHSA-g84c-rxfj-3j2c (hoog volgens de advisory): path traversal in webpack-dev-middleware vóór 7.4.6 als `publicPath` niet op een `/` eindigt. Dit pakket draait alleen tijdens `yarn start` (de lokale dev-server) en zit niet in de productiebuild die bezoekers krijgen. CRA zet `publicPath` standaard op `/`, dus de kwetsbare situatie doet zich hier normaal niet voor.
+- **Hoe zou een aanvaller dit gebruiken (concept):** iemand die de dev-server van een ontwikkelaar kan bereiken (bv. op hetzelfde netwerk) vraagt met een gemanipuleerd pad bestanden buiten de buildmap op. Niet van toepassing op productie.
+- **Fix (aanbeveling):** de fix zit pas in de 7.x-reeks, die niet samengaat met `webpack-dev-server 4` uit `react-scripts`. Een geforceerde `resolutions`-regel breekt de dev-server, dus niet toegepast. Meenemen in de overstap van CRA naar Vite; tot dan de dev-server niet op een publiek of gedeeld netwerk draaien.
+
 ## Build- en testresultaten (na de fix)
 
 **Run 28-12-2026 18:38:** geen code gewijzigd door deze run. Lokaal gedraaid na de merge: `pytest tests/test_clock.py tests/test_printing.py` → 34 geslaagd. `tests/test_noxdock.py` bewust niet gedraaid (bevinding 7: maakt uitgaande verbindingen naar productiehosts). Er draait geen CI op deze repository.
@@ -117,6 +137,7 @@ Wat goed zit (gecontroleerd in de code):
 - Aanbevelingen 3 (origin-check / `frame-ancestors` voor de widget), 4 (rechten per platform), 5 (`zod`-update, op termijn weg van `react-scripts`) en 7 (hermetische tests).
 - Aandachtspunt bij deployen: na een wijziging van `NOXDOCK_ENCRYPTION_KEY` zullen platformcalls nu 401 geven (in plaats van stil open te staan) tot het platformgeheim geroteerd is of via `NOXDOCK_PLATFORM_SECRET_<ID>` gezet wordt.
 - Aanbeveling: nieuwe `domutils`-adviezen (bevinding 9) meenemen in de overstap naar Vite; Pillow vastpinnen zodra er een release met fix is (bevinding 10).
+- Aanbeveling (run 29-12-2026): het nieuwe webpack-dev-middleware-advies (GHSA-g84c-rxfj-3j2c) meenemen in de overstap van CRA/`react-scripts` naar Vite.
 
 ---
 ⚠️ Niet mergen of deployen zonder akkoord van Yannick.
