@@ -1,5 +1,6 @@
 """The 3D office: who is there and what they do, and that the page of the office stays away from Noxdock."""
 import asyncio
+import json
 import re
 from datetime import timedelta
 
@@ -793,3 +794,77 @@ def test_agent_reads_noxdock_itself_with_your_rights(monkeypatch):
     asyncio.run(OT.ensure())
     mia.post("/api/ai/work", json={"prompt": "Tasks?"})
     assert offered[-1][0] == []
+
+
+def test_flows_by_prompt(monkeypatch):
+    import ai
+    import flow_tools as FT
+    import flows as F
+    import own_tools as OT
+    c = setup_owner()
+    mia = colleague(c)
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    asyncio.run(OT.ensure())
+    # when
+    assert [F.when_words({"event": "schedule", **t}) for t in ({"every": "weekly", "weekday": 3, "time": "09:00"}, {"every": "weekly", "weekdays": [0, 1, 2, 3, 4]}, {"every": "weekly", "weekdays": [0, 2, 4]},
+                                                              {"every": "monthly", "day": 31}, {"every": "minutes", "minutes": 30}, {})] == [
+        "Every Thursday at 09:00", "Every working day at 08:00", "Every Monday, Wednesday and Friday at 08:00", "Every month on the last day at 08:00", "Every 30 minutes", "Every day at 08:00"]
+    assert [F.when_words({"event": e}) for e in ("quote_signed", "invoice_paid", "order_delivered", "quote_replied")] == ["When a quote is signed", "When an invoice is paid", "When an order is delivered", "When a customer replies to a quote"]
+    for t in ({"every": "monthly", "day": 31}, {"every": "weekly", "weekdays": [0, 6]}):
+        n = F._next_run({"event": "schedule", "time": "08:00", **t})
+        assert core.iso() < n and " 08:00" in F.local(n)
+    steps = [{"do": "tool", "name": "late", "tool": "noxdock__find_invoices", "args": {"state": "overdue", "to": "{{now.date}}"}}, {"do": "only_if", "name": "some", "left": "{{steps.late.data.found}}", "op": "greater", "right": "0"},
+             {"do": "ai", "name": "Sum", "prompt": "Sum up: {{steps.late.text}}"}, {"do": "task", "name": "tell", "title": "Call them", "text": "{{steps.sum.text}}"}]
+    good = {"name": "Late invoices", "when": {"event": "schedule", "every": "week", "days": ["monday", "friday"], "time": "08:00"}, "steps": steps}
+    script, heard = [], []
+
+    async def ask(s, system, offer, messages):
+        last = messages[-1]["content"]
+        heard.append(last if isinstance(last, str) else last[0]["content"])
+        if not offer:
+            return {"content": [{"type": "text", "text": "Nobody paid."}], "usage": {}}
+        x = script.pop(0) if script else None
+        return {"content": [{"type": "tool_use", "id": core.new_id(6), "name": "noxdock__" + x[0], "input": x[1]} if x else {"type": "text", "text": "Done."}], "usage": {}}
+    monkeypatch.setattr(ai, "ask", ask)
+    give = lambda who, *x: (script.extend(x), who.post("/api/ai/work", json={"prompt": "Every Monday and Friday at 8"}).json()["run_id"])[1]       # noqa: E731
+    run = lambda who, r: who.get(f"/api/agent/runs/{r}").json()       # noqa: E731
+    # what can't work goes back to the agent and nobody is asked; the good one waits, in plain words
+    bad = [{**good, "when": {"event": "schedule", "every": "day"}}, {**good, "steps": [{"do": "tool", "name": "aa", "tool": "noxdock__nope"}]}, {**good, "steps": [{"do": "ai", "name": "aa", "prompt": "{{steps.later.text}}"}]},
+           {**good, "steps": [{"do": "task", "name": "aa", "title": "x", "for": "Nobody"}]}, {**good, "steps": [{"do": "tool", "name": "aa", "tool": "noxdock__make_flow", "args": good}]}, {"name": 3}]
+    r = give(c, *[("make_flow", b) for b in bad], ("make_flow", good))
+    d = run(c, r)
+    assert "in Belgium." in heard[0] and d["status"] == "waiting_approval" and len([e for e in d["log"] if e.get("is_error")]) == len(bad)
+    about = c.get("/api/agent/mine").json()["runs"][0]["asks"]["about"]
+    assert about["when"] == "Every Monday and Friday at 08:00" and about["next"] and "find invoices" in about["steps"][0] and "A task for you: Call them" in about["steps"] and not c.get("/api/flows").json()["flows"]
+    assert c.post(f"/api/agent/runs/{r}/decide", json={"approve": True}).status_code == 200
+    f = c.get("/api/flows").json()["flows"][0]
+    assert f["enabled"] and f["next_run_at"] == about["next"] and f["trigger"]["weekdays"] == [0, 4] and run(c, r)["status"] == "done"
+    # at its time it runs
+    put("invoices", {"odoo_id": 1, "number": "INV/1", "partner_name": "Bakker", "date": "2026-11-01", "due": "2026-12-01", "total": 50.0, "open": 50.0, "payment_state": "not_paid", "kind": "invoice", "currency": "EUR"})
+    asyncio.run(core.db().flows.update_one({"id": f["id"]}, {"$set": {"next_run_at": "2026-01-01T00:00:00+00:00"}}))
+    asyncio.run(F.tick())
+    t = [t for t in c.get("/api/tasks").json()["tasks"] if t["title"] == "Call them"]
+    assert len(t) == 1 and t[0]["notes"] == "Nobody paid." and t[0]["assignee_name"] == "Yannick Gijbels" and "INV/1" in heard[-1]
+    assert c.get("/api/flows").json()["flows"][0]["next_run_at"] == about["next"]
+    # a step that fails is heard of
+    asyncio.run(core.db().connectors.update_one({"id": "noxdock", "tools.name": "find_invoices"}, {"$set": {"tools.$.policy": "off"}}))
+    c.post(f"/api/flows/{f['id']}/run", json={})
+    assert any("didn't work" in t["title"] for t in c.get("/api/tasks").json()["tasks"])
+    asyncio.run(core.db().connectors.update_one({"id": "noxdock", "tools.name": "find_invoices"}, {"$set": {"tools.$.policy": "auto"}}))
+    # change it: another time, off; refused is refused
+    r = give(c, ("change_flow", {"name": "late invoices", "when": {"event": "schedule", "every": "month", "day_of_month": 1, "time": "07:30"}}), ("change_flow", {"name": "Late invoices", "on": False}), ("make_flow", good))
+    c.post(f"/api/agent/runs/{r}/decide", json={"approve": True})
+    f = c.get("/api/flows").json()["flows"][0]
+    assert F.when_words(f["trigger"]) == "Every month on day 1 at 07:30" and f["enabled"]
+    c.post(f"/api/agent/runs/{r}/decide", json={"approve": False})
+    assert c.get("/api/flows").json()["flows"][0]["enabled"] and "already a flow" in [e for e in run(c, r)["log"] if e.get("is_error")][-1]["text"]
+    assert len(c.get(f"/api/flows/{f['id']}").json()["nodes"]) == 6
+    # only admins make them, like on the canvas; who may open Flows can look and start
+    me = asyncio.run(core.db().staff.find_one({"email": "mia@koodh.com"}))
+    assert [t for t in OT.FLOWS if OT.may(me, t)] and not OT.may(me, "make_flow") and not OT.may(me, "change_flow") and OT.may(me, "start_flow")
+    try:
+        asyncio.run(OT.Session(me).call("make_flow", good))
+        raise AssertionError("must be refused")
+    except OT.M.MCPError:
+        pass
+    assert "Late invoices" in json.dumps(asyncio.run(FT.find_flows(me, {})))

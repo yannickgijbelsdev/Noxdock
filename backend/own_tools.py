@@ -1,13 +1,14 @@
 """Noxdock's own data for the agents: invoices and payments (Odoo), customers, quotes, tickets, tasks and orders.
 
 It looks like any other connector (program "noxdock"), so the choices per tool, the rights per colleague and the log work the same. It is
-always there. Every tool only reads, and only what the colleague the agent works for can open in Noxdock: PAGES says which pages, the same
+always there. Every tool here only reads (the flows are in flow_tools.py), and only what the colleague the agent works for can open in Noxdock: PAGES says which pages, the same
 ones the screens ask for. Without a colleague behind it, there is nothing to read."""
 import json
 import re
 from typing import Optional
 
 import core as C
+import flow_tools as FT
 import mcp_client as M
 
 ID = NAME = "noxdock"
@@ -41,8 +42,10 @@ TOOLS = [
      {"text": _s("Part of the title"), "person": _s("Part of the name of who has to do it"), "state": _s("open is the default", enum=["open", "done", "all"]), "limit": LIMIT}),
     ("find_orders", ("orders",), "Orders (signed quotes that have to be set up) with their steps.",
      {"customer": WHO, "state": _s("open is the default", enum=["open", "delivered", "all"]), "limit": LIMIT}),
+    *FT.TOOLS,
 ]
 PAGES = {n: p for n, p, *_ in TOOLS}
+FLOWS = {n for n, *_ in FT.TOOLS}
 
 
 def listed() -> list:
@@ -51,7 +54,7 @@ def listed() -> list:
 
 
 def may(staff: Optional[dict], tool: str) -> bool:
-    return bool(staff) and not staff.get("disabled") and any(C.can(staff, p) for p in PAGES.get(tool, ()))
+    return bool(staff) and not staff.get("disabled") and any(C.can(staff, p) for p in PAGES.get(tool, ())) and (tool not in FLOWS or FT.may(staff, tool))
 
 
 async def ensure():
@@ -78,7 +81,7 @@ class Session:
             raise M.MCPError("Unknown tool")
         if not may(self.staff, name):
             raise M.MCPError(f"{(self.staff or {}).get('name') or 'Nobody'} may not see this in Noxdock")
-        out = await globals()[f"_{name}"](self.staff, {k: v for k, v in (args or {}).items() if v not in (None, "")})
+        out = await (getattr(FT, name) if name in FLOWS else globals()[f"_{name}"])(self.staff, {k: v for k, v in (args or {}).items() if v not in (None, "")})
         return {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, default=str)}]}
 
 

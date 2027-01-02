@@ -6,7 +6,7 @@ import { primary, softBtn } from './bits';
 import { money, onDay } from './OfficeWork';
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
-import { AlertTriangle, Check, ChevronDown, Copy, Loader2, Plug, X } from '../lib/icons';
+import { AlertTriangle, Check, ChevronDown, Clock, Copy, Loader2, Plug, X } from '../lib/icons';
 
 /* Above the prompt: what you gave the agents, how far they are, and what came out of it. It stays until you put it away (GET /agent/mine). */
 const asks = (r) => r.status === 'failed' && r.fix === 'answer';
@@ -14,6 +14,7 @@ const busy = (r) => ['queued', 'running', 'waiting_approval'].includes(r.status)
 /* An estimate: it gets slower the longer it takes, and never reaches the end before the answer is there. */
 const part = (t, usual) => 0.95 * (1 - Math.exp((-1.9 * t) / usual));
 const words = (r, t) => {
+  if (r.asks?.about) return 'It starts only after your OK';
   if (r.status === 'waiting_approval') return `May I use ${(r.asks?.tool || 'a tool').replace(/_/g, ' ')}${r.asks?.connector ? ` in ${r.asks.connector}` : ''}?`;
   if (r.doing) return `Working with ${r.doing.replace(/_/g, ' ')}`;
   const x = t / r.progress.usual;
@@ -30,7 +31,22 @@ export function Price({ r, c, onUse }) {
       {c ? <><strong className={`font-semibold ${c.level ? 'text-red-600' : 'text-zinc-800'}`}>about {money(c.left)} left</strong>{c.plan_name ? ` with ${c.plan_name}` : ' of your credit'}{c.renews ? `, new credit on ${onDay(c.renews)}` : ''}</> : <span className="underline">fill in your subscription to see what is left</span>}</button>);
 }
 
+/* A flow that the agent wants to make: what it does and when, worked out by Noxdock itself from what will be saved. */
+export function Plan({ about, onDecide, busy: wait }) {
+  return (
+    <div className="rounded-2xl bg-zinc-50 p-4 text-[14px] text-zinc-800" data-testid="flow-plan">
+      <p className="font-semibold text-zinc-900 break-words">{about.title}</p>
+      <p className="mt-1.5 flex items-center gap-2 font-medium"><Clock className="w-4 h-4 shrink-0 text-zinc-500" />{about.when}{about.next && <span className="font-normal text-zinc-500">first time {new Date(about.next).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>}</p>
+      {about.steps.length > 0 && <ol className="mt-2.5 space-y-1.5 max-h-[30vh] overflow-y-auto">{about.steps.map((s, i) => <li key={i} className="flex gap-2.5 text-[13.5px]"><span className="w-4 shrink-0 text-right tabular-nums text-zinc-400">{i + 1}</span><span className="min-w-0 break-words">{s}</span></li>)}</ol>}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button type="button" className={primary} disabled={wait} onClick={() => onDecide(true)} data-testid="flow-yes"><Check className="w-4 h-4" />{about.yes}</button>
+        <button type="button" className={softBtn} disabled={wait} onClick={() => onDecide(false)} data-testid="flow-no">No</button></div>
+    </div>);
+}
+
 function Busy({ r, price, onOpen, reload }) {
+  const [sent, setSent] = useState(false);
+  const decide = async (approve) => { setSent(true); try { await api.post(`/agent/runs/${r.id}/decide`, { approve }); } catch (e) { toast.error(errText(e)); } finally { setSent(false); reload(); } };
   const [t, setT] = useState(r.progress.worked);
   const waits = r.status === 'waiting_approval';
   useEffect(() => {
@@ -40,6 +56,7 @@ function Busy({ r, price, onOpen, reload }) {
     return () => clearInterval(i);
   }, [r, waits]);
   const at = Math.round(part(t, r.progress.usual) * 100);
+  if (r.asks?.about) return <div className="px-3 pb-3"><Plan about={r.asks.about} onDecide={decide} busy={sent} /></div>;
   return (
     <div className="px-4 pb-4">
       <div className="h-2 rounded-full bg-zinc-200 overflow-hidden" role="progressbar" aria-label="About how far it is" aria-valuemin={0} aria-valuemax={100} aria-valuenow={at} data-testid="result-progress">

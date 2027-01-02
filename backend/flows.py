@@ -4,7 +4,7 @@ A flow has one trigger block and action blocks; wires say what comes next. A con
 (yes / no). Every block can use what came before with {{…}}: {{trigger.ticket.subject}}, {{steps.<block>.text}}.
 
 Blocks
-  trigger      manual · schedule (every N minutes, daily, weekly) · ticket created · customer created · invoice late
+  trigger      manual · schedule (every N minutes, daily, weekly on one or more days, monthly) · ticket created · customer created · invoice late
   mcp_tool     a tool of a connector — the connector's policy decides: Off can't be used, Ask waits for a person, Auto runs
   ai           ask Claude (the agent's model and key); the answer is {{steps.<block>.text}}
   condition    compare two values (equals, contains, greater, less, is empty) → yes / no
@@ -25,8 +25,9 @@ import json
 import logging
 import os
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -43,6 +44,7 @@ ODOO_ACTIONS = ("create_quote", "send_quote", "create_invoice", "send_invoice", 
 SENDS = ("send_quote", "send_invoice", "message")   # these reach the customer: an admin approves them unless the block says "automatic"
 OPS = ("equals", "not_equals", "contains", "greater", "less", "empty", "not_empty")
 MAX_STEPS = 60
+BE = ZoneInfo("Europe/Brussels")
 ACTIVE = ("running", "waiting_approval", "waiting")
 
 
@@ -168,7 +170,52 @@ def _next_run(trigger: dict) -> Optional[str]:
     if every == "minutes":
         mins = max(5, min(1440, int(trigger.get("minutes") or 60)))
         return C.iso(C.now() + timedelta(minutes=mins))
-    return next_run({"schedule": every, "time": trigger.get("time") or "08:00", "weekday": trigger.get("weekday") or 0}, None)
+    at = trigger.get("time") or "08:00"
+    if every == "weekly":
+        days = trigger.get("weekdays") or [trigger.get("weekday") or 0]
+        return min(filter(None, (next_run({"schedule": every, "time": at, "weekday": d}, None) for d in days)), default=None)
+    if every == "monthly":
+        import calendar
+        now = datetime.now(BE)
+        for i in range(2):
+            y, m = divmod(now.year * 12 + now.month - 1 + i, 12)
+            h, mi = map(int, at.split(":"))
+            t = datetime(y, m + 1, min(max(1, int(trigger.get("day") or 1)), calendar.monthrange(y, m + 1)[1]), h, mi, tzinfo=BE)
+            if t > now:
+                return C.iso(t.astimezone(timezone.utc))
+    return next_run({"schedule": every, "time": at}, None)
+
+
+def when_words(t: dict) -> str:
+    """What starts a flow, in words. Times are Belgian time."""
+    if t.get("event", "manual") != "schedule":
+        return {"manual": "When somebody starts it", "ticket_created": "With every new ticket", "customer_created": "With every new customer", "invoice_late": "When an invoice is late",
+                "customer_replied": "When a customer replies to a message"}.get(t.get("event", "manual")) or f"When a {t['event'].replace('_', ' is ')}".replace("a i", "an i").replace("a o", "an o").replace("quote is replied", "customer replies to a quote")
+    every, at = t.get("every", "daily"), t.get("time") or "08:00"
+    if every == "minutes":
+        return f"Every {t.get('minutes') or 60} minutes"
+    if every == "monthly":
+        d = int(t.get("day") or 1)
+        return f"Every month on {'the last day' if d == 31 else f'day {d}'} at {at}"
+    if every == "weekly":
+        days = t.get("weekdays") or [t.get("weekday") or 0]
+        names = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+        return ("Every working day" if days == [0, 1, 2, 3, 4] else f"Every {' and '.join(filter(None, [', '.join(names[d] for d in days[:-1]), names[days[-1]]]))}") + f" at {at}"
+    return f"Every day at {at}"
+
+
+def local(iso: Optional[str]) -> Optional[str]:
+    return datetime.fromisoformat(iso).astimezone(BE).strftime("%A %Y-%m-%d %H:%M") if iso else None
+
+
+def _today() -> dict:
+    """{{now.date}} and its friends, for a tool that wants a day. Belgian time."""
+    n = datetime.now(BE)
+    first = n.replace(day=1)
+    before = first - timedelta(days=1)
+    d = "%Y-%m-%d"
+    return {"date": n.strftime(d), "time": n.strftime("%H:%M"), "weekday": n.strftime("%A"), "yesterday": (n - timedelta(days=1)).strftime(d), "week_ago": (n - timedelta(days=7)).strftime(d),
+            "month_start": first.strftime(d), "last_month_start": before.replace(day=1).strftime(d), "last_month_end": before.strftime(d)}
 
 
 @router.get("/flows")
@@ -249,7 +296,7 @@ async def start(f: dict, trigger_data: dict, by: str) -> dict:
         raise HTTPException(409, "Flows run only while the agent is switched on (Manager settings)")
     trig = next(n for n in f["nodes"] if n["type"] == "trigger")
     run = {"id": C.new_id(), "flow_id": f["id"], "flow_name": f["name"], "status": "running", "by": by, "created_at": C.iso(),
-           "ctx": {"trigger": trigger_data, "steps": {}}, "queue": _after(f, trig["id"], "out"), "done": [trig["id"]], "steps": 0,
+           "ctx": {"trigger": trigger_data, "now": _today(), "steps": {}}, "queue": _after(f, trig["id"], "out"), "done": [trig["id"]], "steps": 0,
            "log": [{"at": C.iso(), "node": trig["id"], "kind": "trigger", "text": f"Started: {trig['data'].get('event', 'manual')} · {by}"}],
            "pending": None, "resume_at": None, "ended_at": None}
     await C.db().flow_runs.insert_one(dict(run))

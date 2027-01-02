@@ -293,7 +293,7 @@ export function traffic(group, make, air, share) {
     1.96,
   );
   // ---- limbs and tubes: from a to b, with a thickness at both ends. wide: how much wider than deep, across the way somebody faces
-  const MOST = 420,
+  const MOST = 2600, // room for everybody: whoever does not fit would walk around as a loose leg
     limb = new THREE.InstancedBufferGeometry(),
     cap = new THREE.CapsuleGeometry(1, 1, 3, 8);
   limb.setAttribute('position', cap.attributes.position);

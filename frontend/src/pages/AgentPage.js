@@ -11,6 +11,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ListChecks, Plug, Plus, RotateCcw, Check, X, Loader2 } from '../lib/icons';
 import { money } from '../components/OfficeWork';
 import BrandMark from '../components/BrandMark';
+import { Plan } from '../components/OfficeResults';
 
 /* The Noxdock agent: runs (with approvals), and for admins the switch, the Claude API key and the connectors. */
 export const RUN_STATUS = {
@@ -48,7 +49,8 @@ export function RunView({ runId, onClose }) {
           <label className="mt-3 flex items-center justify-between gap-3 text-[13px] text-zinc-700 px-1"><span>Private<span className="block text-[12px] text-zinc-500">{run.hidden ? 'Only you see this prompt and the answer.' : run.private ? 'Colleagues see your prompt. Only you see what Copilot answers.' : 'Colleagues see this prompt and the answer.'}</span></span>
             <Switch checked={!!run.hidden} onCheckedChange={(v) => api.put(`/ai/work/${run.task_id}/private`, { private: v }).then(load).catch((e) => toast.error(errText(e)))} data-testid="run-private" /></label>
         ) : null)}
-        {run?.status === 'waiting_approval' && pending && (
+        {run?.status === 'waiting_approval' && pending?.about && <div className="mt-3" data-testid="run-approval"><Plan about={pending.about} onDecide={decide} /></div>}
+        {run?.status === 'waiting_approval' && pending && !pending.about && (
           <div className="mt-3 rounded-2xl bg-amber-50 border border-amber-200 p-3.5" data-testid="run-approval">
             <p className="text-[13px] text-amber-900 font-medium">The agent wants to run {pending.connector} · {pending.tool}</p>
             <pre className="mt-1 text-[11.5px] font-mono whitespace-pre-wrap break-all text-amber-900/80">{JSON.stringify(run.pending.calls?.[0]?.input || {}, null, 1)}</pre>

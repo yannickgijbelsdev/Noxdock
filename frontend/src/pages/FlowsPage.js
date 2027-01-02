@@ -51,10 +51,19 @@ const EVENT_VARS = {
 };
 const keyOf = (n) => String(n.data?.label || n.id).trim().toLowerCase().replace(/[^\w-]/g, '_').slice(0, 40) || n.id;
 
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const daysOf = (d) => (d.weekdays?.length ? d.weekdays : [d.weekday || 0]);
+const moment = (d) => {
+  if (d.every === 'minutes') return `Every ${d.minutes || 60} min`;
+  const on = daysOf(d), at = ` at ${d.time || '08:00'}`;
+  if (d.every === 'monthly') return (d.day === 31 ? 'Last day of the month' : `Day ${d.day || 1} of the month`) + at;
+  return (d.every !== 'weekly' ? 'Every day' : on.join() === '0,1,2,3,4' ? 'Working days' : on.length === 1 ? `Every ${DAYS[on[0]]}` : on.map((x) => DAYS[x].slice(0, 3)).join(', ')) + at;
+};
+
 function summary(n) {
   const d = n.data || {};
   switch (n.type) {
-    case 'trigger': return d.event === 'schedule' ? (d.every === 'minutes' ? `Every ${d.minutes || 60} min` : `${d.every === 'weekly' ? 'Weekly' : 'Daily'} at ${d.time || '08:00'}`) : EVENTS[d.event || 'manual'];
+    case 'trigger': return d.event === 'schedule' ? moment(d) : EVENTS[d.event || 'manual'];
     case 'mcp_tool': return d.tool ? `${d.connector_name || ''} · ${d.tool}` : 'Pick a tool';
     case 'ai': return d.prompt ? d.prompt.slice(0, 60) : 'Write the question';
     case 'condition': return d.left ? `${d.left} ${OPS[d.op || 'equals']} ${d.right || ''}` : 'Set the comparison';
@@ -106,7 +115,7 @@ function Vars({ nodes, edges, selectedId, onPick }) {
     return nodes.filter((n) => prev.has(n.id));
   }, [nodes, edges, selectedId]);
   const trig = nodes.find((n) => n.type === 'trigger');
-  const list = [...(EVENT_VARS[trig?.data?.event || 'manual'] || [])];
+  const list = [...(EVENT_VARS[trig?.data?.event || 'manual'] || []), 'now.date', 'now.yesterday', 'now.week_ago', 'now.month_start'];
   before.filter((n) => n.type !== 'trigger').forEach((n) => {
     const k = keyOf(n);
     if (n.type === 'mcp_tool') list.push(`steps.${k}.text`, `steps.${k}.data`);
@@ -218,13 +227,16 @@ function Inspector({ node, setData, connectors, staff, categories, nodes, edges,
           {lbl('How often')}
           <Select value={d.every || 'daily'} onValueChange={(v) => set({ every: v })}>
             <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px]"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="minutes">Every … minutes</SelectItem><SelectItem value="daily">Every day</SelectItem><SelectItem value="weekly">Every week</SelectItem></SelectContent>
+            <SelectContent><SelectItem value="minutes">Every … minutes</SelectItem><SelectItem value="daily">Every day</SelectItem><SelectItem value="weekly">On days of the week</SelectItem><SelectItem value="monthly">Every month</SelectItem></SelectContent>
           </Select>
           {d.every === 'minutes' ? <input type="number" min={5} max={1440} className={`${field} mt-2`} value={d.minutes || 60} onChange={(e) => set({ minutes: Number(e.target.value) })} />
             : <input type="time" className={`${field} mt-2`} value={d.time || '08:00'} onChange={(e) => set({ time: e.target.value })} />}
-          {d.every === 'weekly' && <Select value={String(d.weekday ?? 0)} onValueChange={(v) => set({ weekday: Number(v) })}>
+          {d.every === 'weekly' && <div className="mt-2 grid grid-cols-7 gap-1" role="group" aria-label="Days">{DAYS.map((x, i) => { const on = daysOf(d).includes(i);
+            return <button key={x} type="button" aria-pressed={on} aria-label={x} title={x} className={`h-10 rounded-xl text-[12px] font-medium ${on ? 'bg-[#7380b6] text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}
+              onClick={() => { const l = on ? daysOf(d).filter((y) => y !== i) : [...daysOf(d), i].sort(); if (l.length) set({ weekdays: l, weekday: l[0] }); }}>{x.slice(0, 2)}</button>; })}</div>}
+          {d.every === 'monthly' && <Select value={String(d.day || 1)} onValueChange={(v) => set({ day: Number(v) })}>
             <SelectTrigger className="h-10 rounded-2xl bg-zinc-100 border-0 text-[13px] mt-2"><SelectValue /></SelectTrigger>
-            <SelectContent>{['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((x, i) => <SelectItem key={x} value={String(i)}>{x}</SelectItem>)}</SelectContent>
+            <SelectContent>{Array.from({ length: 31 }, (_, i) => <SelectItem key={i} value={String(i + 1)}>{i === 30 ? 'The last day' : `Day ${i + 1}`}</SelectItem>)}</SelectContent>
           </Select>}
         </>}
         {d.event === 'ticket_created' && <>{lbl('Only for category (optional)')}
