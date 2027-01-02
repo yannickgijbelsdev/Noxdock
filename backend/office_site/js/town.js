@@ -62,8 +62,17 @@ export function town(scene, SUN, full = true) {
       rainK: { value: 0 },
       cover: { value: null },
       hole: { value: new THREE.Vector4() },
+      uUp: { value: 0 },
     },
-    make = (o) => new THREE.ShaderMaterial({ ...o, fragmentShader: o.fragmentShader.replace('void main(){', `${HOLE} void main(){ through(w);`), uniforms: { ...share, ...o.uniforms } }),
+    // Noxdock: from a higher storey the camera looks at the street from uUp metres higher, see floors.js
+    higher = (s) => 'uniform float uUp;\n' + s.replaceAll('cameraPosition', '(cameraPosition+vec3(0.,uUp,0.))').replace(/viewMatrix\*vec4\((\w+),1\.\)/g, 'viewMatrix*vec4($1-vec3(0.,uUp,0.),1.)'),
+    make = (o) =>
+      new THREE.ShaderMaterial({
+        ...o,
+        vertexShader: higher(o.vertexShader),
+        fragmentShader: higher(o.fragmentShader.replace('void main(){', `${HOLE} void main(){ through(w);`)),
+        uniforms: { ...share, ...o.uniforms },
+      }),
     add = (geo, mat) => {
       const o = new THREE.Mesh(geo, mat);
       o.frustumCulled = false;
@@ -145,6 +154,8 @@ export function town(scene, SUN, full = true) {
     block(x - w / 2, x + w / 2, Math.min(z, a), Math.max(z, a), G + 3.02, G + 3.16, 3, 1, 0, [0.06, 0.06, 0.065]);
     block(x - w / 2 + 0.2, x + w / 2 - 0.2, z + dir * 1.0 - 0.04, z + dir * 1.0 + 0.04, G + 2.99, G + 3.02, 5, 1, 0, [0.8, 0.68, 0.5]);
   };
+  // Noxdock: our own two storeys on top of the office (floors.js), with windows like those of the office. Only the front: the walls are in outside.js
+  quad([[-0.42, 4, -0.06], [23.32, 4, -0.06], [23.32, 12, -0.06], [-0.42, 12, -0.06]], [0, 0, 1], 23.74, 8, 2.45, 7, 0, [0.16, 0.165, 0.17]);
   // ---- the blocks between the streets
   const cols = [[-179, -106], [-97, CROSS[0][0]], [CROSS[0][1], CROSS[1][0]], [CROSS[1][1], 113], [122, 186]],
     rows = [[-140, -63], [-54, ROAD[0]], [ROAD[1], 84], [93, 170], [179, 245]],
@@ -244,14 +255,14 @@ export function town(scene, SUN, full = true) {
           if(k.x>.5&&k.x<2.2&&abs(N.y)<.5){ vec2 b=k.x<1.5?p/vec2(1.2,.6):p/vec2(1.5,3.2); if(k.x<1.5) b.x+=.5*mod(floor(b.y),2.); vec2 i=floor(b), q=fract(b)*(k.x<1.5?vec2(1.2,.6):vec2(1.5,3.2)), z=(k.x<1.5?vec2(1.2,.6):vec2(1.5,3.2))-q; float j=min(min(q.x,z.x),min(q.y,z.y)), near=1.-smoothstep(.015,.07,px);
             col*=(.93+.14*h1(i+k.y))*mix(1.,.55+.45*smoothstep(.004,.014+px,j),near); col*=1.+(n1(p*22.)-.5)*.14*near; col*=1.-.16*smoothstep(.45,.9,n1(vec2(p.x*1.7+k.y,p.y*.12)))*smoothstep(0.,6.,p.y); }
           if(k.x>3.5){ vec2 t=p/vec2(.24,.3); t.x+=.5*mod(floor(t.y),2.); vec2 q=fract(t); col*=mix(1.,(.75+.5*h1(floor(t)))*mix(.45,1.1,smoothstep(0.,.25,q.y))*mix(.75,1.,smoothstep(0.,.12,min(q.x,1.-q.x))),1.-smoothstep(.04,.16,px)); }
-          float ao=1.;
+          float ao=1., ours=step(2.43,k.x), base1=mix(3.9,4.,ours), step1=mix(3.2,4.,ours);
           if(k.x<2.5&&abs(N.y)<.5){
             ao=mix(.72,1.,smoothstep(0.,2.2,p.y))*mix(.62,1.,smoothstep(0.,.5,a.w-.16-p.y));
             // where windows are: a grid of bays and floors, the ground floor by itself
-            bool low=p.y<3.9; float shop=low?k.z:0., curt=step(2.2,k.x), want=shop>.5?4.2:curt>.5?1.6:k.x>1.5?2.1:3., m=max(1.,floor(a.z/want+.5)), bw=a.z/m, bay=floor(p.x/bw), fl=low?0.:floor((p.y-3.9)/3.2)+1.;
-            vec2 q=vec2(p.x-bay*bw, low?p.y:p.y-3.9-(fl-1.)*3.2), lo,hi;
+            bool low=p.y<base1; float shop=low?k.z:0., curt=step(2.2,k.x), want=shop>.5?4.2:curt>.5?1.6:k.x>1.5?2.1:3., m=max(1.,floor(a.z/want+.5)), bw=a.z/m, bay=floor(p.x/bw), fl=low?0.:floor((p.y-base1)/step1)+1.; if(ours>.5) low=false;
+            vec2 q=vec2(p.x-bay*bw, fl<.5?p.y:p.y-base1-(fl-1.)*step1), lo,hi;
             if(shop>.5){ lo=vec2(.3,.5); hi=vec2(bw-.3,2.95); } else if(k.x<.5){ lo=vec2(bw*.5-.62,.85+(low?.2:0.)); hi=vec2(bw*.5+.62,2.55+(low?.2:0.)); }
-            else if(k.x<1.5){ lo=vec2(.42,.3); hi=vec2(bw-.42,2.85); } else if(curt>.5){ lo=vec2(.035,.42); hi=vec2(bw-.035,3.16); } else { lo=vec2(.06,.95); hi=vec2(bw-.06,2.8); }
+            else if(k.x<1.5){ lo=vec2(.42,.3); hi=vec2(bw-.42,2.85); } else if(curt>.5){ lo=vec2(.035,mix(.42,.06,ours)); hi=vec2(bw-.035,mix(3.16,3.5,ours)); } else { lo=vec2(.06,.95); hi=vec2(bw-.06,2.8); }
             float id=bay+fl*17.+floor(k.y)*3.1+fract(k.y)*40.; bool door=false;
             if(door&&shop<.5){ lo.y=.12; hi.y=2.75; }
             if(p.y>a.w-.45) hi=lo-1.;
@@ -714,10 +725,12 @@ export function town(scene, SUN, full = true) {
      * Without a camera everything is drawn.
      */
     cull(camera, hole) {
+      const up = share.uUp.value;
+      if (hole) hole = [hole[0], hole[1], hole[2] + up, hole[3] + up];
       share.hole.value.set(...(hole || [0, 0, 0, 0]));
       if (!camera) return parts.forEach((o) => (o.visible = true));
-      const e = camera.position;
-      frustum.setFromProjectionMatrix(m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      const e = camera.position.clone().setY(camera.position.y + up);
+      frustum.setFromProjectionMatrix(m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(new THREE.Matrix4().makeTranslation(0, -up, 0)));
       let n = 0;
       for (const p of frustum.planes) planes[n++].copy(p);
       if (hole) {

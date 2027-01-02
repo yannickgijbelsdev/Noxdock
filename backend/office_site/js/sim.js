@@ -2,7 +2,8 @@
 // live.js puts real agents in the same room.
 import * as THREE from 'three';
 import { Person, damp, wrap } from './people.js';
-import { route, free, blockDisc } from './nav.js';
+import { route, free, blockDisc, on } from './nav.js';
+import { moreDesks, CHAIRS, shown, view } from './plan.js';
 import { GROUND, BENCHES, DOOR as ENTRY } from './street.js';
 import { bite } from './orders.js';
 import { SPOT as BENCHSPOT } from './robot/bench.js';
@@ -77,6 +78,7 @@ export class Agent {
     this.q = null;
     this.spd = 0;
     this.radius = 0.3;
+    this.floor = 1; // Noxdock: the storey they are on, see plan.js
   }
   set(state, doing) {
     this.state = state;
@@ -108,7 +110,10 @@ export class Office {
     this.speed = 1;
     this.pausedNeed = 0;
     this.out = 0;
-    this.seats = room.layout.seats.map((s) => {
+    // Noxdock: the second floor has the same places, and eight desks more
+    const more = moreDesks(room.layout).seats,
+      all = [...room.layout.seats.map((s) => ({ ...s, n: s.id, floor: 1 })), ...room.layout.seats.map((s) => ({ ...s, id: 30 + s.id, n: s.id, floor: 2 })), ...more.map((s) => ({ ...s, floor: 2 }))];
+    this.seats = all.map((s) => {
       const back = s.kind === 'desk' ? 0.03 : 0.02,
         x = s.p[0] - s.f[0] * back,
         y = s.p[1] - s.f[1] * back,
@@ -127,14 +132,18 @@ export class Office {
         };
         o.screen = new THREE.Vector3(sc[0], 1.08, -sc[1]);
       }
-      blockDisc(x - s.f[0] * 0.1, -(y - s.f[1] * 0.1), 0.28);
+      blockDisc(x - s.f[0] * 0.1, -(y - s.f[1] * 0.1), 0.28, s.floor);
+      room.floors.at(s.floor).add(ch);
       return o;
     });
     this.sofas = [
       { x: 0.98, y: 2.35, f: [1, 0], h: 0 },
       { x: 4.5, y: 3.43, f: [-0.93, 0.34] },
       { x: 12.98, y: 9.3, f: [0.33, -0.94] },
-    ].map((s) => ({ ...s, z: -s.y, yaw: yawOf(...s.f), who: null }));
+    ].map((s) => ({ ...s, z: -s.y, yaw: yawOf(...s.f), who: null, floor: 1 }));
+    /** The chairs of the restaurant. */
+    this.diner = CHAIRS.map(([x, y, fx, fy]) => ({ kind: 'diner', floor: 3, x, y, z: -y, yaw: yawOf(fx, fy), who: null }));
+    for (const s of this.diner) blockDisc(s.x, s.z, 0.2, 3);
     this.benches = BENCHES.map((s) => ({ ...s, who: null })); // in front of the building
     this.agents = [];
     this.busy = {};
@@ -155,6 +164,27 @@ export class Office {
   /** Everybody with a body: the people, and you if you walk around (you.js). Nothing that counts agents may use this. */
   get all() {
     return this.you ? [...this.agents, this.you] : this.agents;
+  }
+  /** Noxdock: the place with this number on the storey you look at. */
+  at(n) {
+    const f = shown();
+    return this.seats.find((s) => s.n === n && s.floor === f) || NOWHERE;
+  }
+  /** Everybody who is on one of the storeys upstairs. */
+  upstairs(f) {
+    return this.agents.filter((a) => a.floor === f && !this.below(a));
+  }
+  /** Every place to sit on the storey somebody is on. */
+  places(a) {
+    return this.below(a) ? this.benches : [...this.seats, ...this.sofas, ...this.diner].filter((s) => s.floor === a.floor || s.who === a);
+  }
+  /** Who takes up room where somebody walks. */
+  near(a) {
+    return (this.bodies || this.agents).filter((o) => this.level(a, o));
+  }
+  /** Whether you could see somebody from where you look. */
+  seen(a) {
+    return this.below(a) ? view.out : !view.out && a.floor === view.n;
   }
   /** Looks that somebody has, or is about to get. */
   looks(but = null) {
@@ -199,7 +229,7 @@ export class Office {
     const p = a.p;
     a.set('walk');
     const still = () =>
-      (this.bodies || this.agents)
+      this.near(a)
         .filter((o) => o !== a && !o.seat && o.spd < 0.15 && this.level(a, o) && Math.hypot(o.p.pos.x - x, o.p.pos.z - z) > 0.5)
         .map((o) => o.p.pos);
     let pts = route(p.pos.x, p.pos.z, x, z, still()),
@@ -237,7 +267,7 @@ export class Office {
       // keep to the right and slow down when somebody is in front
       let block = 1,
         side = 0;
-      for (const o of this.bodies || this.agents)
+      for (const o of this.near(a))
         if (o !== a && this.level(a, o)) {
           const dx = o.p.pos.x - p.pos.x,
             dz = o.p.pos.z - p.pos.z,
@@ -277,7 +307,7 @@ export class Office {
       }
       // around the coffee robot, not through it
       const c = this.coffee?.g.pos,
-        rc = c && p.pos.y > -1 ? Math.hypot(nx - c.x, nz - c.z) : 9;
+        rc = c && p.pos.y > -1 && a.floor === this.coffee.floor ? Math.hypot(nx - c.x, nz - c.z) : 9;
       if (rc < 0.46 && rc > 0.01 && !(last && d < 0.45)) {
         const e = Math.min(0.46 - rc, 0.5 * dt) / rc,
           // sideways too, so that nobody pushes straight against it
@@ -301,7 +331,7 @@ export class Office {
       }
       if ((plan += dt) > 1.4 && !last) {
         plan = 0;
-        if ((this.bodies || this.agents).some((o) => o !== a && !o.seat && Math.hypot(o.p.pos.x - p.pos.x, o.p.pos.z - p.pos.z) < 2.4)) {
+        if (this.near(a).some((o) => o !== a && !o.seat && Math.hypot(o.p.pos.x - p.pos.x, o.p.pos.z - p.pos.z) < 2.4)) {
           pts = route(p.pos.x, p.pos.z, x, z, still());
           k = 1;
         }
@@ -369,10 +399,33 @@ export class Office {
   }
   /** Whether two people are on the same storey. */
   level(a, o) {
-    return Math.abs(a.p.pos.y - o.p.pos.y) < 1;
+    return Math.abs(a.p.pos.y - o.p.pos.y) < 1 && (this.below(a) || (a.floor || 1) === (o.floor || 1));
   }
   get gates() {
     return { IN, OUT, HALL };
+  }
+  /** Noxdock: with the lift to another storey of the office. */
+  *storey(a, f) {
+    f ||= 1;
+    if (this.below(a)) {
+      a.floor = f;
+      return yield* this.up(a);
+    }
+    if (a.floor === f) return;
+    if (a.instant) return void (a.floor = f); // the first picture: they are there already
+    a.trip = true;
+    if (a.p.pos.x < 18 || a.p.pos.z > -4.85) {
+      yield* this.walk(a, ...IN);
+      yield* this.go(a, ...OUT);
+    }
+    yield* this.ride(a);
+    yield* this.wait(1.4 + 0.5 * Math.abs(f - a.floor));
+    a.floor = f;
+    on(f);
+    if (shown() === f) this.sound?.fx('lift', { x: HALL[0], z: -8.0 });
+    yield* this.go(a, ...OUT);
+    yield* this.go(a, ...IN);
+    a.trip = false;
   }
   /** Down with the lift and out through the entrance. */
   *down(a) {
@@ -433,7 +486,7 @@ export class Office {
   doors(dt) {
     const d = this.R.door,
       o = this.R.out,
-      up = this.all.filter((a) => !a.seat && !this.below(a)),
+      up = this.all.filter((a) => !a.seat && !this.below(a) && a.floor === shown()),
       down = [...this.all, ...(this.visitors?.() || [])].filter((a) => !a.seat && this.below(a)),
       moves = (a) => a.p.pos.x > 18.1 && a.p.pos.z < -6.6 && a.spd > 0.05,
       go = (k, on, a, b) => damp(k || 0, on ? 1 : 0, on ? a : b, dt);
@@ -481,11 +534,12 @@ export class Office {
     }
   }
   *sit(a, s) {
+    if (s.floor) yield* this.storey(a, s.floor); // Noxdock
     s.who = a;
     const p = a.p,
       L = p.startFor('sitDownL', s.x, s.z, s.yaw),
       Q = p.startFor('sitDownR', s.x, s.z, s.yaw),
-      ok = (q) => free(q.x, q.z) && !(this.bodies || this.agents).some((o) => o !== a && Math.hypot(o.p.pos.x - q.x, o.p.pos.z - q.z) < 0.5);
+      ok = (q) => free(q.x, q.z) && !this.near(a).some((o) => o !== a && Math.hypot(o.p.pos.x - q.x, o.p.pos.z - q.z) < 0.5);
     const dl = Math.hypot(L.x - p.pos.x, L.z - p.pos.z) + (ok(L) ? 0 : 50),
       dr = Math.hypot(Q.x - p.pos.x, Q.z - p.pos.z) + (ok(Q) ? 0 : 50),
       left = dl <= dr,
@@ -542,10 +596,11 @@ export class Office {
       L = e('standUpL'),
       Q = e('standUpR'),
       bad = ([x, z]) =>
-        (free(x, z) ? 0 : 1) + ((this.bodies || this.agents).some((o) => o !== a && Math.hypot(o.p.pos.x - x, o.p.pos.z - z) < 0.55) ? 2 : 0);
+        (free(x, z) ? 0 : 1) + (this.near(a).some((o) => o !== a && Math.hypot(o.p.pos.x - x, o.p.pos.z - z) < 0.55) ? 2 : 0);
     return bad(L) <= bad(Q) ? 'standUpL' : 'standUpR';
   }
   *lounge(a, s) {
+    if (s.floor) yield* this.storey(a, s.floor);
     s.who = a;
     s.soft = true;
     const p = a.p,
@@ -626,7 +681,7 @@ export class Office {
     x.fillStyle = g;
     x.fillRect(0, 0, 64, 64);
     const t = new THREE.CanvasTexture(c),
-      n = 28 * 3 + this.seats.length;
+      n = 44 * 3 + this.seats.length;
     this.blob = new THREE.InstancedMesh(
       new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({
@@ -652,18 +707,27 @@ export class Office {
     this.bodies = [...this.all];
     for (const r of [this.tray, this.coffee]) if (r && !r.away) this.bodies.push(r.as);
     if (dt > 0) {
+      on(1);
       this.tray?.update(dt);
+      on(this.coffee?.floor);
       this.coffee?.update(dt);
       for (const a of [...this.all]) {
         step(a, a.over ? 'over' : 'run', dt);
       }
+      on(shown());
     }
     this.doors(dt);
     for (const a of this.all) if (a.want) this.change(a);
     const M = new THREE.Matrix4(),
       v = new THREE.Vector3();
     let n = 0;
+    const now = shown();
     for (const s of this.seats) {
+      if (s.floor !== now) {
+        s.slide = s.slideT;
+        s.lit = 0;
+        continue;
+      }
       s.slide = damp(s.slide, s.slideT, 5, dt);
       const k = s.slide * (s.kind === 'desk' ? 0.22 : 0.1),
         c = Math.cos(s.yaw),
@@ -680,6 +744,12 @@ export class Office {
       const p = a.p,
         near = p.pos.distanceTo(cam) < 9;
       p.update(dt);
+      // Noxdock: whoever is on another storey isn't drawn
+      if (!a.you) {
+        const on1 = this.below(a) ? now === 1 : a.floor === now;
+        p.root.visible = on1;
+        if (!on1) continue;
+      }
       p.post(dt, near);
       p.light();
       if (a.glow) p.ac[5].add(GLOW); // the light of a screen in front of the face
@@ -696,7 +766,7 @@ export class Office {
       this.blob.setMatrixAt(n++, M.makeScale(a.seat ? 0.01 : 0.8, 1, a.seat ? 0.01 : 0.8).setPosition(p.pos.x, p.pos.y + 0.0175, p.pos.z));
     }
     const c = this.coffee;
-    if (c) {
+    if (c?.there) {
       for (const f of Object.values(c.g.feet)) this.blob.setMatrixAt(n++, M.makeScale(0.32 + f.lift, 1, 0.32 + f.lift).setPosition(f.x + Math.sin(f.yaw) * 0.06, 0.0185, f.z + Math.cos(f.yaw) * 0.06));
       this.blob.setMatrixAt(n++, M.makeScale(0.8, 1, 0.8).setPosition(c.g.pos.x, 0.0175, c.g.pos.z));
     }
@@ -704,9 +774,12 @@ export class Office {
     this.blob.instanceMatrix.needsUpdate = true;
   }
 }
+/** No place: a screen of a desk that this storey doesn't have. */
+const NOWHERE = { who: null, x: 0, z: 0 };
 function step(o, k, dt) {
   const g = o[k];
   if (!g) return;
+  on(o.floor); // the map of the storey they are on
   if (!g.started) {
     g.started = true;
     g.next();

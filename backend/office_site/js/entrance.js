@@ -86,7 +86,8 @@ export function entrance(scene, probes) {
       return m;
     },
     F = (c, s, w) => (c.font = `${w} ${s}px "Instrument Sans", system-ui, sans-serif`);
-  face(0.24, 0.1, 192, 80, (c) => {
+  let level = 2;
+  const digit = (c) => {
     c.fillStyle = '#0a0d0e';
     c.beginPath();
     c.roundRect(0, 0, 192, 80, 12);
@@ -94,8 +95,9 @@ export function entrance(scene, probes) {
     F(c, 58, 600);
     c.fillStyle = '#ffb45c';
     c.textAlign = 'center';
-    c.fillText('2', 96, 60);
-  }, LIFT.x, LIFT.h + 0.2, -7.975, 0);
+    c.fillText(String(level), 96, 60);
+  };
+  const number = face(0.24, 0.1, 192, 80, digit, LIFT.x, LIFT.h + 0.2, -7.975, 0);
   face(0.036, 0.036, 64, 64, (c) => {
     c.strokeStyle = '#ffd9a6';
     c.lineWidth = 7;
@@ -173,6 +175,13 @@ export function entrance(scene, probes) {
       badgeMat.emissiveIntensity = open > 0.12 ? 2.1 : 0.9;
     },
     setBrand: drawBrand,
+    /** Noxdock: the number over the lift. The ground floor is 1. */
+    floor(n) {
+      if (n === level) return;
+      level = n;
+      digit(number.material.map.image.getContext('2d'));
+      number.material.map.needsUpdate = true;
+    },
     /** How far the lift is open, 0 to 1. */
     open(k) {
       this.lift = k;

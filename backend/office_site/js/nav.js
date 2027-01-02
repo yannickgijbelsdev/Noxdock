@@ -2,6 +2,7 @@
 // The terrace in front of the building and the pavement are on the same grid, at negative y (z above 0). No way leads there: it's one storey
 // down, and people take the lift (Office.down in sim.js).
 import { BLOCKS, outsideFloor } from './street.js';
+import { MORE_DESKS, TABLES } from './plan.js';
 const S = 0.1,
   X0 = -3,
   Y0 = -11,
@@ -61,9 +62,19 @@ export const DISC = [
   [15.4, 5.2, 0.16],
   [17.74, 4.42, 0.17],
 ];
+/** Noxdock: the storeys above have the same walls. These stand on the office floor only; the numbers are places in RECT and DISC. */
+const ONLY1 = new Set([[0.3, 1.6], [2.25, 2.25], [4.1, 3.0], [4.1, 1.55], [0.5, 0.9], [11.85, 7.12], [15.87, 10.15], [1.28, 5.48], [5.46, 7.42], [17.32, 9.02], [0.0, 4.02], [18.14, 4.0], [21.55, 3.9], [22.17, 0.65], [19.45, 1.34]].map(String)),
+  DESKS = new Set([[6.9, 2.5], [11.7, 2.5]].map(String)),
+  plan = (f) => RECT.filter((r) => f === 1 || (!ONLY1.has(`${r[0]},${r[1]}`) && (f === 2 || !DESKS.has(`${r[0]},${r[1]}`)))).concat(f === 2 ? MORE_DESKS : f === 3 ? TABLES : []);
 const R = 0.25,
-  G = new Uint8Array(NX * NY);
-for (let j = 0; j < NY; j++)
+  MAPS = [1, 2, 3].map(() => new Uint8Array(NX * NY));
+let G = MAPS[0];
+/** Which storey the next questions are about: 1 the office, 2 the office above it, 3 the restaurant. */
+export const on = (f) => void (G = MAPS[(f || 1) - 1]);
+for (const f of [1, 2, 3]) {
+ const RECTS = plan(f);
+ on(f);
+ for (let j = 0; j < NY; j++)
   for (let i = 0; i < NX; i++) {
     const x = X0 + (i + 0.5) * S,
       y = Y0 + (j + 0.5) * S,
@@ -71,7 +82,7 @@ for (let j = 0; j < NY; j++)
     let b = out
       ? !outsideFloor(x, -y)
       : x < R || y < R || x > 22.9 - R || y > 11 - R;
-    for (const r of out ? BLOCKS : RECT) {
+    for (const r of out ? BLOCKS : RECTS) {
       const dx = Math.max(r[0] - x, 0, x - r[2]),
         dy = Math.max(r[1] - y, 0, y - r[3]);
       if (dx * dx + dy * dy < R * R) {
@@ -87,9 +98,12 @@ for (let j = 0; j < NY; j++)
         }
     G[j * NX + i] = b ? 1 : 0;
   }
+}
+on(1);
 // chairs are added once their places are known
-export function blockDisc(x, z, r) {
-  const R2 = r + R;
+export function blockDisc(x, z, r, f = 1) {
+  const R2 = r + R,
+    G = MAPS[f - 1];
   for (let j = 0; j < NY; j++)
     for (let i = 0; i < NX; i++) if (Math.hypot(X0 + (i + 0.5) * S - x, Y0 + (j + 0.5) * S + z) < R2) G[j * NX + i] = 1;
 }

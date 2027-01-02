@@ -5,11 +5,13 @@ import * as THREE from 'three';
 import { patch, cube6, join, OUT } from './core.js';
 import { GROUND as G, LIFT, DOOR, PLANTERS, SEAT, STANDS, LAMPS, TERRACE } from './street.js';
 import { furnish } from './ground.js';
+import { HIGH } from './plan.js';
 
 const W0 = -0.42,
   W1 = 23.32, // the outer walls, west and east
   BACK = -11.7,
-  TOP = 4.35, // the edge of the roof
+  UP = 2 * HIGH, // two more storeys on top of the office, see floors.js
+  TOP = 4.35 + UP, // the edge of the roof
   UNDER = -0.5; // the ceiling of the ground floor
 export function outside(scene, T, facade, panes, name, makeChair) {
   const g = new THREE.Group(), // the building: always there
@@ -156,17 +158,18 @@ export function outside(scene, T, facade, panes, name, makeChair) {
   box(shell, M.concrete, W0 - 0.02, -0.03, BACK, W0 + 0.02, TOP, 0.14, 3);
   box(shell, M.concrete, W1 - 0.02, -0.03, BACK, W1 + 0.02, TOP, 0.14, 3);
   box(shell, M.concrete, W0, -0.03, BACK - 0.04, W1, TOP, BACK, 3);
-  box(shell, M.concrete, W0, 3.5, -0.25, W1, TOP, 0.14, 3);
+  for (const y of [3.5, 3.5 + HIGH, 3.5 + UP]) box(shell, M.concrete, W0, y, -0.25, W1, y > UP ? TOP : y + 0.58, 0.14, 3);
+  for (const x of [0, 5.75, 11.5, 17.25, 23]) box(shell, M.concrete, x - 0.2, 4, -0.2, x + 0.2, 3.6 + UP, 0.1, 3); // the windows between them are in town.js
   box(shell, M.dark, W0 - 0.05, TOP, -0.3, W1 + 0.05, TOP + 0.06, 0.2);
-  flat(shell, M.roof, W0, BACK, W1, 0, 3.9, 3);
+  flat(shell, M.roof, W0, BACK, W1, 0, 3.9 + UP, 3);
   for (const [x, z, w, h] of [[4, -6, 2.2, 1.15], [7, -6.4, 1.6, 0.9], [18.9, -8.7, 2.4, 1.9]]) {
-    box(shell, M.steel, x - w / 2, 3.9, z - 0.8, x + w / 2, 3.9 + h, z + 0.8);
-    box(shell, M.dark, x - w / 2 + 0.15, 4.0, z + 0.8, x + w / 2 - 0.15, 3.8 + h, z + 0.82);
+    box(shell, M.steel, x - w / 2, 3.9 + UP, z - 0.8, x + w / 2, 3.9 + UP + h, z + 0.8);
+    box(shell, M.dark, x - w / 2 + 0.15, 4.0 + UP, z + 0.8, x + w / 2 - 0.15, 3.8 + UP + h, z + 0.82);
   }
 
   // a large one on the edge of the roof
   const top = new THREE.Mesh(new THREE.PlaneGeometry(3.7, 0.783), sign.material);
-  top.position.set(7.2, 3.93, 0.17);
+  top.position.set(7.2, 3.93 + UP, 0.17);
   top.renderOrder = 4;
   shell.add(top);
   // over 600 boxes and cushions, but few materials
@@ -174,6 +177,18 @@ export function outside(scene, T, facade, panes, name, makeChair) {
   join(g, [...leaves, ...panes, tag, sign]);
   join(shell, [top]);
 
+  // the storeys under you when you are higher up: seen from above, without the roof
+  const under = [1, 2].map((n) => {
+    const o = new THREE.Group(),
+      y = -n * HIGH;
+    box(o, M.concrete, W0, y - 0.03, BACK, W1, y + HIGH - 0.07, -0.16, 3);
+    box(o, M.dark, W0 + 0.1, y + 0.1, -0.16, W1 - 0.1, y + 3.4, -0.1);
+    for (let i = 0; i < 16; i++) box(o, M.lamp, 0.3 + i * 1.43, y + 0.25, -0.1, 1.5 + i * 1.43, y + 3.25, -0.09).castShadow = false;
+    o.visible = false;
+    join(o, []);
+    scene.add(o);
+    return o;
+  });
   // ---- in front of it: the terrace with benches, planters with tall grass, low lamps
   const terrace = () => {
     const y = new THREE.Group(),
@@ -239,6 +254,11 @@ export function outside(scene, T, facade, panes, name, makeChair) {
   return {
     group: g,
     shell,
+    /** Shows the n storeys between you and the ground floor. */
+    between(n) {
+      under.forEach((o, i) => (o.visible = i < n && !shell.visible));
+    },
+    under,
     within,
     k: 0,
     lift: 0,

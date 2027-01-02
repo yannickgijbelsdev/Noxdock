@@ -6,6 +6,7 @@ import { damp, wrap } from './people.js';
 import { cast, known } from './cast.js';
 import { free, nearest } from './nav.js';
 import { GROUND, DOOR } from './street.js';
+import { NAMES, view } from './plan.js';
 import { tend, stop as leaveBench, SPOT as BENCHSPOT } from './robot/bench.js';
 import { PROBE } from './robot/lab.js';
 import { END } from './fun/tennis.js';
@@ -181,6 +182,7 @@ export class You {
       { cam } = this.page,
       at = this.clear(...nearest(cam.t.x, cam.t.z), 1.3);
     a.p.pos.set(at[0], at[1] > 0.3 ? GROUND : 0, at[1]);
+    a.floor = view.out ? 1 : view.n;
     a.p.setYaw(wrap(cam.az + Math.PI));
     a.p.play('idle', { fade: 0 });
     this.sim = S;
@@ -334,7 +336,7 @@ export class You {
       }
       old.return();
     }
-    for (const s of [...this.sim.seats, ...this.sim.sofas, ...this.sim.benches])
+    for (const s of this.sim.places(this.a))
       if (s.who === a && a.seat !== s) {
         s.who = null;
         if (s.slideT !== undefined) s.slideT = 1;
@@ -455,10 +457,21 @@ export class You {
   trip(way) {
     return way === 'up' ? ['Go up to the office', () => this.run(this.ride('up'))] : ['Go down to the street', () => this.run(this.ride('down'))];
   }
+  /** Noxdock: with the lift to the other storeys. */
+  lifts() {
+    const a = this.a;
+    return [1, 2, 3].filter((f) => f !== a.floor || this.sim.below(a)).map((f) => [f === 3 ? 'Go to the restaurant' : f === 2 ? 'Go to the second office' : 'Go to the office', () => this.run(this.ride(f))]);
+  }
   *ride(way) {
     const S = this.sim,
       a = this.a;
     if (a.seat) yield* S.stand(a);
+    if (way > 0) {
+      this.to = null;
+      yield* S.storey(a, way);
+      if (this.first) this.yaw = a.p.yaw;
+      return;
+    }
     this.to = way === 'up' ? [DOOR.x, 0.6] : [17.3, -5.44];
     yield* way === 'up' ? S.up(a) : S.down(a);
     this.to = null;
@@ -571,11 +584,11 @@ export class You {
       q = new V(),
       below = this.sim.below(this.a),
       level = below ? GROUND : 0,
-      s = [...this.sim.seats, ...this.sim.sofas, ...this.sim.benches]
+      s = this.sim.places(this.a)
         .filter((s) => s.who !== this.a && (s.y === GROUND) === below && ray.distanceToPoint(q.set(s.x, level + (s.kind ? 0.5 : 0.42), s.z)) < (s.kind ? 0.27 : 0.42))
         .sort((a, b) => Math.hypot(a.x - o.x, a.z - o.z) - Math.hypot(b.x - o.x, b.z - o.z))[0];
     if (s) return { seat: s, name: s.kind ? 'Chair' : s.y === GROUND ? 'Bench' : 'Sofa' };
-    const x = !below && SPOTS.find((x) => ray.distanceToPoint(q.set(x.at[0], x.h, -x.at[1])) < x.r);
+    const x = !below && SPOTS.find((x) => (this.a.floor === 1 || (this.a.floor === 2 && ['kitchen', 'shelf'].includes(x.id))) && ray.distanceToPoint(q.set(x.at[0], x.h, -x.at[1])) < x.r);
     if (x) return { spot: x.id, name: x.name };
     if (d.y > -0.02) return null;
     const k = (level - o.y) / d.y,
@@ -594,7 +607,7 @@ export class You {
       if (free(u, w) && Math.hypot(u - h.floor[0], w - h.floor[1]) < 1.3) this.run(this.walkTo(u, w));
       return;
     }
-    if (h.trip) return this.page.ui.card(h.name, h.trip === 'up' ? 'The office is upstairs.' : 'Take the lift down and get some air.', [this.trip(h.trip)], x, y);
+    if (h.trip) return this.page.ui.card(h.name, h.trip === 'up' ? 'The lift goes to every floor.' : 'Take the lift down and get some air.', h.trip === 'up' ? this.lifts() : [this.trip(h.trip), ...this.lifts()], x, y);
     if (h.spot) return this.page.ui.card(h.name, '', this.acts(h.spot), x, y);
     const s = h.seat,
       why = this.taken(s);
@@ -667,10 +680,11 @@ export class You {
         if (d < far && (f > 0.35 || d < 0.4)) L.push({ c: d - f * 0.4 - (first ? 2 : 0), name, do: fn });
       };
     const below = S.below(a);
-    if (below) add(DOOR.x, 0.6, 2.6, ...this.trip('up'));
-    else if (S.R.country.full) add(17.9, -5.44, 1.5, ...this.trip('down')); // with Surroundings off there's nothing down there
+    const lift = () => this.page.ui.card('Lift', `You are ${below ? 'on the ground floor' : `in: ${NAMES[a.floor].toLowerCase()}`}.`, [...(below || !S.R.country.full ? [] : [this.trip('down')]), ...this.lifts()], innerWidth / 2, innerHeight / 2);
+    if (below) add(DOOR.x, 0.6, 2.6, 'Take the lift', lift);
+    else add(17.9, -5.44, 1.5, 'Take the lift', lift);
     for (const o of S.agents) {
-      if (S.below(o) !== below) continue;
+      if (!S.level(a, o)) continue;
       const real = !o.off || !S.fun;
       if (real || !['tennis', 'photo', 'walk'].includes(o.kind))
         add(o.p.pos.x, o.p.pos.z, 1.9, real ? (o.state === 'need' ? `Answer ${o.name}` : `See ${o.name}`) : `Talk to ${o.name}`, () =>
@@ -678,10 +692,10 @@ export class You {
           real && o.state === 'need', // whoever needs you comes first
         );
     }
-    for (const s of [...S.seats, ...S.sofas, ...S.benches]) if ((s.y === GROUND) === below && !this.taken(s)) add(s.x, s.z, 1.15, 'Sit down', () => this.run(this.sit(s)));
+    for (const s of S.places(this.a)) if ((s.y === GROUND) === below && !this.taken(s)) add(s.x, s.z, 1.15, 'Sit down', () => this.run(this.sit(s)));
     for (const [id, [x, yy, fx, fy]] of Object.entries(GO)) {
       const c = (!S.fun && ['tennis', 'arcade'].includes(id)) || ['fleet', 'hood', 'probe'].includes(id) ? null : this.acts(id)[0];
-      if (c && !below) add(x + fx * 0.6, -(yy + fy * 0.6), 1.35, { tennis: 'Play table tennis', arcade: 'Play Bean Drop' }[id] || c[0], c[1]);
+      if (c && !below && (a.floor === 1 || (id === 'kitchen' && a.floor === 2) || (id === 'shelf' && a.floor === 2))) add(x + fx * 0.6, -(yy + fy * 0.6), 1.35, { tennis: 'Play table tennis', arcade: 'Play Bean Drop' }[id] || c[0], c[1]);
     }
     return L.sort((a, b) => a.c - b.c)[0] || null;
   }

@@ -336,6 +336,7 @@ export class Sound {
     if (!amb) return;
     for (const a of sim.agents) {
       const p = a.p;
+      if (!p.root.visible) continue;
       if (p.typing && p.ik > 0.5 && (p.burst ?? 1) > 0.22) {
         a._keyT = (a._keyT ?? rnd() * 0.15) - dt;
         if (a._keyT <= 0) {

@@ -404,8 +404,8 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z),
   ],
   /** Noxdock: where customers wait: on the sofa, then at the long table. */
   PLACES = [
-    { x: 10.84, z: -3.05, yaw: -Math.PI / 2, soft: true, by: [[9.98, -1.35]] },
-    { x: 10.84, z: -2.24, yaw: -Math.PI / 2, soft: true, by: [[9.98, -1.35]] },
+    { x: 10.75, z: -3.05, yaw: -Math.PI / 2, soft: true, by: [[9.98, -1.35]] },
+    { x: 10.75, z: -2.24, yaw: -Math.PI / 2, soft: true, by: [[9.98, -1.35]] },
     { x: 14.2, z: -3.55, yaw: Math.PI, by: [[14.2, -2.6]] },
     { x: 15.5, z: -3.55, yaw: Math.PI, by: [[15.5, -2.6]] },
     { x: 14.2, z: -5.55, yaw: 0, by: [[12.9, -2.6], [12.9, -5.9]] },

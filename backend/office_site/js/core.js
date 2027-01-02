@@ -454,7 +454,7 @@ export class Probes {
     this.i = info;
     this.t = new Float32Array(36);
   }
-  sample(x, y, z, out) {
+  sample(x, y, z, out, up) {
     // three.js coordinates; out = array of 6 Vector3: +x -x +y -y +z -z
     if (OUT.day && (z > 0.1 || y < -0.5)) {
       // out in the street, or on the ground floor on the way there (outside.js)
@@ -490,6 +490,7 @@ export class Probes {
         this.t[j + 18] += w * this.L[n * 18 + j];
       }
     }
+    if (up) return (this.up = [12, 13, 14, 30, 31, 32].map((j) => this.t[j] / W)); // the bare light from above, for a floor (floors.js)
     const dc = U.uDayCol.value,
       day = U.uDay.value,
       lamp = U.uLamp.value,

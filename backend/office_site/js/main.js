@@ -16,6 +16,9 @@ import { loadPeople, addClips, lendClips, damp, wrap } from './people.js';
 import { STATE } from './sim.js';
 import { Live } from './live.js';
 import { GROUND } from './street.js';
+import { Floors } from './floors.js';
+import { on as mapOf } from './nav.js';
+import { view as level, shown } from './plan.js';
 import { officeFeed, hasFeed } from './feed.js';
 import { DemoOffice } from './demo.js';
 import { Screens } from './screens.js';
@@ -269,7 +272,32 @@ const VIEWS = {
   fleet: { e: [7.35, 1.5, 8.15], t: [5.7, 1.45, 8.15] },
   outside: { e: [-1, -2.2, -16.5], t: [12.6, -0.9, -1] },
   cctv: { e: [17.45, 3.05, 10.45], t: [9.0, 0.92, 3.3] },
+  // Noxdock: the storeys above, see floors.js
+  second: { e: [16.5, 1.8, 5.75], t: [9.6, 0.95, 3.5], f: 2 },
+  restaurant: { e: [16.6, 1.85, 6.1], t: [9.2, 0.95, 4.3], f: 3 },
 };
+/** Noxdock: looks at another storey. A short dark moment, like going down to the street. */
+function toFloor(n) {
+  if (n === level.n) return;
+  level.n = n;
+  if (!level.out) relevel();
+}
+function relevel() {
+  floors.show();
+  mapOf(shown());
+  scr?.redrawAll(sim);
+  things.light();
+  for (const q of sim.seats) q.lit = 0;
+  envDirty = 1;
+  reflect.ready = false;
+  renderer.shadowMap.needsUpdate = true;
+  blink();
+}
+function blink() {
+  if (T.manual || !document.body.classList.contains('ready')) return;
+  document.body.classList.add('cut');
+  setTimeout(() => document.body.classList.remove('cut'), 120);
+}
 function look(e, t, k = 2.4) {
   const d = new THREE.Vector3(e[0] - t[0], e[1] - t[1], -(e[2] - t[2]));
   goal.t.set(t[0], t[1], -t[2]);
@@ -283,6 +311,7 @@ function view(n) {
   follow = null;
   tour = 0;
   const v = VIEWS[n];
+  if (!['overview', 'outside', 'ground'].includes(n)) toFloor(v.f || 1);
   let e = v.e;
   if (n === 'overview' && innerWidth < innerHeight) e = [11.4, 26, -15];
   look(e, v.t);
@@ -449,15 +478,14 @@ const OUT0 = new THREE.Vector3(-9, GROUND + 0.35, 0.6),
   GROUND1 = new THREE.Vector3(17.1, -0.8, -0.45);
 /** Going down to the street or back up is a short dark moment, not a flight through the floor. */
 function storey() {
-  cam.out = outdoors();
+  const was = shown();
+  cam.out = level.out = outdoors();
   Object.assign(cam, { az: goal.az, po: goal.po, d: goal.d, sd: undefined });
   cam.t.copy(goal.t);
   room.setSun(cam.out);
   room.out.shell.visible = cam.out;
   renderer.shadowMap.needsUpdate = true;
-  if (T.manual || !document.body.classList.contains('ready')) return;
-  document.body.classList.add('cut');
-  setTimeout(() => document.body.classList.remove('cut'), 120);
+  shown() === was ? blink() : relevel();
 }
 let held = null; // a camera held by a game: { e, t, side }
 function moveCamera(dt) {
@@ -489,6 +517,8 @@ function moveCamera(dt) {
   }
   if (tour && !calm) goal.az += dt * 0.035;
   if (follow) {
+    const f = follow.floor || 1;
+    if (f !== level.n && !(follow.p.pos.y < -1)) toFloor(f); // they took the lift
     if (follow.robot) goal.t.set(follow.p.pos.x, 1.05, follow.p.pos.z);
     else {
       follow.p.B.Spine2.getWorldPosition(goal.t);
@@ -873,7 +903,7 @@ let sel = null;
 const WORK = new Set(['music', 'coffee', 'robot', 'fleet', 'bench', 'hood', 'probe']); // what can be clicked on a working day too
 function hit(x, y) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera);
-  const h = ray.intersectObjects([...caps.filter((o) => sim.below(o.userData.a) === !!cam.out), ...things.picks.filter((o) => !cam.out && (sim.fun || WORK.has(o.userData.thing)))], false)[0];
+  const h = ray.intersectObjects([...caps.filter((o) => sim.seen(o.userData.a)), ...things.picks.filter((o) => !cam.out && (level.n === 1 || (o.userData.thing === 'coffee' && sim.coffee?.there)) && (sim.fun || WORK.has(o.userData.thing)))], false)[0];
   const g = cam.out ? ray.intersectObjects(staff.guests.filter((o) => o.cap).map((o) => o.cap), false)[0] : null;
   hover.guest = (g && (!h || g.distance < h.distance) && g.object.userData.guest) || null;
   if (hover.guest) return (hover.thing = null);
@@ -891,7 +921,7 @@ function pickAt(x, y) {
   const now = performance.now(),
     o = ray.ray.origin,
     d = ray.ray.direction;
-  if (!cam.out && now - tapped < 420 && d.y < -0.01) {
+  if (!cam.out && level.n === 1 && now - tapped < 420 && d.y < -0.01) {
     const k = -o.y / d.y,
       px = o.x + d.x * k,
       pz = o.z + d.z * k;
@@ -925,6 +955,7 @@ function select(a) {
     return;
   }
   mark('');
+  if (!sim.below(a)) toFloor(a.floor);
   cam.k = 2.6;
   const seated = !!a.seat,
     off = seated ? (a.state === 'meet' || a.home?.kind === 'meet' ? 0.9 : 2.45) : 0.55;
@@ -1195,7 +1226,7 @@ function tags() {
     tv.y += a.seat ? 0.27 : 0.29;
     const d = tv.distanceTo(camera.position);
     tv.project(camera);
-    const on = sim.below(a) === !!cam.out && tv.z < 1 && Math.abs(tv.x) < 1.05 && Math.abs(tv.y) < 1.05,
+    const on = sim.seen(a) && tv.z < 1 && Math.abs(tv.x) < 1.05 && Math.abs(tv.y) < 1.05,
       t = a.tag;
     const big = a === sel || a === hover.a || asks(a);
     // people with a session keep their tags; someone off duty shows theirs only up close
@@ -1311,8 +1342,10 @@ async function start() {
   room = r;
   lib = l;
   await intro.step(2);
-  things = new Things(room, scene);
+  floors = new Floors(scene, room);
+  things = new Things(room, floors.office);
   gear = new Gear(things);
+  Object.assign(floors, { things, lib });
   if (rb) body = new Body(rb, scene);
   const floating = new THREE.Group();
   scene.add(floating);
@@ -1322,7 +1355,7 @@ async function start() {
   composer.insertPass(fx, 2);
   composer.insertPass(motion, 3);
   falling = new Falling(scene);
-  scr = new Screens(room, scene);
+  scr = new Screens(room, floors.desks);
   scr.walls = yours.set;
   scr.hang(yours.set.art);
   gear.itemOf = (a) => yours.item(keyOf(a));
@@ -1372,7 +1405,7 @@ async function start() {
   gone = (a) => {
     if (sel === a) {
       select(null);
-      if (!you.on) view('desks'); // don't leave the camera staring at the door
+      if (!you.on) view(['desks', 'second', 'restaurant'][level.n - 1]); // don't leave the camera staring at the door
     }
     if (hover.a === a) hover.a = null;
     a.cap.removeFromParent();
@@ -1511,6 +1544,9 @@ async function start() {
     fx,
     motion,
     staff,
+    floors,
+    level,
+    toFloor,
     LOOK,
     cam,
     goal,
@@ -1556,6 +1592,7 @@ async function start() {
   if (!T.manual) raf = requestAnimationFrame(loop);
 }
 let lib,
+  floors,
   air,
   fx,
   motion,
@@ -1591,6 +1628,7 @@ function open() {
   staff.onGuest = guest;
   window.noxdock?.hear((p) => staff.expect(p?.lobby?.waiting));
   teams = new Teams(scene);
+  teams.floors = floors;
   sim.onJoin = join;
   sim.onLeave = gone;
   sim.onEvent = () => {};
@@ -1914,6 +1952,7 @@ function frame(ms, first, dry) {
   fc++;
   renderer.info.reset();
   you.update(dt);
+  if (you.a && !sim.below(you.a) && you.a.floor !== level.n) toFloor(you.a.floor);
   // a replay goes faster than life, in steps small enough to walk around things
   for (let i = replay.on ? 3 : 1; i--; ) sim.update(first ? 1 / 60 : dt, camera.position);
   // the ground floor is seen from outside only
@@ -1923,7 +1962,8 @@ function frame(ms, first, dry) {
     staff.may = false;
     staff.come();
   }
-  staff.update(first ? 1 / 60 : Math.min(dt, 0.1), seen, camera.position);
+  staff.update(first ? 1 / 60 : Math.min(dt, 0.1), seen && shown() === 1, camera.position);
+  floors.update(first ? 1 / 60 : Math.min(dt, 0.1), camera.position, sim);
   dresser.update(dt);
   ui.update(dt);
   sound.office(dt, camera.position, sim);
@@ -1938,6 +1978,7 @@ function frame(ms, first, dry) {
     const used = sim.looks();
     for (const a of sim.agents) used.add(a.av);
     if (sim.you) used.add(sim.you.av);
+    if (floors.cook) used.add(floors.cook.av);
     for (const o of [...staff.people, ...staff.guests]) used.add(o.av).add(o.want); // Noxdock: or their pictures go while they are there
     if (dresser.on) used.add(dresser.id).add(dresser.want);
     if (sim.fun?.next) used.add(sim.fun.next);
@@ -1953,7 +1994,7 @@ function frame(ms, first, dry) {
   room.setBlinds?.(LOOK.theme === 'noc' ? 1 : LOOK.weather === 'clear' && tod > 0.75 ? 0.22 : 0, dt);
   if (!$('cctv').hidden && fc % 15 === 0) {
     const now = new Date();
-    $('cctvt').textContent = `CAM-01 · FL-02 · ${now.toISOString().slice(0, 10)} ${now.toTimeString().slice(0, 8)}`;
+    $('cctvt').textContent = `CAM-01 · FL-0${level.n + 1} · ${now.toISOString().slice(0, 10)} ${now.toTimeString().slice(0, 8)}`;
   }
   if (LOOK.director && !you.on && !sel && !drag.on && !sim.fun?.my) {
     frame.dirT = (frame.dirT || 0) - dt;
@@ -1996,11 +2037,12 @@ function frame(ms, first, dry) {
     a.cap.position.set(a.p.pos.x, a.p.pos.y + (a.seat ? 0.7 : 0.88), a.p.pos.z);
     a.cap.updateMatrixWorld();
   }
+  ring.visible = !!sel && sim.seen(sel);
   if (sel) {
     ring.position.set(sel.p.pos.x, sel.p.pos.y + 0.022, sel.p.pos.z);
     ring.material.color.set(asks(sel) ? 0xf09020 : 0x35c7a5);
   }
-  const wave = sim.agents.find((a) => asks(a) && a !== sel);
+  const wave = sim.agents.find((a) => asks(a) && a !== sel && sim.seen(a));
   needRing.visible = !!wave;
   if (wave) {
     needRing.position.set(wave.p.pos.x, wave.p.pos.y + 0.024, wave.p.pos.z);
@@ -2200,6 +2242,7 @@ function picture(fresh) {
     room.country = room.city(LOOK.outside);
     const was = room.out.thin;
     room.out.front(LOOK.outside);
+    floors.show();
     room.thin = [...room.thin.filter((o) => !was.includes(o)), ...room.out.thin];
     envDirty = 1;
   }

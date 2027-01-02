@@ -1,8 +1,8 @@
-// Noxdock: what you can order for somebody. The coffee robot brings drinks to the desk. For food they take a break: down with the
-// lift to the chef in the coffee bar, a bite at the counter or on the sofa, and back up. An agent keeps working meanwhile, and its
+// Noxdock: what you can order for somebody. The coffee robot brings drinks to the desk. For food they take a break: with the
+// lift to the restaurant on the top floor (floors.js), a bite at one of the tables, and back to the desk. An agent keeps working meanwhile, and its
 // name tag says so. Only play: nothing here ever reaches a session.
 import * as THREE from 'three';
-import { GROUND, DOOR } from './street.js';
+import { COUNTER } from './plan.js';
 import { closed, OPEN } from './hours.js';
 const R = Math.random,
   U = (a, b) => a + R() * (b - a),
@@ -25,10 +25,6 @@ export const FOOD = {
 };
 export const MOST = 5; // for one person at once
 export const WORKS = 'On a break, still working';
-/** The way from the hall to the coffee bar on the ground floor, in the room's metres. */
-const WAY = [[DOOR.x, -1.25], [17.2, -1.2], [16.1, -1.4], [6.3, -1.32]],
-  BAR = [1.75, 2.95, 4.15],
-  SOFA = [-3.05, -2.24];
 const mat = (color, roughness = 0.75) => new THREE.MeshStandardMaterial({ color, roughness, envMapIntensity: 0.8 });
 /** Something to eat, as large as in real life: centimetres, because it hangs on the bones of a hand. */
 export function bite(k) {
@@ -90,7 +86,7 @@ function* eat(S, a, goes, secs) {
       u += dt;
       t += dt;
       if (a.seat && (clip -= dt) < 0) {
-        const c = pick(['sofa', 'sofa2', 'sofaLook']);
+        const c = pick(a.seat.soft ? ['sofa', 'sofa2', 'sofaLook'] : ['sit', 'sitLook', 'sit']);
         p.play(c, { fade: 0.7, at: 0 });
         clip = p.C[c].dur * 0.9;
       }
@@ -100,10 +96,10 @@ function* eat(S, a, goes, secs) {
   a.onEat?.();
   S.hold(a, null);
 }
-/** A break: to the chef downstairs, or to the kitchen when there is no downstairs. secs: how long they stay when nothing is ordered. */
+/** A break: in the restaurant, or in the kitchen when that is closed. secs: how long they stay when nothing is ordered. */
 export function* rest(S, a, goes, secs) {
   const p = a.p,
-    out = () => S.R.country.full && !closed(); // at night there is no chef
+    out = () => !closed(); // at night there is no cook
   if (!out()) {
     const s = S.spot('island') || S.spot('window');
     if (s) {
@@ -113,59 +109,34 @@ export function* rest(S, a, goes, secs) {
     yield* eat(S, a, goes, secs);
     return;
   }
-  yield* down(S, a);
+  yield* S.storey(a, 3);
   const go = () => goes() && out(),
-    used = (S.atBar ??= {});
-  const bar = BAR.find((x) => !used[x]) ?? BAR[1];
+    used = (S.atBar ??= {}),
+    bar = [0, 1, 2].find((i) => !used[i]) ?? 1,
+    c = COUNTER[bar];
   used[bar] = a;
-  for (const q of WAY.slice(1)) yield* S.go(a, ...q);
-  yield* S.go(a, 6.3, -3.9);
-  yield* S.go(a, bar, -4.12);
-  yield* S.face(a, Math.PI);
-  p.play('talk', { fade: 0.4 });
-  yield* S.wait(4);
+  try {
+    yield* S.walk(a, c.x, c.z, c.yaw);
+    a.orders = true;
+    p.play('talk', { fade: 0.4 });
+    yield* S.wait(4);
+  } finally {
+    a.orders = false;
+    if (used[bar] === a) used[bar] = null;
+  }
   const food = a.meal?.length > 0,
-    z = R() < 0.6 && SOFA.find((z) => !used[z]);
-  if (z && go()) {
-    used[bar] = null;
-    used[z] = a;
+    L = S.diner.filter((s) => !s.who),
+    // company first: a table where somebody sits already, or else one by the window
+    s = L.sort((x, y) => place(S, x) - place(S, y))[0];
+  if (s && go()) {
     S.hold(a, a.meal?.[0] || 'mug');
-    yield* S.go(a, 6.3, -3.9);
-    yield* S.go(a, 6.3, -1.32);
-    yield* S.go(a, 8.72, -1.35);
-    const s = { x: 8.02, z, yaw: Math.PI / 2, y: GROUND, soft: true, who: a },
-      st = p.startFor('sofaDown', s.x, s.z, s.yaw);
-    yield* S.go(a, st.x, st.z);
-    yield* S.face(a, st.yaw);
-    yield* S.settle(a, st);
-    p.move('sofaDown', 1.15);
-    while (p.mv) yield;
-    a.seat = s;
+    yield* S.sit(a, s);
     yield* eat(S, a, go, food ? 8 : secs);
     yield* S.stand(a);
-    yield* S.go(a, 8.72, -1.35);
-  } else {
-    yield* eat(S, a, go, food ? 8 : secs);
-    yield* S.go(a, 6.3, -3.9);
-    yield* S.go(a, 6.3, -1.32);
-  }
-  for (const k in used) if (used[k] === a) used[k] = null;
-  for (const q of WAY.slice(0, 3).reverse()) yield* S.go(a, ...q);
-  yield* S.up(a);
+  } else yield* eat(S, a, go, food ? 8 : secs);
+  if (a.off) yield* S.storey(a, 1);
 }
-/** With the lift to the hall on the ground floor, like Office.down, but not out of the door. */
-function* down(S, a) {
-  const { IN, OUT, HALL } = S.gates;
-  a.trip = true;
-  yield* S.walk(a, ...IN);
-  yield* S.go(a, ...OUT);
-  yield* S.ride(a);
-  yield* S.wait(1.6);
-  a.p.pos.y = GROUND;
-  S.sound?.fx('lift', { x: HALL[0], y: GROUND, z: -8.0 });
-  yield* S.go(a, HALL[0], -6.2);
-  yield* S.go(a, ...WAY[0]);
-}
+const place = (S, s) => (S.diner.some((o) => o.who && Math.hypot(o.x - s.x, o.z - s.z) < 1.6) ? 0 : 3) + (s.x > 18 ? 2 : 0) + (s.z < -6 ? 4 : 0) + R();
 
 const $ = (i) => document.getElementById(i),
   el = (t, c, x) => Object.assign(document.createElement(t), { className: c || '', textContent: x || '' }),
@@ -217,8 +188,8 @@ export class Orders {
         why = c ? c.status(a) : { can: false, text: 'The coffee robot is not here' };
       if (why.can) c.order(a, 'you', k);
       else say = `${why.text}.`;
-    } else if (closed()) say = `The chef has gone home. You can order food again from ${OPEN}:00.`;
-    else if (!S.meal(a, k)) say = (a.meal?.length || 0) >= MOST ? `${a.name} has enough to eat.` : a.state === 'need' ? `${a.name} is waiting for your answer first.` : `${a.name} can’t go down just now.`;
+    } else if (closed()) say = `The cook has gone home. You can order food again from ${OPEN}:00.`;
+    else if (!S.meal(a, k)) say = (a.meal?.length || 0) >= MOST ? `${a.name} has enough to eat.` : a.state === 'need' ? `${a.name} is waiting for your answer first.` : `${a.name} can’t go to the restaurant just now.`;
     $('ordn').textContent = say || `${(kind === 'drink' ? DRINKS : FOOD)[k][0]} ordered for ${a.name}.`;
     this.draw(true);
   }
@@ -238,7 +209,7 @@ export class Orders {
     for (const o of c?.queue || []) rows.push([DRINKS[o.what || 'coffee'][0], o.who.name, 'in line']);
     for (const a of L) {
       if (a.eats) rows.push([FOOD[a.eats][0], a.name, 'eating now']);
-      for (const k of a.meal || []) rows.push([FOOD[k][0], a.name, a.trip ? 'with the chef' : 'going down']);
+      for (const k of a.meal || []) rows.push([FOOD[k][0], a.name, a.trip ? 'in the restaurant' : 'on the way']);
     }
     const key = JSON.stringify(rows);
     if (key === this.was) return;

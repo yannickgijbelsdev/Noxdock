@@ -2,6 +2,7 @@
 // from the feed, also for helpers that have no person in the room.
 import * as THREE from 'three';
 import { SEATED, byKind, sum } from './team.js';
+import { shown } from './plan.js';
 const COLOUR = { need: '#f09a2e', work: '#2fa37d', think: '#3d8fe0', failed: '#df4b45' };
 // where a sign hangs: between the lamps over the desks, or over the meeting table. x, z and the direction it faces
 const SPOTS = [7.7, 9.3, 12.5, 14.1].map((x) => ({ x, z: -3.3, turn: 0 })).concat({ x: 2.6, z: -8.5, turn: Math.PI / 2 });
@@ -22,7 +23,7 @@ export class Teams {
     this.dots.count = 0;
     scene.add(this.dots);
   }
-  make(spot) {
+  make(spot, floor) {
     const cv = Object.assign(document.createElement('canvas'), { width: W, height: H }),
       t = new THREE.CanvasTexture(cv),
       g = new THREE.Group(),
@@ -42,8 +43,8 @@ export class Teams {
     }
     g.position.set(spot.x, MID, spot.z);
     g.rotation.y = spot.turn;
-    this.scene.add(g);
-    return { spot, g, t, c: cv.getContext('2d'), said: '' };
+    (this.floors?.at(floor) || this.scene).add(g);
+    return { spot, floor, g, t, c: cv.getContext('2d'), said: '' };
   }
   drop(id) {
     const s = this.signs.get(id);
@@ -67,11 +68,11 @@ export class Teams {
       const a = sim.ids.get(id);
       let s = this.signs.get(id);
       if (!s) {
-        const used = new Set([...this.signs.values()].map((x) => x.spot)),
+        const used = new Set([...this.signs.values()].filter((x) => x.floor === a.home.floor).map((x) => x.spot)),
           far = (p) => Math.hypot(p.x - a.home.x, p.z - a.home.z),
           spot = SPOTS.filter((p) => !used.has(p)).sort((x, y) => far(x) - far(y))[0];
         if (!spot) continue; // the list has them all
-        this.signs.set(id, (s = this.make(spot)));
+        this.signs.set(id, (s = this.make(spot, a.home.floor)));
       }
       const said = JSON.stringify([a.d.name, a.d.helped, kids.map((k) => [k.name, k.state, k.text])]);
       if (said === s.said) continue;
@@ -87,6 +88,7 @@ export class Teams {
       l = !boss ? [] : d.parent ? [sel] : sim.agents.filter((a) => a.d?.parent === d.id && !a.leaving);
     let n = 0;
     for (const a of l.slice(0, SEATED * 2)) {
+      if (boss.floor !== a.floor || a.floor !== shown()) continue;
       boss.p.B.Head.getWorldPosition(from);
       a.p.B.Head.getWorldPosition(to);
       const up = Math.min(0.9, 0.25 + from.distanceTo(to) * 0.12);

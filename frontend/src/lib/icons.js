@@ -17,6 +17,7 @@ import { SecurityCamera as PhSecurityCameraN } from '@phosphor-icons/react/dist/
 import { Door as PhDoorN } from '@phosphor-icons/react/dist/csr/Door';
 import { Desk as PhDeskN } from '@phosphor-icons/react/dist/csr/Desk';
 import { Coffee as PhCoffeeX } from '@phosphor-icons/react/dist/csr/Coffee';
+import { ForkKnife as PhForkKnifeX } from '@phosphor-icons/react/dist/csr/ForkKnife';
 import { SignIn as PhSignInX } from '@phosphor-icons/react/dist/csr/SignIn';
 import { ContactlessPayment as PhContactlessX } from '@phosphor-icons/react/dist/csr/ContactlessPayment';
 import { IdentificationBadge as PhIdBadgeX } from '@phosphor-icons/react/dist/csr/IdentificationBadge';
@@ -330,6 +331,7 @@ export const Package = wrap(PhPackageX, 'Package');
 export const Truck = wrap(PhTruckX, 'Truck');
 export const ClipboardText = wrap(PhClipboardTextX, 'ClipboardText');
 export const Coffee = wrap(PhCoffeeX, 'Coffee');
+export const ForkKnife = wrap(PhForkKnifeX, 'ForkKnife');
 export const LogIn = wrap(PhSignInX, 'LogIn');
 export const Contactless = wrap(PhContactlessX, 'Contactless');
 export const IdBadge = wrap(PhIdBadgeX, 'IdBadge');

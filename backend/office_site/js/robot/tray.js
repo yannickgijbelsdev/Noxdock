@@ -101,9 +101,9 @@ export class Tray {
     const S = this.sim,
       fresh = (a) => this.clock - (this.servedAt.get(a) || -999) > 35;
     const off = S.fun
-      ? S.fun.off().filter((a) => a.there && !a.trip && !S.below(a) && !['tennis', 'dance', 'film', 'photo', 'snack', 'treat', 'you'].includes(a.kind))
+      ? S.fun.off().filter((a) => a.there && !a.trip && a.floor === 1 && !S.below(a) && !['tennis', 'dance', 'film', 'photo', 'snack', 'treat', 'you'].includes(a.kind))
       : [];
-    const desk = S.agents.filter((a) => !a.off && !S.below(a) && !a.leaving && (a.state === 'rest' || (a.seat?.soft && !a.p.mv))); // never somebody whose session works
+    const desk = S.upstairs(1).filter((a) => !a.off && !S.below(a) && !a.leaving && (a.state === 'rest' || (a.seat?.soft && !a.p.mv))); // never somebody whose session works
     const pool = off.length ? off : desk;
     return pool.filter(fresh); // nobody twice in a row: it goes round the office instead
   }
@@ -122,7 +122,7 @@ export class Tray {
         dist = a.seat ? 0.58 + i * 0.03 : 0.56,
         x = q.x + Math.sin(an) * dist,
         z = q.z + Math.cos(an) * dist;
-      if (z < -0.5 && free(x, z) && !S.agents.some((o) => o !== a && Math.hypot(o.p.pos.x - x, o.p.pos.z - z) < 0.5)) return { x, z, a };
+      if (z < -0.5 && free(x, z) && !S.upstairs(1).some((o) => o !== a && Math.hypot(o.p.pos.x - x, o.p.pos.z - z) < 0.5)) return { x, z, a };
     }
     const x = U(5.6, 16.5),
       z = -U(4.7, 9.8);
@@ -165,7 +165,7 @@ export class Tray {
           p.z,
           o.x,
           o.z,
-          S.agents.filter((a) => !a.seat).map((a) => a.p.pos),
+          S.upstairs(1).filter((a) => !a.seat).map((a) => a.p.pos),
         );
         this.k = 1;
         this.for = o;
@@ -183,7 +183,7 @@ export class Tray {
         d = Math.hypot(dx, dz),
         end = this.k === this.path.length - 1,
         e = wrap(Math.atan2(dx, dz) - this.yaw),
-        all = S.coffee ? [...S.agents, S.coffee.as] : S.agents,
+        all = S.coffee?.floor === 1 ? [...S.upstairs(1), S.coffee.as] : S.upstairs(1),
         // it gives way to people, and to the coffee robot
         hit = all.find((a) => {
           const ax = a.p.pos.x - p.x,
@@ -240,7 +240,7 @@ export class Tray {
     }
     // Natural human awareness: passersby & blocked people briefly glance down at the tray robot
     if (blocker && (blocker.off || blocker.state === 'rest')) blocker._trayGlance = Math.max(blocker._trayGlance || 0, 1.4);
-    for (const a of S.agents) {
+    for (const a of S.upstairs(1)) {
       if ((!a.off && a.state !== 'rest') || S.below(a) || a.p.asleep || ['tennis', 'dance', 'photo', 'arcade', 'snack'].includes(a.kind)) continue;
       const dist = Math.hypot(a.p.pos.x - p.x, a.p.pos.z - p.z);
       if (dist < 1.9 && (this.v > 0.15 || this.hop > 0.2) && this.clock - (this.glanced.get(a) || -99) > 12) {

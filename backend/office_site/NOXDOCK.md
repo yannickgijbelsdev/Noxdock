@@ -45,3 +45,5 @@ The page runs sandboxed (see `backend/office.py`). Don't serve it from `frontend
 - At night (`js/hours.js`, 22:00 to 7:00) the office is closed: no chef, no food, no strolls outside, fewer lamps. Agents work on.
 - Nobody starts table tennis when nobody else is free to play.
 - The street: `js/stops.js` (bus shelters, and one picture with number plates, bus signs and the poster), `js/traffic.js` (the crossing with lights, buses that stop, people who get on and off, umbrellas and wipers in the rain, less traffic at night: `crowd()` in `js/hours.js`).
+- `js/ground.js` (`lobby` in `GET /api/office`): a receptionist downstairs, and a customer in the waiting room for each open ticket or chat that waits for an answer. Nobody is made up. Empty from 22:00 to 7:00.
+- `js/plan.js`, `js/floors.js`: a second floor with sixteen desks and a restaurant for the staff above it. All storeys share the metres of the office; only what and who is visible changes, and the outside moves down. `view.n` is the storey you look at, `a.floor` the one somebody is on. The office fills first, then the second floor. Breaks are in the restaurant, by lift.

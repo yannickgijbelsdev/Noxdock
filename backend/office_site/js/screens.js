@@ -1,4 +1,5 @@
 // Live pictures: monitors, the task board, the meeting display, the whiteboard and the prints.
+import { moreDesks, shown } from './plan.js';
 import { logo, koodh } from './mark.js';
 import { nearest, tokensOf, short } from './usage.js';
 import { drawCosts } from './costs.js';
@@ -756,21 +757,23 @@ function real(c, t, k, a, second, own, th = 'hq') {
 }
 
 // radius, x, height (z is the wall); and radius, x, height, z, height of the ceiling
+const ROWS = 8;
 const WALL_CLOCK = [0.62, 9.9, 2.72];
 export class Screens {
   constructor(room, scene) {
     this.t = 0;
     this.n = 0;
-    const L = room.layout;
+    const more = moreDesks(room.layout), // Noxdock: the extra desks of the second floor have screens of their own, on the lower half of the picture
+      L = { ...room.layout, seats: [...room.layout.seats, ...more.seats], screens: [...room.layout.screens, ...more.screens] };
     this.tiles = [];
     this.evidenceLayer = new THREE.Group();
     this.evidenceLayer.name = 'shared-desk-evidence';
     this.evidenceSurfaces = new Map();
-    scene.add(this.evidenceLayer);
+    room.floors.office.add(this.evidenceLayer);
     this.walls = { board: 'usual', meet: 'usual' }; // what you chose under Yours
     const cv = (this.cv = document.createElement('canvas'));
     cv.width = TW * 4;
-    cv.height = TH * 4;
+    cv.height = TH * ROWS;
     this.c = cv.getContext('2d');
     this.map = new THREE.CanvasTexture(cv);
     this.map.colorSpace = THREE.SRGBColorSpace;
@@ -786,12 +789,20 @@ export class Screens {
         }),
       dm = (this.dm = glass(this.map, 1.15));
     let k = 0;
-    const pos = [],
+    let pos = [],
       nor = [],
       uv = [],
       idx = [];
-    for (const s of L.screens)
-      if (s.desk !== undefined) {
+    const ready = (to) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
+      to.add(new THREE.Mesh(g, dm));
+      [pos, nor, uv, idx] = [[], [], [], []];
+    };
+    const monitor = (s) => {
         const seat = L.seats[s.desk],
           c = Math.cos(seat.rz),
           n = Math.sin(seat.rz),
@@ -818,9 +829,10 @@ export class Screens {
         ]) {
           pos.push(...P(u, v));
           nor.push(nx * c - ny * n, 0, -(nx * n + ny * c));
-          uv.push((col + 0.004 + uu * 0.992) / 4, 1 - (row + 1 - (0.005 + vv * 0.99)) / 4);
+          uv.push((col + 0.004 + uu * 0.992) / 4, 1 - (row + 1 - (0.005 + vv * 0.99)) / ROWS);
         }
         idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+        if (s.desk > 13) return;
         // A separate surface, preferring the second monitor if a desk has two; never reuse the atlas (laptops share its tiles).
         // A desk with only one monitor still keeps its request for input, when there is one.
         const secondary = +s.id.split('_')[1] === 1;
@@ -832,7 +844,8 @@ export class Screens {
           this.evidenceSurfaces.get(s.desk)?.geometry.dispose();
           this.evidenceSurfaces.set(s.desk, { geometry: g, secondary });
         }
-      }
+      };
+    for (const s of room.layout.screens) if (s.desk !== undefined) monitor(s);
     // open laptops
     const lap = (m, tile, ry) => {
       const b = pos.length / 3,
@@ -849,14 +862,14 @@ export class Screens {
         v.set(u, w, 0.0042).applyMatrix4(m);
         pos.push(v.x, v.z, -v.y);
         nor.push(n.x, n.z, -n.y);
-        uv.push((c + 0.004 + a * 0.992) / 4, 1 - (r + 1 - (0.005 + q * 0.99)) / 4);
+        uv.push((c + 0.004 + a * 0.992) / 4, 1 - (r + 1 - (0.005 + q * 0.99)) / ROWS);
       }
       idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
     };
     const Mx = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z),
       Rz = (a) => new THREE.Matrix4().makeRotationZ(a),
       Rx = (a) => new THREE.Matrix4().makeRotationX(a);
-    [2, 5, 7].forEach((d, i) => {
+    const laptop = (d) => {
       const q = L.seats[d];
       lap(
         Mx(q.origin[0], q.origin[1], 0)
@@ -866,19 +879,19 @@ export class Screens {
           .multiply(Rx((74 * Math.PI) / 180)),
         this.tiles.findIndex((x) => x[0] === d && x[1] === 0),
       );
-    });
+    };
+    [2, 5, 7].forEach(laptop);
     lap(
       Mx(2.79, 9.38, 0.85)
         .multiply(Rz(Math.PI / 2))
         .multiply(Rx(((90 - 16) * Math.PI) / 180)),
       1,
     );
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
-    scene.add(new THREE.Mesh(g, dm));
+    ready(scene);
+    for (const s of L.screens) if (s.desk > 13) monitor(s);
+    for (const s of more.seats) if ([2, 5, 7].includes(s.like)) laptop(s.n);
+    ready(room.floors.second);
+    this.base = this.tiles.filter((t) => t[0] < 14).length;
     this.tiles.forEach((_, i) => this.tile(i));
     const wall = (id, w, h, e) => {
       const s = L.screens.find((x) => x.id === id),
@@ -918,7 +931,7 @@ export class Screens {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(...a.s));
       m.position.set(a.p[0], a.p[2], -a.p[1]);
       m.rotation.y = Math.PI / 2;
-      scene.add(m);
+      (room.floors?.scene || scene).add(m); // on every storey
       print(m, t, 0.6);
       this.prints.push({ c: q.getContext('2d'), t, own: null });
     });
@@ -971,7 +984,7 @@ export class Screens {
         const pin = new THREE.Mesh(new THREE.CircleGeometry(r * 0.05, 24), red);
         pin.position.z = 0.014;
         g.add(pin);
-        scene.add(g);
+        (room.floors?.scene || scene).add(g);
         // it gets the light of the place it hangs in, and is a little lit itself so that it can be read in the evening
         const ac = cube6();
         f.material = patch(new THREE.MeshStandardMaterial({ map: face, roughness: 0.5, emissive: 0xffffff, emissiveMap: face, emissiveIntensity: 0.14 }), 'p', { ac });
@@ -985,31 +998,31 @@ export class Screens {
   tile(i) {
     const [d, m, col, row] = this.tiles[i],
       c = this.c,
-      job = this.sim?.agents.find((a) => this.live && a.home === this.live.seats[d])?.job,
+      job = this.sim?.agents.find((a) => this.live && a.home === this.live.at(d))?.job,
       own = ofJob(job, m, (x) => this.gear && x.drawImage(this.gear.map.c.canvas, 0, this.live ? 32 : 5, TW, this.live ? TH - 32 : 294));
     c.save();
     c.translate(col * TW, row * TH);
     c.beginPath();
     c.rect(0, 0, TW, TH);
     c.clip();
-    const s = this.live?.seats[d].who,
+    const s = this.live?.at(d).who,
       th = this.theme || 'hq';
-    const self = this.live?.agents.find((a) => a.home === this.live.seats[d] && a.seat === a.home);
+    const self = this.live?.agents.find((a) => a.home === this.live.at(d) && a.seat === a.home);
     if (self && self.login !== null && self.login !== undefined) return signIn(c, self, m > 0), void c.restore();
     // Noxdock: koodh.com is open on the second screen of every other desk
     if (m > 0 && d % 2 === 0 && koodh(c, this.t + d * 7, TW, TH)) return void c.restore();
-    if (s?.pc && s.off && s.seat === this.live.seats[d]) funDesk(c, s.pc, this.live.fun.clock - s.pc.t0, m > 0, this.live.fun);
+    if (s?.pc && s.off && s.seat === this.live.at(d)) funDesk(c, s.pc, this.live.fun.clock - s.pc.t0, m > 0, this.live.fun);
     else if (this.live)
       real(
         c,
         this.t + d * 13,
         d * 2 + m + 1,
-        this.live.agents.find((a) => a.home === this.live.seats[d] && (a.seat === a.home || a.state !== 'rest')),
+        this.live.agents.find((a) => a.home === this.live.at(d) && (a.seat === a.home || a.state !== 'rest')),
         m > 0,
         own,
         th,
       );
-    else (own || KIND[d][m])(c, this.t + d * 13, d * 2 + m + 1);
+    else (own || KIND[d % 8][m])(c, this.t + d * 13, d * 2 + m + 1);
     c.restore();
   }
   /** Keep a shared image at a reserved desk while its session takes a break, never under another occupant. */
@@ -1432,6 +1445,7 @@ export class Screens {
   }
   /** Redraws every workstation display, wall board and meeting screen right away (e.g. after switching floor style). */
   redrawAll(sim) {
+    if (shown() === 3) return;
     this.sim = sim;
     this.tiles.forEach((_, i) => this.tile(i));
     this.map.needsUpdate = true;
@@ -1477,15 +1491,16 @@ export class Screens {
     if (this.acc < 0.11) return;
     this.acc = 0;
     this.n++;
-    this.tile(this.n % this.tiles.length);
-    this.tile((this.n + 7) % this.tiles.length);
+    const many = shown() === 2 ? this.tiles.length : this.base;
+    this.tile(this.n % many);
+    this.tile((this.n + 7) % many);
     // a game or a video near the camera moves properly
-    const near = sim.fun && this.tiles.findIndex(([d, m]) => !m && sim.seats[d].who?.pc && sim.fun.seen(sim.seats[d].x, sim.seats[d].z, 3.6));
+    const near = sim.fun && this.tiles.findIndex(([d, m]) => !m && sim.at(d).who?.pc && sim.fun.seen(sim.at(d).x, sim.at(d).z, 3.6));
     if (near >= 0) this.tile(near), (this.map.needsUpdate = true);
     let fresh = false; // somebody signs in: that screen has to move
     this.tiles.forEach(([d], i) => {
-      const a = sim.seats[d].who;
-      if (a && a.home === sim.seats[d] && typeof a.login === 'number') this.tile(i), (fresh = true);
+      const a = sim.at(d).who;
+      if (a && a.home === sim.at(d) && typeof a.login === 'number') this.tile(i), (fresh = true);
     });
     if (fresh || this.n % 5 === 0) this.map.needsUpdate = true;
     if (this.n % 24 === 1) this.drawBoard(sim);

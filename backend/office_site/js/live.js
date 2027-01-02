@@ -12,7 +12,7 @@ const R = Math.random,
   U = (a, b) => a + R() * (b - a),
   pick = (a) => a[Math.floor(R() * a.length)],
   cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
-export const ROOM_FOR = 13;
+export const ROOM_FOR = 29; // Noxdock: 24 desks on two floors, and five places with a laptop
 const MAP = { need: 'need', work: 'work', think: 'think', idle: 'rest', failed: 'failed', quiet: 'quiet' };
 const isFlow = (a) => String(a.d.id).startsWith('flow:'); // Noxdock: a flow that isn't busy soon goes to the meeting room, see choose() in fun.js
 const active = (d) => d.state === 'work' || d.state === 'think' || d.state === 'quiet';
@@ -70,7 +70,7 @@ export class Live extends Office {
       if (s.kind !== 'desk') {
         s.keys = { p: new THREE.Vector3(s.x, 0.772, s.z).addScaledVector(s.fwd, 0.5), fwd: s.fwd, right: s.right };
         s.screen = new THREE.Vector3(s.x, 0.92, s.z).addScaledVector(s.fwd, 0.72);
-        if (s.id !== 13) s.laptop = this.laptop(s);
+        if (s.n !== 13 && s.floor === 1) s.laptop = this.laptop(s);
       }
     }
   }
@@ -99,7 +99,7 @@ export class Live extends Office {
     });
     g.visible = false;
     g.userData.screen = f;
-    this.scene.add(g);
+    this.R.floors.at(s.floor).add(g);
     return g;
   }
   /** Takes the newest picture from the feed and brings the room in line with it. */
@@ -148,16 +148,18 @@ export class Live extends Office {
     if (d.parent && this.real.filter((a) => a.d.parent === d.parent && !a.leaving).length >= SEATED) return null;
     const taken = new Set(this.real.map((a) => a.home)),
       // somebody off duty in a chair doesn't keep it: that person takes the session, see call()
-      free = this.seats.filter((s) => s.id !== 13 && !taken.has(s) && (!s.who || (s.who.off && !s.who.going))),
+      free = this.seats.filter((s) => s.n !== 13 && (s.floor === 1 || s.kind === 'desk') && !taken.has(s) && (!s.who || (s.who.off && !s.who.going))),
       par = d.parent && this.ids.get(d.parent)?.home;
     if (!par) {
-      const o = [5, 1, 7, 3, 4, 2, 6, 0];
-      return o.map((i) => this.seats[i]).find((s) => free.includes(s)) || free[0] || null;
+      // Noxdock: the office fills first, then the floor above it, then the meeting room
+      const o = [5, 1, 7, 3, 4, 2, 6, 0],
+        nth = (s) => (s.kind !== 'desk' ? 900 : s.floor * 100 + (s.n > 13 ? 50 + s.n : o.indexOf(s.n)));
+      return free.sort((a, b) => nth(a) - nth(b))[0] || null;
     }
     const roots = this.real.filter((a) => !a.d.parent).length,
       desks = free.filter((s) => s.kind === 'desk'),
       keep = Math.max(0, 2 - Math.max(0, roots - 6)),
-      D = (s) => Math.hypot(s.x - par.x, s.z - par.z); // leave a couple of desks for new sessions
+      D = (s) => Math.hypot(s.x - par.x, s.z - par.z) + (s.floor === par.floor ? 0 : 100); // leave a couple of desks for new sessions
     if (desks.length > keep) return desks.sort((a, b) => D(a) - D(b))[0];
     return free.find((s) => s.kind !== 'desk') || desks[0] || null;
   }
@@ -184,15 +186,17 @@ export class Live extends Office {
       }
       old.return();
     }
-    for (const s of [...this.seats, ...this.sofas, ...this.benches])
+    for (const s of [...this.seats, ...this.sofas, ...this.benches, ...this.diner])
       if (s.who === a && a.seat !== s) {
         s.who = null;
         if (s.slideT !== undefined) s.slideT = 1;
       }
     a.spd = 0;
     a.p.due = null;
+    a.orders = false;
     // cut off on the way out or just back: they are in the office, so a session can have them again. The lift and the street end in across()
     if (a.trip && !this.below(a) && a.p.pos.x < 18.1) a.trip = false;
+    if (a.off && !this.below(a)) yield* this.storey(a, 1); // what people do off duty is all in the office itself
     yield* next;
   }
   /** The look you chose for a session, if no other session has it already. */
@@ -269,6 +273,7 @@ export class Live extends Office {
     a.instant = false;
   }
   *sit(a, s) {
+    if (a.instant && s.floor) a.floor = s.floor;
     if (!a.instant) return yield* super.sit(a, s);
     s.who = a;
     a.seat = s;
@@ -296,6 +301,7 @@ export class Live extends Office {
     this.ids.set(d.id, a);
     this.agents.push(a);
     const p = a.p;
+    a.floor = seat.floor;
     if (walkIn) {
       p.pos.set(...this.inLift(a));
       p.setYaw(0);
@@ -340,6 +346,7 @@ export class Live extends Office {
           if (a.stays) {
             a.stays = false;
             this.free(a);
+            yield* this.storey(a, 1);
             yield* this.fun.life(a);
           }
           this.remove(a);
@@ -371,6 +378,7 @@ export class Live extends Office {
       if (why === 'play') {
         // an open session with nothing to do: its person joins the others, and is back at the desk when work arrives
         a.playing = true;
+        yield* this.storey(a, 1);
         yield* this.fun.life(a);
       }
     }
@@ -493,7 +501,7 @@ export class Live extends Office {
         clip = 9;
       }
       if (!a.guest && R() < dt * 0.24) {
-        const dual = s.kind === 'desk' && [0, 3, 5, 6].includes(s.id),
+        const dual = s.kind === 'desk' && [0, 3, 5, 6].includes(s.like ?? s.n),
           side = dual ? pick([-0.32, -0.24, 0.24, 0.32]) : U(-0.24, 0.24);
         p.look.copy(s.screen).addScaledVector(s.right, side);
         p.look.y += U(-0.08, 0.08);
@@ -555,7 +563,7 @@ export class Live extends Office {
     // only someone with nothing to do takes a break, and it ends when work arrives
     const p = a.p,
       k = pick(['coffee', 'coffee', 'window', 'sofa', 'shelf']),
-      sofa = k === 'sofa' && pick(this.sofas.filter((x) => !x.who));
+      sofa = k === 'sofa' && a.floor === 1 && pick(this.sofas.filter((x) => !x.who));
     this.out++;
     try {
       if (sofa) {
@@ -607,6 +615,7 @@ export class Live extends Office {
     if (a.seat) yield* this.stand(a);
     this.hold(a, null);
     if (a.state !== 'need') return;
+    yield* this.storey(a, s.floor);
     yield* this.walk(a, s.x - s.fwd.x * 0.95 - s.right.x * 0.5, s.z - s.fwd.z * 0.95 - s.right.z * 0.5, null);
     p.play('wait', { fade: 0.4 });
     let w = 0,
@@ -641,11 +650,11 @@ export class Live extends Office {
     if (a.seat) yield* this.stand(a);
     this.hold(a, null);
     if (a.home.laptop) a.home.laptop.visible = false;
-    if (s && !boss.guest && !boss.leaving && this.agents.filter((o) => o.leaving).length < 3) {
+    if (s && s.floor === a.floor && !boss.guest && !boss.leaving && this.agents.filter((o) => o.leaving).length < 3) {
       // a helper hands over its result before leaving
       const side = [1, -1]
         .map((k) => ({ x: s.x + s.right.x * 0.98 * k - s.fwd.x * 0.2, z: s.z + s.right.z * 0.98 * k - s.fwd.z * 0.2 }))
-        .find((q) => !this.agents.some((b) => b !== a && Math.hypot(b.p.pos.x - q.x, b.p.pos.z - q.z) < 0.5));
+        .find((q) => !this.upstairs(a.floor).some((b) => b !== a && Math.hypot(b.p.pos.x - q.x, b.p.pos.z - q.z) < 0.5));
       if (side) {
         boss.guest = a;
         yield* this.walk(a, side.x, side.z, Math.atan2(s.x - side.x, s.z - side.z));

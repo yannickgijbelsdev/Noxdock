@@ -4,11 +4,12 @@
 // Noxdock: it only brings coffee when somebody asks for it. People drink it at their desk, sip by sip. It clears empty cups, and
 // cups that are still not finished after a quarter of an hour.
 import * as THREE from 'three';
-import { route, free } from '../nav.js';
+import { route, free, on as nav } from '../nav.js';
 import { damp, wrap } from '../people.js';
 import { Gait } from './gait.js';
 import { DOCK } from './gear.js';
 import { DRINKS, MOST as EACH } from '../orders.js';
+import { shown } from '../plan.js';
 const V = THREE.Vector3,
   R = Math.random,
   U = (a, b) => a + R() * (b - a),
@@ -55,9 +56,10 @@ export class Coffee {
   /** gear: cups, dock and screens (gear.js). on: whether the service runs. */
   constructor(sim, body, gear, { on = true } = {}) {
     Object.assign(this, { sim, body, gear, on });
+    this.floor = 1; // Noxdock: one robot for both floors with desks. Each has a charger, and from there it goes to the other
     this.g = new Gait(body);
     this.g.place(DOCK.sx, -DOCK.sy, yawOf(DOCK.fx, DOCK.fy));
-    this.as = { p: { pos: this.g.pos }, i: 1e6, spd: 0, seat: null, robot: true }; // so that people walk around it
+    this.as = { p: { pos: this.g.pos }, i: 1e6, spd: 0, seat: null, robot: true, floor: 1 }; // so that people walk around it
     this.queue = [];
     this.now = null; // the order it is working on
     this.battery = 0.83;
@@ -86,6 +88,7 @@ export class Coffee {
     if (this.queue.filter((o) => o.who === a).length + (this.now?.who === a) >= EACH) return { can: false, text: 'Has enough ordered' };
     if (this.queue.length >= MOST) return { can: false, text: 'The robot has enough orders' };
     if (a.trip || this.sim.below(a)) return { can: false, text: 'Is outside just now' };
+    if (this.where(a) === 3) return { can: false, text: 'Is in the restaurant just now' };
     return { can: !a.leaving && !a.going, text: 'Bring coffee' };
   }
   order(a, by = 'you', what = 'coffee') {
@@ -98,6 +101,32 @@ export class Coffee {
     } else this.queue.push(o);
     this.onOrder?.(o);
     return true;
+  }
+  /** The storey where somebody's cup goes: that of their desk. */
+  where(a) {
+    return a.home?.floor || a.floor || 1;
+  }
+  get folk() {
+    return this.sim.upstairs(this.floor);
+  }
+  /** Whether it is on the storey you look at. While it charges it could be on either. */
+  get there() {
+    const f = shown();
+    return f === this.floor || (f < 3 && this.docked);
+  }
+  get docked() {
+    return Math.hypot(this.g.pos.x - DOCK.sx, this.g.pos.z + DOCK.sy) < 0.06;
+  }
+  /** To the other floor with desks, from charger to charger. */
+  *to(f) {
+    if (f === this.floor) return;
+    if (!this.docked) {
+      this.job = 'Going to the other floor';
+      while (!(yield* this.go(DOCK))) yield* this.wait(1);
+      yield* this.wait(1.5);
+    }
+    this.floor = this.as.floor = f;
+    nav(f);
   }
   setOn(on) {
     this.on = on;
@@ -116,28 +145,28 @@ export class Coffee {
     this.sim.R.probes.sample(s.x, s.h + 0.1, -s.y, c.ac);
   }
   taken(s) {
-    return this.cups.some((c) => c.at !== 'hand' && c.at !== 'home' && Math.hypot(c.spot.x - s.x, c.spot.y - s.y) < 0.1);
+    return this.cups.some((c) => c.at !== 'hand' && c.at !== 'home' && c.floor === this.floor && Math.hypot(c.spot.x - s.x, c.spot.y - s.y) < 0.1);
   }
   /** The best place for somebody's cup: their desk if they have one, otherwise the nearest table the robot can get to. */
   place(a) {
     const S = this.sim,
-      seat = [a.home, a.desk !== undefined && a.desk !== null && S.seats[a.desk], a.seat].find((s) => s?.kind === 'desk');
+      seat = [a.home, a.desk !== undefined && a.desk !== null && S.seats[a.desk], a.seat].find((s) => s?.kind === 'desk' && s.floor === this.floor);
     if (seat) {
       const L = DESK(seat).filter((s) => !this.taken(s));
       if (L.length) return L[0];
     }
     const p = a.p.pos,
       far = (s) => Math.hypot(s.x - p.x, s.y + p.z) + (this.crowded(s) ? 3 : 0);
-    return TABLES.filter((s) => !this.taken(s)).sort((x, y) => far(x) - far(y))[0];
+    return TABLES.filter((s) => !this.taken(s) && (this.floor === 1 || s.x > 5 || s.y > 6)).sort((x, y) => far(x) - far(y))[0];
   }
   crowded(s) {
-    return this.sim.agents.some((o) => !o.seat && Math.hypot(o.p.pos.x - s.sx, o.p.pos.z + s.sy) < 0.55);
+    return this.folk.some((o) => !o.seat && Math.hypot(o.p.pos.x - s.sx, o.p.pos.z + s.sy) < 0.55);
   }
   /** Somebody is where the robot has to stand, or is about to be. */
   occupied(s) {
     const who = s.seat?.who;
     if (who && who.seat !== s.seat && Math.hypot(who.p.pos.x - s.sx, who.p.pos.z + s.sy) < 2.2) return true;
-    return this.sim.agents.some((o) => (!o.seat || (o.p.mv && o.seat === s.seat)) && Math.hypot(o.p.pos.x - s.sx, o.p.pos.z + s.sy) < 0.8);
+    return this.folk.some((o) => (!o.seat || (o.p.mv && o.seat === s.seat)) && Math.hypot(o.p.pos.x - s.sx, o.p.pos.z + s.sy) < 0.8);
   }
   // ---- what it does; generators like everybody else's, one step a frame
   *life() {
@@ -152,12 +181,15 @@ export class Coffee {
         clean = this.cups.find((c) => c.at === 'home');
       if (this.queue.length && clean) {
         this.now = this.queue.shift();
+        yield* this.to(this.where(this.now.who) === 2 ? 2 : 1);
         yield* this.serve(clean);
         this.now = null;
         continue;
       }
       if (empty.length) {
         const p = this.g.pos;
+        if (!empty.some((c) => c.floor === this.floor)) yield* this.to(empty[0].floor || 1);
+        for (const c of [...empty]) if (c.floor !== this.floor) empty.splice(empty.indexOf(c), 1);
         empty.sort((x, y) => Math.hypot(x.spot.sx - p.x, x.spot.sy + p.z) - Math.hypot(y.spot.sx - p.x, y.spot.sy + p.z));
         yield* this.collect(empty.find((c) => !this.crowded(c.spot)) || empty[0]);
         continue;
@@ -178,7 +210,7 @@ export class Coffee {
       let t = 0;
       while (t < 14 && !more() && this.on) {
         t += yield;
-        const near = this.sim.agents.filter((a) => a.p.pos.distanceTo(this.g.pos) < 5).sort((a, b) => a.p.pos.distanceTo(this.g.pos) - b.p.pos.distanceTo(this.g.pos))[0];
+        const near = this.folk.filter((a) => a.p.pos.distanceTo(this.g.pos) < 5).sort((a, b) => a.p.pos.distanceTo(this.g.pos) - b.p.pos.distanceTo(this.g.pos))[0];
         this.g.lookT = near && Math.floor(this.clock / 4) % 3 ? 1 : 0;
         if (near) near.p.B.Head.getWorldPosition(this.g.look);
       }
@@ -210,8 +242,9 @@ export class Coffee {
   *serve(c) {
     const o = this.now,
       name = () => o.who.name,
-      gone = () => !this.sim.agents.includes(o.who) || o.who.leaving || o.who.going || o.who.trip;
+      gone = () => !this.sim.agents.includes(o.who) || o.who.leaving || o.who.going || o.who.trip || this.where(o.who) !== this.floor;
     c.at = 'kept';
+    c.floor = this.floor;
     const drink = () => DRINKS[o.what][0];
     this.job = `${drink()} for ${name()}: making it`;
     c.coffee.material.color.setHex(DRINKS[o.what][1]);
@@ -221,7 +254,8 @@ export class Coffee {
     for (let n = 0; ; n++) {
       if (gone()) {
         // they went home: whoever is next gets it
-        const q = this.queue.shift();
+        const i = this.queue.findIndex((x) => this.where(x.who) === this.floor),
+          q = i < 0 ? null : this.queue.splice(i, 1)[0];
         if (q) Object.assign(o, q, { what: o.what }); // the cup is already full
         else break;
       }
@@ -236,7 +270,7 @@ export class Coffee {
         continue;
       }
       yield* this.put(c, s);
-      Object.assign(c, { at: 'table', who: o.who, t: -8, T: U(90, 150), full: this.top, age: 0, next: U(3, 7) });
+      Object.assign(c, { at: 'table', floor: this.floor, who: o.who, t: -8, T: U(90, 150), full: this.top, age: 0, next: U(3, 7) });
       o.who.p.B.Head.getWorldPosition(this.g.look);
       this.g.lookT = 1;
       yield* this.wait(1.1);
@@ -279,6 +313,7 @@ export class Coffee {
     while (!(yield* this.go(c.home))) yield* this.wait(0.5);
     yield* this.put(c, c.home);
     c.at = 'home';
+    c.floor = 0;
     c.who = null;
   }
   *brew(c) {
@@ -293,13 +328,13 @@ export class Coffee {
       yield* this.put(c, MACHINE, true);
       c.at = 'kept';
       yield* this.wait(0.7);
-      this.gear.stream.visible = true;
+      this.pours = true;
       for (t = 0; t < 7; t += yield) this.gear.fill(c, Math.min(this.top, (t / 6.6) * this.top));
-      this.gear.stream.visible = false;
+      this.pours = false;
       yield* this.wait(0.8);
       yield* this.take(c, MACHINE);
     } finally {
-      this.gear.stream.visible = false;
+      this.pours = this.gear.stream.visible = false;
       busy.coffee0 = this.hold = false;
     }
   }
@@ -386,7 +421,7 @@ export class Coffee {
       x = s.sx,
       z = -s.sy,
       yaw = yawOf(s.fx, s.fy),
-      others = () => S.agents.concat(S.tray ? [S.tray.as] : []),
+      others = () => this.folk.concat(S.tray && this.floor === 1 ? [S.tray.as] : []),
       still = () => others().filter((o) => !o.seat && (o.spd || 0) < 0.15 && Math.hypot(o.p.pos.x - x, o.p.pos.z - z) > 0.45).map((o) => o.p.pos);
     let pts = route(g.pos.x, g.pos.z, x, z, still()),
       k = 1,
@@ -530,6 +565,11 @@ export class Coffee {
       }
     S.R.probes.sample(g.pos.x, 1.0, g.pos.z, this.body.ac);
     this.body.eye.emissiveIntensity = damp(this.body.eye.emissiveIntensity, 2.2 - 1.7 * g.nap, 3, dt);
+    // Noxdock: cups on their shelf are on both floors, and the others where they stand
+    const now = shown();
+    this.body.root.visible = this.there;
+    for (const c of this.cups) c.g.visible = c.at === 'home' ? now < 3 : now === (c.at === 'table' && c.floor ? c.floor : this.floor);
+    gear.stream.visible = this.pours && now === this.floor;
     gear.bar.scale.y = Math.max(0.02, this.battery);
     gear.level.emissive.setHex(this.battery < LOW ? 0xf09a2e : 0x46d6a4);
     gear.robot.position.set(g.pos.x, 0.95, g.pos.z);

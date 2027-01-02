@@ -1,5 +1,6 @@
 // Things for the robots and for three of the roles: charging dock, fleet screen, small kits on desks, cups. The server room is in lab.js.
 // Like everything in fun/things.js they take their light from the probes, so nothing has to be baked again.
+import { shown } from '../plan.js';
 import * as THREE from 'three';
 import { patch, cube6 } from '../core.js';
 import { drawWeather } from '../weather.js';
@@ -34,6 +35,7 @@ export class Gear {
     this.beacons = [];
     this.plates = [];
     this.micro = [];
+    this.both = [];
     this.fleet();
     this.dock();
     this.statusLights();
@@ -51,6 +53,9 @@ export class Gear {
     this.stream.visible = false;
     things.scene.add(this.stream);
     this.robot = things.pick('coffee', 6, 0.95, -9.5, 0.62, 1.85, 0.62);
+    // Noxdock: what belongs to a desk, to the charger of the coffee robot and to its machine is on both floors with desks
+    for (const g of [...this.micro, ...this.both]) things.R.floors?.desks.add(g);
+    for (const o of [this.stream, ...this.cups.map((c) => c.g)]) things.R.floors?.scene.add(o);
     things.light();
   }
   /** Puts the right things on the desks and redraws the screens, a few times a second and only when they can be seen. */
@@ -118,7 +123,7 @@ export class Gear {
   // ---- where the robots charge
   dock() {
     const T = this.T,
-      g = T.group(DOCK.x, -DOCK.y, 0.8),
+      g = this.both[this.both.push(T.group(DOCK.x, -DOCK.y, 0.8)) - 1],
       white = T.mat(g, { color: 0xe4e2dc, roughness: 0.38, clear: true }),
       dark = T.mat(g, { color: 0x1b1e20, roughness: 0.5 }),
       orange = T.mat(g, { color: 0xd9602f, roughness: 0.45 });
@@ -180,7 +185,7 @@ export class Gear {
     const pulse = 0.5 + 0.5 * Math.sin((this.clock || 0) * 6.2),
       boost = this.theme === 'noc' ? 1.38 : this.theme === 'lab' ? 1.15 : 1;
     for (const b of this.beacons) {
-      const a = sim.agents.find((x) => !x.off && x.home?.id === b.id);
+      const a = sim.agents.find((x) => !x.off && x.home?.n === b.id && x.home.floor === shown());
       let hex = 0x000000,
         e = 0;
       if (a) {
@@ -200,7 +205,7 @@ export class Gear {
         } else if (st === 'quiet') {
           hex = 0x8d9594;
           e = 0.45;
-        } else if (a.seat?.id === b.id) {
+        } else if (a.seat?.n === b.id) {
           hex = 0x526063;
           e = 0.25;
         }
@@ -238,7 +243,7 @@ export class Gear {
   updatePlates(sim) {
     const cols = { work: '#24b082', think: '#4288e6', need: '#ff9a26', failed: '#dc3e30', meet: '#8a63c9', talk: '#8a63c9', quiet: '#8d9594' };
     for (const p of this.plates) {
-      const a = sim.agents.find((x) => !x.off && x.home?.id === p.id),
+      const a = sim.agents.find((x) => !x.off && x.home?.n === p.id && x.home.floor === shown()),
         name = a ? a.name : `Desk ${p.id + 1}`,
         sub = a ? (a.d?.project || a.role || a.job || 'Active') : 'Available',
         st = a ? a.state : 'empty',
@@ -645,6 +650,11 @@ export class Gear {
   }
   // ---- what stands on a desk for a role
   /** job: embedded, electronics, fleet, or nothing. seat: one of the desks. */
+  /** Puts something on the storey of its desk. */
+  on(seat, g) {
+    this.T.R.floors?.at(seat.floor).add(g);
+    return g;
+  }
   kit(seat, job) {
     const k = this.kits.get(seat.id);
     if ((k?.job || '') === (job || '')) return;
@@ -660,7 +670,7 @@ export class Gear {
       s = Math.sin(seat.rz),
       lx = 0.61,
       ly = 0.115,
-      g = T.group(seat.origin[0] + lx * c - ly * s, -(seat.origin[1] + lx * s + ly * c), 0.8),
+      g = this.on(seat, T.group(seat.origin[0] + lx * c - ly * s, -(seat.origin[1] + lx * s + ly * c), 0.8)),
       M = (col, r = 0.5, m = 0) => T.mat(g, { color: col, roughness: r, metalness: m }),
       dark = M(0x17191b, 0.45),
       steel = M(0xa0a5a7, 0.32, 0.8),
@@ -721,7 +731,7 @@ export class Gear {
       s = Math.sin(seat.rz),
       lx = 0.69,
       ly = 0.44, // behind the notebook that lies on some desks
-      g = T.group(seat.origin[0] + lx * c - ly * s, -(seat.origin[1] + lx * s + ly * c), 0.85),
+      g = this.on(seat, T.group(seat.origin[0] + lx * c - ly * s, -(seat.origin[1] + lx * s + ly * c), 0.85)),
       M = (col, r = 0.5, m = 0) => T.mat(g, { color: col, roughness: r, metalness: m }),
       ball = (r, n = 24) => new THREE.SphereGeometry(r, n, n >> 1),
       cone = (r, h) => new THREE.ConeGeometry(r, h, 24),

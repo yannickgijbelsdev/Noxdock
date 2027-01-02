@@ -3,6 +3,7 @@
 // Off-duty people are never agents. They have no task, state or usage; they aren't in the feed, the counts, the board of
 // sessions or the list of agents, and their name tags look different. When a session starts, one of them gets up and
 // becomes its person (see call() in live.js), and goes back to relaxing when the session has gone.
+import { shown } from '../plan.js';
 import { rest, says } from '../orders.js';
 import { closed } from '../hours.js';
 import * as THREE from 'three';
@@ -1455,6 +1456,7 @@ export class Fun {
   }
   /** Whether a place is near enough to the camera, and in front of it, to be worth drawing. */
   seen(x, z, far = 9) {
+    if (shown() !== 1) return false; // all of this is in the office itself
     const c = this.cam;
     if (!c) return true;
     const dx = x - c.position.x,
