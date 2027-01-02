@@ -310,10 +310,32 @@ async def people(me: dict) -> dict:
     return {"agents": out, "waits": waits}
 
 
+LOBBY = 6                            # as many places as there are to sit
+
+
+async def lobby(me: dict) -> dict:
+    """Who sits in the waiting room downstairs: customers whose ticket waits for an answer of theirs, and chats nobody took yet.
+    Only for who may open them, and only what the list of tickets shows too."""
+    d, rows, n = C.db(), [], 0
+    if C.can(me, "live"):
+        q = {"status": "waiting"}
+        n += await d.chats.count_documents(q)
+        for c in await d.chats.find(q, {"_id": 0, "id": 1, "customer_name": 1, "tenant_name": 1}).sort("created_at", 1).to_list(LOBBY):
+            rows.append({"id": c["id"], "kind": "chat", "name": str(c.get("customer_name") or c.get("tenant_name") or "Somebody")[:40], "text": "Wants to chat"})
+    if C.can(me, "tickets"):
+        q = {"status": "waiting", "sender_unverified": {"$ne": True}}
+        n += await d.tickets.count_documents(q)
+        for t in await d.tickets.find(q, {"_id": 0, "id": 1, "number": 1, "subject": 1, "customer_name": 1, "tenant_name": 1, "customer_email": 1}).sort("updated_at", -1).to_list(LOBBY):
+            rows.append({"id": t["id"], "kind": "ticket", "name": str(t.get("customer_name") or t.get("tenant_name") or t.get("customer_email") or "A customer")[:40],
+                         "text": f"#{t.get('number')} {t.get('subject') or ''}".strip()[:80]})
+    return {"waiting": rows[:LOBBY], "count": n}
+
+
 @router.get("/office")
 async def office(request: Request):
     staff = await C.require_page(request, "agent", "flows")
     seen = await people(staff)
+    seen["lobby"] = await lobby(staff)
     return {"now": int(C.now().timestamp() * 1000), "events": len(seen["agents"]), **seen}
 
 

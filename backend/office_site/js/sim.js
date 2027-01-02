@@ -434,7 +434,7 @@ export class Office {
     const d = this.R.door,
       o = this.R.out,
       up = this.all.filter((a) => !a.seat && !this.below(a)),
-      down = this.all.filter((a) => !a.seat && this.below(a)),
+      down = [...this.all, ...(this.visitors?.() || [])].filter((a) => !a.seat && this.below(a)),
       moves = (a) => a.p.pos.x > 18.1 && a.p.pos.z < -6.6 && a.spd > 0.05,
       go = (k, on, a, b) => damp(k || 0, on ? 1 : 0, on ? a : b, dt);
     if (d) {

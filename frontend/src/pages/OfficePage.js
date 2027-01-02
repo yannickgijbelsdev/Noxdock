@@ -33,7 +33,7 @@ const room = () => {
 /* The bar: what you want to do first, then where you want to look. */
 const PLACES = [
   ['At work', [['overview', 'Whole office', Office], ['desks', 'Desks', Desk], ['board', 'Board', ListChecks], ['meeting', 'Meeting room', Presentation], ['lab', 'Server room', Server], ['robots', 'Robots', Robot]]],
-  ['Taking a break', [['kitchen', 'Kitchen', Coffee], ['lounge', 'Lounge', Couch], ['ground', 'Coffee bar', Coffee]]],
+  ['Taking a break', [['kitchen', 'Kitchen', Coffee], ['lounge', 'Lounge', Couch], ['ground', 'Coffee corner', Coffee]]],
   ['The building', [['lobby', 'Entrance', Door], ['outside', 'Outside', Buildings], ['cctv', 'Cameras', SecurityCamera]]],
 ];
 const item = 'w-full h-10 px-3 rounded-xl flex items-center gap-3 text-[13px] text-left text-zinc-700 hover:bg-zinc-100';
@@ -134,6 +134,7 @@ export default function OfficePage() {
       if (m.t === 'look' && typeof m.who === 'string' && m.who.length < 60) setDress(m.who);
       if (m.t === 'cast' && Array.isArray(m.people)) setCast(m.people.filter((p) => /^\w{1,40}$/.test(p?.id)).slice(0, 80).map((p) => ({ id: p.id, name: String(p.name), wears: String(p.wears), sex: p.sex === 'f' ? 'f' : 'm' })));
       if (m.t === 'seated' && isId(m.run)) api.post(`/office/seated/${m.run}`).then(look).catch(() => {});
+      if (m.t === 'guest' && isId(m.id)) navigate(m.kind === 'chat' ? '/live' : `/tickets/${m.id}`);
       if (m.t === 'dressed') dressed.current?.(m);
       if (m.t === 'place') setMoving(true);
       if (m.t === 'sonos') setSpeakers(true);

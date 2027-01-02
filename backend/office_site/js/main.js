@@ -874,6 +874,9 @@ const WORK = new Set(['music', 'coffee', 'robot', 'fleet', 'bench', 'hood', 'pro
 function hit(x, y) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera);
   const h = ray.intersectObjects([...caps.filter((o) => sim.below(o.userData.a) === !!cam.out), ...things.picks.filter((o) => !cam.out && (sim.fun || WORK.has(o.userData.thing)))], false)[0];
+  const g = cam.out ? ray.intersectObjects(staff.guests.filter((o) => o.cap).map((o) => o.cap), false)[0] : null;
+  hover.guest = (g && (!h || g.distance < h.distance) && g.object.userData.guest) || null;
+  if (hover.guest) return (hover.thing = null);
   hover.thing = h?.object.userData.thing || null;
   return h?.object.userData.a || null;
 }
@@ -881,6 +884,7 @@ let tapped = 0;
 function pickAt(x, y) {
   const a = hit(x, y);
   if (you.on) return you.click(a, hover.thing, ray.ray, x, y);
+  if (hover.guest) return window.noxdock.tell({ t: 'guest', kind: hover.guest.ticket.kind, id: hover.guest.ticket.id });
   if (a) return select(a);
   if (hover.thing) return ui.thing(hover.thing, x, y);
   // two quick clicks on the floor call the robot there
@@ -1161,6 +1165,26 @@ const asks = (a) => a.state === 'need',
 const boxes = [];
 function tags() {
   boxes.length = 0;
+  for (const o of staff.guests) {
+    if (!o.tag) continue;
+    o.p.B.Head.getWorldPosition(tv).y += 0.28;
+    const near = tv.distanceTo(camera.position) < 11;
+    tv.project(camera);
+    const on = cam.out && near && staff.on && LOOK.tags && tv.z < 1 && Math.abs(tv.x) < 1.05 && Math.abs(tv.y) < 1.05,
+      big = hover.guest === o,
+      X = ((tv.x + 1) / 2) * innerWidth,
+      Y = ((1 - tv.y) / 2) * innerHeight,
+      w = o.tag.offsetWidth / 2 + 2,
+      vis = on && (big || !boxes.some((b) => Math.abs(b[0] - X) < b[2] + w && Math.abs(b[1] - Y) < 27));
+    o.tag.style.visibility = vis ? 'visible' : 'hidden';
+    if (!vis) continue;
+    boxes.push([X, Y, w]);
+    o.tag.style.opacity = 1;
+    o.tag.style.zIndex = big ? 5 : 1;
+    o.tag.style.transform = `translate(${X.toFixed(1)}px,${Y.toFixed(1)}px) translate(-50%,-100%)`;
+    o.tag.classList.toggle('full', big);
+    if (o.tag.children[2].textContent !== o.ticket.text) o.tag.children[2].textContent = o.ticket.text;
+  }
   const working = sim.agents.some((a) => !a.off);
   for (const a of sim.agents) {
     a.p.B.Head.getWorldPosition(tv);
@@ -1332,6 +1356,18 @@ async function start() {
     li.append(b);
     $('list').append(li);
     a.btn = b;
+  };
+  // Noxdock: a customer in the waiting room has a name tag, and a click opens the ticket
+  guest = (o) => {
+    const c = (o.cap = new THREE.Mesh(cg.clone(), cm));
+    c.userData.guest = o;
+    c.layers.set(3);
+    o.p.root.add(c);
+    c.position.y = 0.75;
+    o.tag = el('div', 'tag');
+    o.tag.style.setProperty('--c', '#e0a03c');
+    o.tag.append(el('i'), el('b', '', o.ticket.name), el('span', '', o.ticket.text));
+    $('tags').append(o.tag);
   };
   gone = (a) => {
     if (sel === a) {
@@ -1527,6 +1563,7 @@ let lib,
   gear,
   body,
   join,
+  guest,
   gone,
   demo = null, // the invented office program, only in the demo
   day = 'live', // live: real agents; work: the demo's working day; off: the demo off duty
@@ -1547,8 +1584,12 @@ function serve() {
 }
 /** Fills the room with people. */
 function open() {
-  staff ||= new Staff(lib, room, scene, () => sim.looks());
   sim = new Live(lib, room, scene);
+  staff ||= new Staff(lib, room, scene, () => sim.looks(), sim);
+  staff.sim = sim;
+  sim.visitors = () => (staff.on ? staff.guests.filter((o) => o.p) : []);
+  staff.onGuest = guest;
+  window.noxdock?.hear((p) => staff.expect(p?.lobby?.waiting));
   teams = new Teams(scene);
   sim.onJoin = join;
   sim.onLeave = gone;
@@ -1880,7 +1921,7 @@ function frame(ms, first, dry) {
   room.out.within.visible = seen;
   if (seen && staff.may) {
     staff.may = false;
-    staff.come(Q.level > 1 ? 8 : 3);
+    staff.come();
   }
   staff.update(first ? 1 / 60 : Math.min(dt, 0.1), seen, camera.position);
   dresser.update(dt);
@@ -1897,6 +1938,7 @@ function frame(ms, first, dry) {
     const used = sim.looks();
     for (const a of sim.agents) used.add(a.av);
     if (sim.you) used.add(sim.you.av);
+    for (const o of [...staff.people, ...staff.guests]) used.add(o.av).add(o.want); // Noxdock: or their pictures go while they are there
     if (dresser.on) used.add(dresser.id).add(dresser.want);
     if (sim.fun?.next) used.add(sim.fun.next);
     lib.trim(used);
@@ -1999,7 +2041,7 @@ function frame(ms, first, dry) {
     if (hover.x >= 0 && !drag.on) {
       hover.a = hit(hover.x, hover.y);
       if (sim.fun?.my) hover.a = hover.thing = null;
-      canvas.style.cursor = hover.a || hover.thing ? 'pointer' : 'grab';
+      canvas.style.cursor = hover.a || hover.thing || hover.guest ? 'pointer' : 'grab';
       const h = $('hint'),
         o = you.on && !hover.a && !hover.thing && !sim.fun?.my ? you.hover(ray.ray) : null;
       if (you.on && !hover.a && !hover.thing) canvas.style.cursor = o ? 'pointer' : 'default';

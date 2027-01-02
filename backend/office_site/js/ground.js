@@ -397,55 +397,183 @@ function fronds(h, n) {
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z),
   FRONT = 0,
-  /** Who is there: looks, best first, and where. seat: on a chair or sofa. walk: the round of the caretaker. */
+  /** Who belongs here: looks, best first, and where. spots: a round. type: at a computer. */
   POSTS = [
-    { who: ['Chef_Female_01'], at: [3.0, -5.75, FRONT], spots: [[3.0, -5.75, FRONT], [1.95, -5.95, Math.PI], [4.1, -5.75, FRONT]], does: ['idle', 'look', 'talk', 'idle2'] }, // Noxdock: only the chef
-  ];
+    { who: ['Chef_Female_01'], at: [3.0, -5.75, FRONT], spots: [[3.0, -5.75, FRONT], [1.95, -5.95, Math.PI], [4.1, -5.75, FRONT]], does: ['idle', 'look', 'talk', 'idle2'] },
+    { who: ['Business_Female_03', 'Business_Female_04', 'Business_Female_01'], at: [8.45, -6.2, FRONT], does: ['sit', 'sit', 'sitLook'], type: true, desk: true }, // Noxdock: at the front desk
+  ],
+  /** Noxdock: where customers wait: on the sofa, then at the long table. */
+  PLACES = [
+    { x: 10.84, z: -3.05, yaw: -Math.PI / 2, soft: true, by: [[9.98, -1.35]] },
+    { x: 10.84, z: -2.24, yaw: -Math.PI / 2, soft: true, by: [[9.98, -1.35]] },
+    { x: 14.2, z: -3.55, yaw: Math.PI, by: [[14.2, -2.6]] },
+    { x: 15.5, z: -3.55, yaw: Math.PI, by: [[15.5, -2.6]] },
+    { x: 14.2, z: -5.55, yaw: 0, by: [[12.9, -2.6], [12.9, -5.9]] },
+    { x: 15.5, z: -5.55, yaw: 0, by: [[16.85, -2.6], [16.85, -5.9]] },
+  ],
+  DOORSTEP = [18.95, 1.35],
+  HALL = [[18.95, -1.1], [17.0, -0.95]],
+  DESK = [[12.3, -1.0], [12.3, -4.45], [9.35, -4.42]];
+/** Noxdock: the receptionist, the chef, people who come to ask something, and customers whose ticket waits (office.py, lobby()). */
 export class Staff {
-  /** used: the looks people upstairs have, or are about to get. */
-  constructor(lib, room, scene, used) {
-    Object.assign(this, { lib, room, scene, used });
+  /** used: the looks people upstairs have, or are about to get. sim: for its way of walking and sitting. */
+  constructor(lib, room, scene, used, sim) {
+    Object.assign(this, { lib, room, scene, used, sim });
     this.people = [];
+    this.guests = [];
+    this.lobby = [];
+    this.visit = 9; // seconds until somebody comes in to ask something
     this.on = false;
-    this.t = 0;
     this.next = 0;
+    this.n = 0;
+  }
+  get all() {
+    return [...this.people, ...this.guests].filter((o) => o.p);
   }
   look(post, but) {
     const used = this.used();
-    for (const p of this.people) used.add(p.p ? p.want || p.av : '');
-    return post.who.find((x) => !used.has(x) && x !== but) || PEOPLE.find((x) => x.group === 'business' && !used.has(x.id))?.id;
+    for (const p of [...this.people, ...this.guests]) used.add(p.av);
+    const free = (x) => !used.has(x) && x !== but;
+    return post.who.find(free) || PEOPLE.find((x) => x.group === (post.desk ? 'business' : 'everyday') && free(x.id))?.id || PEOPLE.find((x) => x.group !== 'uniform' && free(x.id))?.id;
   }
   /** One after the other, long after the room is there: nobody waits for them. */
-  async come(many) {
-    while (this.people.length < Math.min(many, POSTS.length)) {
-      const post = POSTS[this.people.length],
-        o = { post, av: this.look(post), t: U(1, 6), k: 0, spd: 0 };
+  async come() {
+    if (this.came) return;
+    this.came = true;
+    for (const post of POSTS) {
+      const o = { post, av: this.look(post), t: U(1, 6), k: 0, spd: 0, i: 900 + this.n++ };
       this.people.push(o);
       if (!o.av || !((await this.lib.load(o.av)) || this.lib.has(o.av))) continue;
-      const p = (o.p = new Person(this.lib, o.av, this.scene, this.room.probes));
-      p.pos.set(post.at[0], G, post.at[1]);
-      p.setYaw(post.at[2]);
+      const p = this.body(o, ...post.at);
       p.play(post.does[0], { at: rnd(), fade: 0 });
       if (post.type) {
         p.keys = { p: V(post.at[0], G + 0.752, post.at[1] + 0.5), fwd: V(0, 0, 1), right: V(-1, 0, 0) };
+        p.look.set(post.at[0], G + 1.08, -5.43);
         p.ikT = 1;
+        p.lookT = 0.5;
         p.typing = true;
       }
-      p.root.visible = this.on;
     }
+    this.here = true;
   }
-  /** What to do next, once in a while. */
+  body(o, x, z, yaw) {
+    const p = (o.p = new Person(this.lib, o.av, this.scene, this.room.probes));
+    p.pos.set(x, G, z);
+    p.setYaw(yaw);
+    p.root.visible = this.on;
+    return p;
+  }
+  gone(o) {
+    this.guests = this.guests.filter((x) => x !== o);
+    o.off = true;
+    const p = o.p;
+    if (!p) return;
+    p.root.removeFromParent();
+    p.mixer.stopAllAction();
+    p.bare();
+    for (const m of p.meshes) (m.material.dispose(), m.skeleton?.dispose());
+    o.tag?.remove();
+    o.cap?.geometry.dispose();
+  }
+  /** Who waits now. L: [{ id, kind, name, text }], in the order Noxdock gives them. */
+  expect(L) {
+    this.lobby = Array.isArray(L) ? L.slice(0, PLACES.length) : [];
+  }
+  async add(o, at) {
+    o.i = 900 + this.n++;
+    o.spd = 0;
+    o.av = this.look({ who: [] });
+    this.guests.push(o);
+    if (!o.av || !((await this.lib.load(o.av)) || this.lib.has(o.av)) || o.off) return this.gone(o);
+    this.body(o, ...at).play('idle', { at: rnd(), fade: 0 });
+    o.run = o.ticket ? this.waits(o) : this.asks(o);
+    if (o.ticket) this.onGuest?.(o);
+  }
+  *enter(o) {
+    yield* this.sim.go(o, ...DOORSTEP);
+    for (const q of HALL) yield* this.sim.go(o, ...q);
+  }
+  *leave(o) {
+    for (const q of [...HALL].reverse()) yield* this.sim.go(o, ...q);
+    yield* this.sim.go(o, ...DOORSTEP);
+    yield* this.sim.go(o, o.side, 5.4);
+  }
+  /** Somebody with a question: to the desk, a talk with the receptionist, and out again. */
+  *asks(o) {
+    const S = this.sim,
+      host = this.people.find((x) => x.post.desk)?.p;
+    yield* this.enter(o);
+    for (const q of DESK) yield* S.go(o, ...q);
+    yield* S.face(o, Math.PI + 0.28);
+    for (let i = 0, n = 2 + Math.floor(rnd() * 3); i < n; i++) {
+      for (const me of [true, false]) {
+        const t = U(3, 6);
+        o.p.play(me ? 'talk' : 'listen', { fade: 0.5 });
+        o.p.talking = me;
+        if (host) {
+          host.talking = !me;
+          host.typing = !me && rnd() < 0.5;
+          host.look.copy(o.p.pos).y += 1.55;
+          host.lookT = 0.8;
+        }
+        yield* S.wait(t);
+      }
+    }
+    o.p.talking = false;
+    if (host) {
+      host.talking = false;
+      host.typing = true;
+      host.look.set(8.45, G + 1.08, -5.43);
+      host.lookT = 0.5;
+    }
+    o.p.play('wave', { fade: 0.4, loop: false });
+    yield* S.wait(1.6);
+    for (const q of DESK.slice(0, 2).reverse()) yield* S.go(o, ...q);
+    yield* this.leave(o);
+  }
+  /** A customer takes a seat, and goes home once the ticket doesn't wait any more. */
+  *waits(o) {
+    const S = this.sim,
+      s = o.place,
+      p = o.p;
+    if (o.walks) {
+      yield* this.enter(o);
+      for (const q of s.by) yield* S.go(o, ...q);
+      const st = p.startFor(s.soft ? 'sofaDown' : 'sitDownL', s.x, s.z, s.yaw);
+      yield* S.go(o, st.x, st.z);
+      yield* S.face(o, st.yaw);
+      yield* S.settle(o, st);
+      p.move(s.soft ? 'sofaDown' : 'sitDownL', 1.15);
+      while (p.mv) yield;
+    }
+    p.pos.x = s.x;
+    p.pos.z = s.z;
+    p.setYaw(s.yaw);
+    o.seat = s;
+    while (!o.done) {
+      const c = s.soft ? ['sofa', 'sofa2', 'sofaLook'] : ['sit', 'sitLook', 'sitThink'],
+        k = c[Math.floor(rnd() * 3)];
+      p.play(p.C[k] ? k : c[0], { fade: 0.7, at: 0 });
+      for (let t = 0; t < p.C[p.cur].dur * 0.95 && !o.done; t += yield);
+    }
+    p.move(s.soft ? 'sofaUp' : 'standUpL', 1.2);
+    o.seat = null;
+    while (p.mv) yield;
+    p.play('idle', { fade: 0.25 });
+    for (const q of [...s.by].reverse()) yield* S.go(o, ...q);
+    yield* this.leave(o);
+  }
+  /** What the receptionist and the chef do next, once in a while. */
   turn(o) {
     const { post, p } = o;
-    if (post.spots && (post.round || rnd() < 0.5)) {
+    if (post.spots && rnd() < 0.5) {
       o.k = (o.k + 1) % post.spots.length;
       o.to = post.spots[o.k];
       return;
     }
     const c = post.does[Math.floor(rnd() * post.does.length)];
     p.play(p.C[c] ? c : post.does[0], { fade: 0.5 });
-    p.talking = /talk/i.test(c);
-    if (post.type) p.ikT = (p.typing = c === 'sit') ? 1 : 0;
+    if (!post.type) p.talking = /talk/i.test(c);
     o.t = U(6, 14);
   }
   go(o, dt) {
@@ -472,12 +600,32 @@ export class Staff {
     p.pos.z += (dz / d) * s;
     if (o.spd > 0.12) p.play('walk', { fade: 0.25, rate: Math.max(0.55, o.spd / p.C.walk.speed) });
   }
+  /** Brings who sits here in line with who waits. */
+  count(seen) {
+    const sits = this.guests.filter((o) => o.ticket);
+    for (const o of sits) {
+      const t = this.lobby.find((x) => x.id === o.ticket.id);
+      if (t) o.ticket = t;
+      else if (seen) o.done = true;
+      else this.gone(o);
+    }
+    for (const t of this.lobby) {
+      if (this.guests.some((o) => o.ticket?.id === t.id)) continue;
+      const place = PLACES.find((s) => !this.guests.some((o) => o.place === s));
+      if (!place) break;
+      // whoever waited already when you came to look sits there; who comes later walks in
+      const walks = seen && this.known;
+      this.add({ ticket: t, name: t.name, place, walks, side: rnd() < 0.5 ? 9 : 24 }, walks ? [18.95, 5, Math.PI] : [place.x, place.z, place.yaw]);
+    }
+    this.known = true;
+  }
   /** on: whether the ground floor can be seen at all. If not, nothing here costs anything. */
   update(dt, on, cam) {
     on &&= !closed();
     if (on !== this.on) {
       this.on = on;
-      for (const o of this.people) if (o.p) o.p.root.visible = on;
+      this.known = false;
+      for (const o of this.all) o.p.root.visible = on;
     }
     if ((this.next -= dt) < 0) {
       this.next = 1;
@@ -497,12 +645,22 @@ export class Staff {
             });
           }
         }
+      if (this.here) this.count(on);
     }
     if (!on || dt <= 0) return;
-    for (const o of this.people) {
-      if (!o.p) continue;
-      if (o.to) this.go(o, dt);
-      else if ((o.t -= dt) < 0) this.turn(o);
+    if (this.here && (this.visit -= dt) < 0) {
+      this.visit = U(25, 60);
+      if (!this.guests.some((o) => !o.ticket)) this.add({ side: rnd() < 0.5 ? 9 : 24 }, [rnd() < 0.5 ? 13 : 23.5, 5.4, 0]);
+    }
+    for (const o of this.all) {
+      if (o.run) {
+        if (o.run.next(o.ran ? dt : undefined).done) {
+          this.gone(o);
+          continue;
+        }
+        o.ran = true;
+      } else if (o.to) this.go(o, dt);
+      else if (o.post && (o.t -= dt) < 0) this.turn(o);
       o.p.update(dt);
       o.p.post(dt, o.p.pos.distanceTo(cam) < 9);
       o.p.light();

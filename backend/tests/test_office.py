@@ -1067,3 +1067,16 @@ def test_a_colleague_needs_the_manager_for_a_quote(monkeypatch):
         raise office_bill.HTTPException(402, "Invoice 12 is too late")
     monkeypatch.setattr(office_bill, "guard", late)
     assert mia.post("/api/ai/work", json={"prompt": "Nog iets", "customer_id": "smets"}).status_code == 402
+
+
+def test_waiting_room_only_shows_tickets_you_may_open():
+    c = setup_owner()
+    mia = colleague(c)
+    t = {"number": 7, "subject": "Mailbox full", "customer_name": "Els", "updated_at": ago(), "messages": [{"text": "SECRET"}]}
+    put("tickets", {"id": "a", "status": "waiting", **t}, {"id": "b", "status": "open", **t}, {"id": "c", "status": "waiting", "sender_unverified": True, **t})
+    put("chats", {"id": "d", "status": "waiting", "customer_name": "Jan", "created_at": ago()})
+    r = c.get("/api/office")
+    assert "SECRET" not in r.text
+    assert r.json()["lobby"] == {"count": 2, "waiting": [{"id": "d", "kind": "chat", "name": "Jan", "text": "Wants to chat"}, {"id": "a", "kind": "ticket", "name": "Els", "text": "#7 Mailbox full"}]}
+    asyncio.run(core.db().staff.update_one({"email": "mia@koodh.com"}, {"$set": {"pages": ["agent"]}}))
+    assert mia.get("/api/office").json()["lobby"] == {"count": 0, "waiting": []}
