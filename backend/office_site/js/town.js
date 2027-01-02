@@ -8,6 +8,7 @@
 //  - with Surroundings switched off, nothing of it is made
 import * as THREE from 'three';
 import { traffic } from './traffic.js';
+import { crowd } from './hours.js';
 import { GROUND as G, ROAD, CROSS, ZEBRA, POLES, STREET_TREES, POLE_STEP, TERRACE, SHELTERS } from './street.js';
 
 const TAU = Math.PI * 2,
@@ -25,7 +26,7 @@ const WIND = `
 float gust(vec2 p){ return smoothstep(.42,.88,n1(p*.07-vec2(time*.5,time*.2))); }`;
 // light: how much sun gets there. Far things lose their colour to the air. Lamps stand in a row along the street
 const AIR = `
-uniform vec3 S,sunC,ambC,hazeC; uniform float lampK,thick,white;
+uniform vec3 S,sunC,ambC,hazeC; uniform float lampK,thick,white,busy;
 vec3 lit(vec3 c, float light){ return c*(ambC+sunC*light); }
 uniform sampler2D cover;
 vec3 lampsAt(vec3 w){ if(lampK<.01) return vec3(0.); vec2 m=(w.xz-vec2(8.,6.))/160.; float h=max(w.y-(${f1(G)}),0.), a=max(abs(m.x),abs(m.y))<.495?texture2D(cover,m+.5).a:0.;
@@ -63,6 +64,7 @@ export function town(scene, SUN, full = true) {
       cover: { value: null },
       hole: { value: new THREE.Vector4() },
       uUp: { value: 0 },
+      busy: { value: 1 },
     },
     // Noxdock: from a higher storey the camera looks at the street from uUp metres higher, see floors.js
     higher = (s) => 'uniform float uUp;\n' + s.replaceAll('cameraPosition', '(cameraPosition+vec3(0.,uUp,0.))').replace(/viewMatrix\*vec4\((\w+),1\.\)/g, 'viewMatrix*vec4($1-vec3(0.,uUp,0.),1.)'),
@@ -231,9 +233,17 @@ export function town(scene, SUN, full = true) {
       make({
         vertexShader: `attribute vec4 wall; attribute vec3 look,tint; varying vec4 a; varying vec3 w,n,k0,c;
         void main(){ a=wall; k0=look; c=tint; n=normal; w=position; gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`,
-        fragmentShader: `varying vec4 a; varying vec3 w,n,k0,c; ${NOISE} ${AIR}
+        fragmentShader: `varying vec4 a; varying vec3 w,n,k0,c; uniform float time; float pane1; ${NOISE} ${AIR}
         vec3 paint(float h){ return h<.2?vec3(.02,.045,.032):h<.4?vec3(.022,.032,.055):h<.6?vec3(.035,.035,.037):h<.75?vec3(.1,.02,.022):h<.9?vec3(.33,.3,.24):vec3(.09,.115,.1); }
         float inside(vec2 p, vec2 lo, vec2 hi, float s){ vec2 q=smoothstep(lo-s,lo+s,p)*(1.-smoothstep(hi-s,hi+s,p)); return q.x*q.y; }
+        // Noxdock: people at work behind the windows. p: metres from the middle of their feet, h: a number of their own. Colour, and how much of it is there
+        float oval(vec2 p, vec2 r, float s){ float d=(length(p/r)-1.)*min(r.x,r.y); return 1.-smoothstep(-s,s,d); }
+        float slab(vec2 p, vec2 r, float c, float s){ vec2 q=abs(p)-r+c; float d=length(max(q,0.))+min(max(q.x,q.y),0.)-c; return 1.-smoothstep(-s,s,d); }
+        vec4 person(vec2 p, float h, float up, float s){ vec3 skin1=mix(vec3(.24,.13,.08),vec3(.62,.42,.31),smoothstep(.1,.5,h1(vec2(h,41.)))), hair=mix(vec3(.02,.014,.01),vec3(.26,.15,.07),h1(vec2(h,42.))*h1(vec2(h,43.))); float k1=h1(vec2(h,44.)); vec3 wear=k1<.3?vec3(.5,.52,.55):k1<.5?vec3(.05,.08,.17):k1<.65?vec3(.09,.09,.1):k1<.8?vec3(.33,.1,.08):vec3(.1,.22,.2);
+          float y=p.y-up, m=slab(p-vec2(0.,up-.47),vec2(mix(.17,.21,smoothstep(-.8,-.25,y)),.29),.1,s), long1=step(.55,h1(vec2(h,45.))); vec3 c=wear*(.55+.45*sqrt(max(0.,1.-p.x*p.x*18.)));
+          float legs=max(slab(p-vec2(-.09,up*.27),vec2(.075,up*.27),.03,s),slab(p-vec2(.09,up*.27),vec2(.075,up*.27),.03,s))*(1.-m); c=mix(c,vec3(.05,.055,.075),legs); m=max(m,legs);
+          float arm=slab(vec2(abs(p.x)-.245,p.y-up+.5),vec2(.048,.27),.045,s); c=mix(c,wear*.62,arm*(1.-m)+arm*.5); m=max(m,arm);
+          float neck=slab(p-vec2(0.,up-.15),vec2(.05,.08),.03,s), mane=oval(p-vec2(0.,up+.02-long1*.05),vec2(.112,.145+long1*.05),s), face=oval(p-vec2(0.,up-.018),vec2(.082,.108),s); c=mix(c,skin1*.75,neck); m=max(m,neck); c=mix(c,hair,mane); m=max(m,mane); c=mix(c,skin1*(.72+.28*smoothstep(-.1,.1,y)),face*step(.24,h1(vec2(h,46.)))); return vec4(c,m); }
         // what a pane shows: the sky and the houses opposite in it, and behind it a room with walls, a ceiling and things in it, or a
         // curtain. After dark some have a lamp on. q: where on the pane, at: where in the room, wide: how wide the room is
         vec3 pane(vec2 q, vec2 size, vec2 at, float wide, vec3 e, vec3 T, float id, float shop){ vec3 r=reflect(e,normalize(n+(vec3(h1(vec2(id,21.)),h1(vec2(id,22.)),h1(vec2(id,23.)))-.5)*.035)); float f=.05+.95*pow(1.-max(dot(-e,n),0.),5.), up=r.y+(n1(w.xz*.4+w.y)-.5)*.03;
@@ -244,8 +254,19 @@ export function town(scene, SUN, full = true) {
             float thing=step(shop>.5?(h1(vec2(floor(k0.y),31.))<.3?.25:.86):.72,has)*step(.1,u.x)*step(u.x,.9)*step(shop>.5?.1:.25,u.y)*step(u.y,shop>.5?.5+.4*has:.85)*step(shop>.5?.2:1.,g.y)*step(g.y,2.3); room=mix(room,mix(vec3(.05),vec3(.36,.29,.21),h1(i+3.))*mix(vec3(1.),vec3(.6,.85,1.),step(.75,h1(i+5.))),thing*.8); if(shop>.5) room*=mix(1.,.5,step(u.y,.08)*step(g.y,2.4)); }
           room*=(1.-.6*h.z/deep)*(.55+.45*smoothstep(0.,3.,h.y)); float drawn=step(.82,h1(vec2(id,4.)))*(1.-shop), low1=size.y*(.15+.6*h1(vec2(id,8.))), side=1.-smoothstep(.1,.17,min(q.x,size.x-q.x)); float cloth=max(drawn*step(low1,q.y),0.);
           float on=max(step(shop>.5?.12:.52,h1(vec2(id,2.))*.6+h1(vec2(floor(id/17.),7.))*.4),0.); vec3 lamp1=mix(vec3(1.,.7,.42),vec3(.9,.92,.95),step(.5,h1(vec2(floor(k0.y),9.))))*on*(lampK*(shop>.5?1.15:.8)*(.6+.6*h1(vec2(id,14.)))+shop*.12);
-          vec3 o=mix(room*(ambC*.13+lamp1),vec3(.5,.47,.42)*(.85+.15*sin(q.x*40.))*(ambC*.42+lamp1*.45),cloth); return o+sky*(f+(k0.x>2.2?.3:.1)); }
+          float clear1=0.; // somebody at a desk, or on their feet. Our own storeys (the widest kind) show nobody: there only real people count
+          float px1=pane1; if(k0.x<2.43&&px1<.16&&cloth<.99&&h1(vec2(id,51.))<(shop>.5?.9:.62)*busy){ if(h1(vec2(id,2.))*.6+h1(vec2(floor(id/17.),7.))*.4<.52) lamp1=vec3(.95,.86,.7)*lampK*.75; lamp1+=ambC*(1.-lampK)*.34; clear1=1.;
+            float s1=clamp(px1*.5,.004,.1), h0=h1(vec2(id,52.)), feet=step(shop>.5?-1.:.74,h1(vec2(id,53.))), z1=shop>.5?2.7:feet>.5?1.5+.7*h0:1.75, z2=1.15, cx=wide*.5+(h0-.5)*max(wide-1.2,0.)*.8, tm=time*.35+h0*40.;
+            if(feet>.5) cx+=.22*sin(tm*.6)*smoothstep(-.3,.3,sin(tm*.23)); else cx+=.025*sin(tm);
+            float u1=z1/d.z, u2=z2/d.z; if(u1<t){ vec2 g=at+d.xy*u1-vec2(cx,0.); vec4 m=person(g,id+.5,feet>.5?1.56+.12*h1(vec2(id,54.)):1.2+.012*sin(tm*1.7),s1); room=mix(room,m.rgb*1.15,m.a); lamp1+=m.a*(1.-feet)*vec3(.05,.07,.1)*smoothstep(.8,1.2,g.y); }
+            if(feet<.5&&u2<t){ vec2 g=at+d.xy*u2-vec2(cx,0.); float top=slab(g-vec2(0.,.73),vec2(min(.72,wide*.48),.02),.005,s1), leg=slab(vec2(abs(g.x)-min(.66,wide*.44),g.y-.36),vec2(.02,.36),.005,s1); float scr1=slab(g-vec2(.3*sign(h0-.5),1.0),vec2(.26,.155),.012,s1), foot1=slab(g-vec2(.3*sign(h0-.5),.8),vec2(.025,.07),.01,s1);
+              room=mix(room,vec3(.42,.31,.19),top); room=mix(room,vec3(.06),max(leg,foot1)); room=mix(room,vec3(.05,.052,.057),scr1); }
+            // a shop: a counter, and now and then a customer in front of it
+            if(shop>.5){ float u3=2.1/d.z; if(u3<t){ vec2 g=at+d.xy*u3-vec2(wide*.5+(h0-.5)*max(wide-1.2,0.)*.8,0.); room=mix(room,g.y>.9?vec3(.5,.4,.28):vec3(.2,.13,.08)*(.8+.3*step(.06,abs(fract(g.x*2.)-.5))),slab(g-vec2(0.,.47),vec2(min(.95,wide*.4),.48),.02,s1)); }
+              u3=(1.1+.5*h0)/d.z; if(h1(vec2(id,55.))<.6*busy&&u3<t){ float c3=wide*fract(h0+.5)+.3*sin(tm*.31+2.)*smoothstep(-.3,.3,sin(tm*.17)); vec4 m=person(at+d.xy*u3-vec2(clamp(c3,.4,wide-.4),0.),id+.27,1.52+.16*h0,s1); room=mix(room,m.rgb*1.15,m.a); } } }
+          vec3 o=mix(room*(ambC*.13+lamp1),vec3(.5,.47,.42)*(.85+.15*sin(q.x*40.))*(ambC*.42+lamp1*.45),cloth); return o+sky*(f+(k0.x>2.2?mix(.3,.13,clear1):.1)); }
         void main(){ vec3 k=floor(k0*100.+.5)/100.; vec3 e=normalize(w-cameraPosition), N=normalize(n), col=c; vec2 p=a.xy; float px=max(length(fwidth(p)),.002), fine=1.-smoothstep(.007,.024,px), sun=max(dot(N,S),0.);
+          pane1=px;
           float grime=n1(p*.45+k.y)*.6+n1(p*vec2(2.3,.3)+k.y)*.4; vec3 glow=vec3(0.);
           if(k.x<.5||false){ // bricks in a running bond
             vec2 b=p/vec2(.225,.075); b.x+=.5*mod(floor(b.y),2.); vec2 i=floor(b), q=fract(b); float s=px/.075; vec2 m=smoothstep(vec2(.02,.06),vec2(.06,.16)+s,min(q,1.-q));
@@ -713,6 +734,7 @@ export function town(scene, SUN, full = true) {
     /** Before each picture. level: 1 to 3, how many leaves are drawn. */
     update(camera, time, level, tall, wet) {
       share.time.value = time;
+      share.busy.value = crowd();
       street.update(time);
       for (const o of parts) if (o.userData.many) o.geometry.instanceCount = Math.round(o.userData.many * [0.45, 0.45, 0.7, 1][level]);
       fuller.value = [1.4, 1.4, 1.16, 1][level];
