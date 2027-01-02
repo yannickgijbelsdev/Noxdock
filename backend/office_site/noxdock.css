@@ -4,3 +4,26 @@
 #againr{grid-template-columns:1fr!important}
 #pdo{grid-template-columns:1fr!important}
 #askc .btn{width:100%;margin-top:10px}
+
+/* The page fills the window; its panels stay clear of Noxdock's menu, queue bar and profile button (sizes from noxdock.js). */
+:root{--nx-left:0px;--nx-top:0px;--nx-mid:0px;--nx-right:0px;--nx-bottom:0px;--nx-y:calc(var(--nx-top) + var(--nx-bottom));
+--pwide:clamp(300px,var(--pw,336px),max(300px,min(760px,100vw - 364px - var(--nx-left))))}
+#side,#rosterb,#hud{margin-left:var(--nx-left)}
+#side,#rosterb,#hud,#mach,#cctv,#pgrip,#panel,#fun,#brief{margin-top:var(--nx-top)}
+#toast,#lockwarn{margin-top:var(--nx-mid)}
+#dock{left:var(--nx-left);right:var(--nx-right);max-width:calc(100% - 24px - var(--nx-left) - var(--nx-right));margin-bottom:var(--nx-bottom)}
+#youbar{margin-bottom:var(--nx-bottom)}
+@media(max-width:1400px){#dock label,#dock label+.cut{display:none}}
+@media(min-width:821px){
+#side,#panel,#fun,#brief{max-height:calc(100% - 114px - var(--nx-y))}
+.me #panel{max-height:calc(100% - 178px - var(--nx-y))}
+.mon :is(#panel,#fun,#brief){max-height:calc(100% - 168px - var(--nx-y))}
+.mon.me #panel{max-height:calc(100% - 228px - var(--nx-y))}
+#youbar{left:calc(312px + var(--nx-left))}
+.folded #youbar{left:calc(16px + var(--nx-left))}
+}
+@media(max-width:820px){
+#side{max-height:calc(100dvh - 134px - var(--nx-y))}
+#panel,#fun,#brief{margin-top:0;margin-bottom:var(--nx-bottom)}
+#dock{max-width:calc(100% - 16px - var(--nx-left) - var(--nx-right))}
+}

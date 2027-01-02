@@ -202,6 +202,7 @@ try {
 } catch {
   // private windows may refuse storage
 }
+LOOK.realtime = true; // Noxdock: every visit starts as light as it is outside; the slider changes it for this visit only
 const mir = new THREE.WebGLRenderTarget(8, 8, {
   type: THREE.HalfFloatType,
   generateMipmaps: true,
@@ -665,6 +666,13 @@ needRing.renderOrder = 2;
 needRing.visible = false;
 scene.add(needRing);
 const clockTod = () => {
+  // Noxdock: as light as it is outside. Dark until 35 minutes before sunrise and from 35 minutes after sunset, full daylight 90 minutes inside.
+  const sun = window.noxdock?.sun();
+  if (sun) {
+    if (sun.polar) return sun.polar === 'day' ? 1 : 0;
+    const min = Math.min(Date.now() - sun.rise, sun.set - Date.now()) / 60000;
+    return Math.max(0, Math.min(1, (min + 35) / 125));
+  }
   const d = new Date(),
     h = d.getHours() + d.getMinutes() / 60;
   // smooth daylight curve: dark before 5:30 / after 20:30, full brightness 9:30–16:30

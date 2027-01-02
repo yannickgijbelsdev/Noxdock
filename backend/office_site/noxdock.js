@@ -28,15 +28,27 @@
   Object.defineProperty(window, 'sessionStorage', { value: box({}, false), configurable: true });
   var theme = function (t) { if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; };
   theme(given.theme);
+  // the page fills the whole window under Noxdock's own menu, bar and profile button: this is how much room they take at each side
+  var edges = function (e) { ['left', 'top', 'mid', 'right', 'bottom'].forEach(function (k) { document.documentElement.style.setProperty('--nx-' + k, (Number(e && e[k]) || 0) + 'px'); }); };
+  edges(given.edges);
+  var sun = given.sun || null;   // { rise, set } of today in ms, or { polar }
+  document.addEventListener('DOMContentLoaded', function () {
+    var b = document.getElementById('nxfull');
+    b.hidden = !given.full;
+    b.onclick = function () { tell({ t: 'full' }); };
+  });
   var last = null, lost = false, ears = [];
   window.addEventListener('message', function (e) {
     if (!up || e.source !== up || !e.data || e.data.noxdock !== 'office') return;
     if (e.data.t === 'theme') return theme(e.data.theme);
+    if (e.data.t === 'edges') return edges(e.data.edges);
+    if (e.data.t === 'picture' && e.data.sun) sun = e.data.sun;
     if (e.data.t === 'lost') lost = true;
     if (e.data.t === 'picture') { lost = false; last = e.data.picture; }
     ears.forEach(function (f) { f(last, lost); });
   });
   window.noxdock = {
+    sun: function () { return sun; },
     hear: function (f) { ears.push(f); if (last) f(last, lost); },
     first: function () { return new Promise(function (ok) { window.noxdock.hear(function (p) { if (p) ok(p); }); }); },
     open: function (d) { if (d && d.open) tell({ t: 'open', what: d.open }); },

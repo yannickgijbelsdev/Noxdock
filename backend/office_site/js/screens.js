@@ -1,4 +1,5 @@
 // Live pictures: monitors, the task board, the meeting display, the whiteboard and the prints.
+import { logo } from './mark.js';
 import { nearest, tokensOf, short } from './usage.js';
 import { drawCosts } from './costs.js';
 import { drawPulls } from './pulls.js';
@@ -426,11 +427,8 @@ function calm(c, t, k, name, sub) {
   g.addColorStop(1, '#0f2524');
   c.fillStyle = g;
   c.fillRect(0, 0, TW, TH);
-  c.fillStyle = 'rgba(240,154,46,.16)';
-  c.beginPath();
-  c.arc(TW * 0.8, TH * (0.9 + Math.sin(t * 0.1) * 0.02), 130, 0, 7);
-  c.fill();
-  if (!name) return;
+  if (!name) return void logo(c, 'nwhite', TW / 2, TH / 2 - 62, 124, true);
+  logo(c, 'nwhite', TW - 74, 30, 46);
   F(c, 34, 600);
   c.fillStyle = '#eef4f2';
   c.fillText(fit(c, name, TW - 60), 30, 150);
@@ -954,12 +952,10 @@ export class Screens {
     }
     F(c, 34, 600);
     c.fillStyle = '#eef4f2';
-    const bName = this.brand && this.brand !== 'Noxdock' ? `${this.brand} · ` : '';
-    c.fillText(
-      bName + (th === 'noc' ? 'Operations NOC' : th === 'lab' ? 'Robotics & R&D' : bName ? 'Board' : 'Operations board'),
-      44,
-      54,
-    );
+    const own = this.brand && !/^noxdock( office)?$/i.test(this.brand) ? fit(c, this.brand, 170) : '',
+      bx = 44 + (own ? (c.fillText(own, 44, 54), c.measureText(own).width) : logo(c, 'white', 44, 28, 32)) + 18;
+    F(c, 24, 500);
+    c.fillText(th === 'noc' ? 'NOC' : th === 'lab' ? 'R&D' : 'Board', bx, 53);
     mono(c, 19);
     c.fillStyle = '#89a5a2';
     const utc = new Date().toISOString().slice(11, 16);
@@ -1049,6 +1045,7 @@ export class Screens {
     c.fillRect(0, 0, W, H);
     c.fillStyle = th === 'noc' ? '#2c7fb8' : th === 'lab' ? '#2c9e8d' : '#12433e';
     c.fillRect(0, 0, 26, H);
+    logo(c, dark ? 'white' : 'black', W - 284, 66, 42);
     F(c, 52, 600);
     c.fillStyle = dark ? '#eef4f6' : '#16211f';
     c.fillText(
@@ -1286,38 +1283,16 @@ export class Screens {
   art(c, i) {
     c.fillStyle = '#ece8df';
     c.fillRect(0, 0, 520, 720);
-    const S = (col, f) => {
-      c.fillStyle = col;
-      c.beginPath();
-      f();
-      c.fill();
-    };
+    // Noxdock: three prints with the real logo
     if (i === 0) {
-      S('#1f4a4c', () => c.arc(260, 470, 170, Math.PI, 0));
-      S('#c9653f', () => c.arc(330, 250, 92, 0, 7));
-      S('#dcb35a', () => c.rect(90, 470, 340, 60));
-      S('#2b2f31', () => c.rect(90, 548, 340, 14));
-    }
-    if (i === 1)
-      for (let k = 0; k < 7; k++)
-        S(['#1f4a4c', '#3f7472', '#8fae9f', '#dcb35a', '#cf8a4e', '#c9653f', '#7d3a2b'][k], () => {
-          c.moveTo(70, 140 + k * 66);
-          c.bezierCurveTo(180, 80 + k * 66, 320, 230 + k * 60, 450, 130 + k * 66);
-          c.lineTo(450, 196 + k * 66);
-          c.bezierCurveTo(320, 296 + k * 60, 180, 146 + k * 66, 70, 206 + k * 66);
-        });
-    if (i === 2) {
-      S('#c9653f', () => {
-        c.moveTo(110, 590);
-        c.lineTo(260, 150);
-        c.lineTo(410, 590);
-      });
-      S('#ece8df', () => {
-        c.moveTo(190, 590);
-        c.lineTo(260, 380);
-        c.lineTo(330, 590);
-      });
-      S('#1f4a4c', () => c.arc(130, 190, 46, 0, 7));
+      c.fillStyle = '#7380b6';
+      c.fillRect(0, 0, 520, 720);
+      logo(c, 'nwhite', 260, 210, 300, true);
+    } else if (i === 1) logo(c, 'n', 260, 170, 380, true);
+    else {
+      c.fillStyle = '#14181c';
+      c.fillRect(0, 0, 520, 720);
+      logo(c, 'white', 260, 322, 76, true);
     }
     const im = c.getImageData(0, 0, 520, 720);
     for (let k = 0; k < im.data.length; k += 4) {

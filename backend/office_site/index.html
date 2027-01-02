@@ -1538,6 +1538,7 @@ body{--th:min(46vh,520px)}
   <button id="people" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.500" r="3"/><path d="M3.500 19c0-3.300 2.400-5.200 5.500-5.200s5.500 1.900 5.500 5.200M15 5.900a3 3 0 0 1 0 5.200M17 14.200c2.200.6 3.500 2.300 3.500 4.800"/></svg>People</button>
   <button id="termb" type="button" aria-expanded="false" aria-controls="term" title="Run an AI tool or a shell in the office"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.500"/><path d="m7.500 9.500 3 2.500-3 2.500M12.500 15h4"/></svg>Terminal<small id="termold" hidden></small></button>
   <button id="gear" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg>Settings</button>
+  <button id="nxfull" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 9V4.500H9M15 4.500h4.500V9M19.500 15v4.500H15M9 19.500H4.500V15"/></svg>Full screen</button>
 </nav>
 <section id="term" class="card" aria-label="Terminal" hidden>
   <div id="termgrip" role="separator" aria-orientation="horizontal" aria-label="Height of the terminal" tabindex="0" title="Drag to change the height. Double-click for the usual one"></div>
@@ -1956,7 +1957,7 @@ body{--th:min(46vh,520px)}
     <label class="opt"><input type="checkbox" name="air">Steam, smoke and dust<small>Over coffee, in the lab, in the sun</small></label></div>
   </div>
   <h3><label for="picbrand">Office name</label></h3>
-  <input id="picbrand" type="text" maxlength="28" placeholder="Agent office">
+  <input id="picbrand" type="text" maxlength="28" placeholder="Noxdock office">
   <p class="soft">On the lobby wall and the board.</p>
   </div>
 </dialog>
@@ -1970,7 +1971,7 @@ body{--th:min(46vh,520px)}
 <dialog id="info" class="win set" aria-labelledby="infot">
   <header class="wh"><h2 id="infot">About</h2><button id="infox" class="x44" type="button" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m2 2 10 10M12 2 2 12"/></svg></button></header>
   <div class="wb" tabindex="-1" autofocus>
-  <div id="infoh"><img src="icon.svg" alt="" width="44" height="44"><div><b>Agent office</b><span id="infov"></span><small>Made by <a href="https://github.com/iskandarputra" target="_blank" rel="noopener">Iskandar Putra</a>. <a href="https://github.com/iskandarputra/agents_office" target="_blank" rel="noopener">Project page</a></small></div></div>
+  <div id="infoh"><img src="agent-office.svg" alt="" width="44" height="44"><div><b>Agent office</b><span id="infov"></span><small>Made by <a href="https://github.com/iskandarputra" target="_blank" rel="noopener">Iskandar Putra</a>. <a href="https://github.com/iskandarputra/agents_office" target="_blank" rel="noopener">Project page</a></small></div></div>
   <div id="updbox" class="box" hidden>
     <div class="opt" id="updtop"><b id="updt"></b><small id="updn" role="status"></small><button id="updk" type="button">Check now</button></div>
     <div id="updre" hidden><p id="updrt"></p><div class="acts"><button id="updrb" class="btn main" type="button">Restart the office</button></div></div>
@@ -2014,7 +2015,7 @@ body{--th:min(46vh,520px)}
   </div>
 </dialog>
 <div id="load"><div id="loadp" aria-hidden="true"><img src="open/evening.webp" alt=""><img src="open/morning.webp" alt=""><i></i></div>
-<div id="loadt"><div id="loadbrand" aria-hidden="true"><svg id="loadlogo" viewBox="0 0 512 512"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#262c30"/><stop offset="1" stop-color="#0e1113"/></linearGradient><linearGradient id="le" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".35"/><stop offset=".4" stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient><mask id="lm" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512"><path d="M0 0h512v512H0z" fill="#fff"/><circle cx="339" cy="256" r="104"/></mask></defs><path d="M154 24h204c91 0 130 39 130 130v204c0 91-39 130-130 130H154c-91 0-130-39-130-130V154C24 63 63 24 154 24z" fill="url(#lg)"/><path d="M154 26h204c90 0 128 38 128 128v204c0 90-38 128-128 128H154c-90 0-128-38-128-128V154C26 64 64 26 154 26z" fill="none" stroke="url(#le)" stroke-width="4"/><g fill="none" stroke-width="46" transform="translate(12.8 12.8) scale(.95)"><g class="la" stroke="#f4f6f6" mask="url(#lm)"><circle cx="173" cy="256" r="70"/><path d="M243 163v186"/></g><circle class="lo" cx="339" cy="256" r="70" stroke="#f5a03a"/></g></svg><span>Noxdock</span></div><h1 id="hi">Noxdock office</h1><p id="loadnow"></p><div id="track"><div id="bar"></div></div><p id="msg" role="status">Unlocking the door</p><p id="loadsize" hidden></p><button id="loadgo" class="btn main" type="button" hidden></button><p id="tip"></p><button id="again" class="btn" type="button" hidden>Try again</button></div></div>
+<div id="loadt"><div id="loadbrand" aria-hidden="true"><img id="loadlogo" src="icon.svg" alt=""><span>Noxdock</span></div><h1 id="hi">Noxdock office</h1><p id="loadnow"></p><div id="track"><div id="bar"></div></div><p id="msg" role="status">Unlocking the door</p><p id="loadsize" hidden></p><button id="loadgo" class="btn main" type="button" hidden></button><p id="tip"></p><button id="again" class="btn" type="button" hidden>Try again</button></div></div>
 <script>
 // before anything big loads: the greeting, how long a start takes here, and the whole screen for the office's own window
 (function(){

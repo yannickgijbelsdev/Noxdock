@@ -1,6 +1,7 @@
 // What fills the ground floor: a café, a front desk, a lounge, a table to work at and a room for parcels, and the people there.
 // They belong to the building. They are never agents: they are in no list, no count and no feed, have no name tag, and nothing
 // they do touches a session. If a session's person has the same look, the one down here changes.
+import { logo } from './mark.js';
 import * as THREE from 'three';
 import { GROUND as G } from './street.js';
 import { Person } from './people.js';
@@ -125,7 +126,7 @@ export function furnish(g, { box, flat, mat, M, warm, T, name, makeChair }) {
     x.fillRect(0, 0, w, h);
     x.fillStyle = '#efe6d2';
     x.font = '600 46px system-ui,sans-serif';
-    x.fillText('Coffee bar', 34, 62);
+    if (!logo(x, 'white', 34, 26, 44)) x.fillText('Coffee bar', 34, 62);
     x.font = '30px system-ui,sans-serif';
     ['Espresso', 'Flat white', 'Cappuccino', 'Tea', 'Cake of the day'].forEach((t, i) => x.fillText(t, 34, 118 + i * 43));
   });

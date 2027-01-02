@@ -165,6 +165,7 @@ export default function Layout() {
   const admin = adminNav.filter((i) => !i.manager || staff?.manager);   // Manager settings: only for the Manager
   const nav = isAdmin ? [...mine, ...admin] : mine;
   useLive(useCallback((m) => { if (m.t === 'me.pages') setStaff((s) => (s ? { ...s, pages: m.pages } : s)); }, [setStaff]));
+  const whole = location.pathname === '/office';   // that page fills the window, under the menu and the bar
   const current = nav.find((i) => isActive(location.pathname, i));
   const navStatus = useNavStatus();
   const ns = (to) => { const x = navStatus[to] || {}; return { badge: x.count || 0, badgeTone: x.tone }; };
@@ -188,16 +189,16 @@ export default function Layout() {
     <TooltipProvider delayDuration={0}>
       <div className="min-h-screen clara-canvas-bg lg:pl-[104px]" data-testid="layout">
         <TopLoadingBar active={routeLoading} />
-        <header className="h-20 relative z-40 clara-topbar" data-testid="top-navbar">
+        <header className={`h-20 relative z-40 clara-topbar ${whole ? 'pointer-events-none' : ''}`} data-testid="top-navbar">
           <div className="max-w-[1400px] mx-auto px-6 h-full flex items-center gap-3">
             <button onClick={() => setMobileOpen(true)} aria-label="Menu"
-              className="lg:hidden w-9 h-9 flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors">
+              className={`lg:hidden w-9 h-9 flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors ${whole ? 'bg-white clara-soft pointer-events-auto' : ''}`}>
               <Menu className="w-5 h-5" />
             </button>
-            <button onClick={() => navigate('/')} className="flex items-center gap-3 hover:opacity-80 transition-opacity shrink-0" aria-label="Noxdock — queue">
+            <button onClick={() => navigate('/')} className={`${whole ? 'hidden' : 'flex'} items-center gap-3 hover:opacity-80 transition-opacity shrink-0`} aria-label="Noxdock — queue">
               <img src="/brand/noxdock.png" alt="Noxdock" className="h-[22px] w-auto object-contain nx-logo" draggable="false" />
             </button>
-            {current && (
+            {current && !whole && (
               <span className="hidden sm:flex items-center gap-3 ml-3 min-w-0" data-queue-hide>
                 <span className="h-1 w-1 rounded-full bg-zinc-300" />
                 <span className="truncate text-[15px] font-medium text-zinc-500">{current.label}</span>

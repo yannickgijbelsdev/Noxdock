@@ -1,5 +1,6 @@
 // The way in: a glass door that swings when somebody comes near, and in the lobby behind it a lift that people come and go with.
 // The lobby itself, with its bench, coats and plants, is part of the baked model (pipeline/lobby.py).
+import { logo } from './mark.js';
 import * as THREE from 'three';
 import { patch, cube6 } from './core.js';
 const Z = -5.44,
@@ -110,52 +111,23 @@ export function entrance(scene, probes) {
     nameTex = new THREE.CanvasTexture(nameCv);
   nameTex.colorSpace = THREE.SRGBColorSpace;
   nameTex.anisotropy = 8;
-  /** The logo, as in icon.svg: the letters a and o, one over the other. Returns how wide it is. */
-  const logo = (c, x, y, h) => {
-    const k = h / 186,
-      X = (u) => x + (u - 80) * k,
-      ring = (u, r, w, color) => {
-        c.lineWidth = w * k;
-        c.strokeStyle = color;
-        c.beginPath();
-        c.arc(X(u), y, r * k, 0, 7);
-        c.stroke();
-      };
-    ring(173, 70, 46, '#fff');
-    c.fillStyle = '#fff';
-    c.fillRect(X(220), y - 93 * k, 46 * k, 186 * k);
-    // a small gap around the o
-    c.globalCompositeOperation = 'destination-out';
-    c.beginPath();
-    c.arc(X(339), y, 104 * k, 0, 7);
-    c.fill();
-    c.globalCompositeOperation = 'source-over';
-    ring(339, 70, 46, '#f5a03a');
-    return 352 * k;
-  };
   const drawBrand = (txt) => {
-    const s = (txt || '').trim() || 'Noxdock';
+    const s = (txt || '').trim();
     nameCtx.clearRect(0, 0, 1360, 288);
+    nameTex.needsUpdate = true;
+    // Noxdock: the real logo, unless you gave the office a name of your own
+    if ((!s || /^noxdock( office)?$/i.test(s)) && logo(nameCtx, 'white', 680, 32, 224, true)) return;
     nameCtx.fillStyle = '#fff';
-    // the logo belongs to our own name, not to somebody else's
-    const mark = s === 'Noxdock' ? 290 : 0;
     let sz = 178;
     F(nameCtx, sz, 600);
-    while (sz > 84 && nameCtx.measureText(s).width > 1300 - mark - (mark ? 0 : 60)) {
+    while (sz > 84 && nameCtx.measureText(s).width > 1240) {
       sz -= 10;
       F(nameCtx, sz, 600);
     }
     nameCtx.letterSpacing = sz > 130 ? '-4px' : '-2px';
     nameCtx.textAlign = 'center';
     nameCtx.textBaseline = 'middle';
-    if (mark) {
-      const w = nameCtx.measureText(s).width,
-        x = 680 - (mark + w) / 2;
-      logo(nameCtx, x, 146, 126);
-      nameCtx.fillStyle = '#fff';
-      nameCtx.fillText(s, x + mark + w / 2, 150);
-    } else nameCtx.fillText(s, 680, 150);
-    nameTex.needsUpdate = true;
+    nameCtx.fillText(s, 680, 150);
   };
   drawBrand('Noxdock');
   const name = new THREE.Mesh(

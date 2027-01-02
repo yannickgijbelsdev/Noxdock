@@ -167,7 +167,7 @@ async def _latest(coll, key: str, ids: List[str], fields: dict) -> dict:
     return {i: await of(i) for i in ids}
 
 
-async def people(tasks: bool = True, flows: bool = True) -> List[dict]:
+async def people(tasks: bool = True, flows: bool = True, me: str = "") -> List[dict]:
     import agent as A
     d, out = C.db(), []
     s = await A.agent_settings()
@@ -182,7 +182,7 @@ async def people(tasks: bool = True, flows: bool = True) -> List[dict]:
         mine = waiting[:1] + [r for r in recent if not waiting or r["id"] != waiting[0]["id"]]
         busy = {r["id"] for r in waiting[1:]}
         mine = [r for r in mine if r["id"] not in busy][:5]
-        chief = _person(CHIEF, "Noxdock agent", "Agent", "Tasks", mine, AGENT_LOG, model=s["model"], helpers=len(waiting[1:7]))
+        chief = _person(CHIEF, me or "Noxdock agent", "Noxdock agent", "Tasks", mine, AGENT_LOG, model=s["model"], helpers=len(waiting[1:7]))
         idle = "Ready for a task" if on else "Switched off"
         if mine:
             _agent_run(chief, mine[0], idle)
@@ -229,7 +229,7 @@ async def people(tasks: bool = True, flows: bool = True) -> List[dict]:
 @router.get("/office")
 async def office(request: Request):
     staff = await C.require_page(request, "agent", "flows")
-    agents = await people(C.can(staff, "agent"), C.can(staff, "flows"))
+    agents = await people(C.can(staff, "agent"), C.can(staff, "flows"), (staff.get("name") or "").split(" ")[0])      # everyone's agent has their own name
     return {"now": int(C.now().timestamp() * 1000), "events": len(agents), "agents": agents}
 
 
