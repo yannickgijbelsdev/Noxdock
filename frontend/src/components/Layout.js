@@ -19,6 +19,8 @@ import { shownStatus } from './shell/KoodhStatus';
 import KoodhQueueBar from './shell/KoodhQueueBar';
 import TeamCallLayer from './TeamCallLayer';
 import LiveLayer from './LiveLayer';
+import { LateBar } from './LateInvoices';
+import { LateFeed } from '../lib/late';
 import PasswordDialog from './PasswordDialog';
 import { withBrandBadge } from './BrandMark';
 import { connect, disconnect, useQueue, useLive } from '../lib/live';
@@ -236,6 +238,8 @@ export default function Layout() {
         </aside>
 
         <main className="pb-28" data-testid="main-content">
+          <LateFeed />
+          <LateBar floating={whole} />
           <div key={whole ? 'office' : location.pathname} className="max-w-[1400px] mx-auto px-6 pt-2 clara-page-in"><Outlet /></div>
         </main>
 

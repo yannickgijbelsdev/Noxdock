@@ -553,6 +553,11 @@ async def list_customers(request: Request, q: str = ""):
     if q:
         rx = {"$regex": re.escape(q[:80]), "$options": "i"}
         query["$or"] = [{"name": rx}, {"email": rx}, {"vat": rx}, {"platforms.tenant_name": rx}]
+        if len(q.strip()) >= 3:             # also by the number of an invoice or a quote, or a domain name
+            found = set()
+            for coll, key in ((C.db().invoices, "number"), (C.db().quotes, "name"), (C.db().domains, "name")):
+                found |= {x.get("customer_id") for x in await coll.find({key: rx, "customer_id": {"$ne": None}}, {"_id": 0, "customer_id": 1}).to_list(500)}
+            query["$or"].append({"id": {"$in": sorted(found)}})
     rows = await C.db().customers.find(query, {"_id": 0}).sort("name", 1).to_list(2000)
     return {"customers": [_public_customer(c) for c in rows]}
 

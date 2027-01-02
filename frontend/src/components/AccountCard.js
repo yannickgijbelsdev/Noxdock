@@ -5,6 +5,7 @@ import { api, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { card, Pill } from './bits';
 import BrandMark from './BrandMark';
+import LateNotice from './LateInvoices';
 import { AddressBook, Ticket, Receipt, Search, X, MessageCircle } from '../lib/icons';
 
 /*
@@ -85,6 +86,7 @@ export default function AccountCard({ ticket, onChanged }) {
         {mayLink && <button type="button" onClick={() => search('')} className="text-[11.5px] text-zinc-400 hover:text-[#5f6ca3]">Change</button>}
       </div>
       {picker}
+      <LateNotice customerId={acc.id} className="mt-3" />
       {!s ? <div className="h-16 mt-2 rounded-2xl clara-skel" /> : <>
         {inv && (
           <div className="mt-3">

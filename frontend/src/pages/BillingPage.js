@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import PageHeader from '../components/PageHeader';
 import StatTile from '../components/StatTile';
-import { card, softBtn, primary, field, Empty } from '../components/bits';
+import { card, softBtn, primary, field, Empty, Pill, PlatformPill } from '../components/bits';
 import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -10,10 +10,42 @@ import { useLive } from '../lib/live';
 import { InvoiceList, eur } from './CustomersPage';
 import { Search, Receipt, AlertTriangle, Check, X, RotateCcw, Clock } from '../lib/icons';
 import BrandMark from '../components/BrandMark';
+import { Link } from 'react-router-dom';
+import { SubInvoices } from '../components/CustomerSubscriptions';
 
 /* Billing: Odoo's invoices, what is late, and the payment actions waiting for an admin. */
 const VIEWS = [['open', 'Open'], ['overdue', 'Late'], ['paid', 'Paid'], ['all', 'All']];
 const ACTION = { remind: 'Reminder', pause: 'Pause services', stop: 'Stop services' };
+
+const PER = { monthly: '/ month', quarterly: '/ quarter', yearly: '/ year' };
+
+/* Subscriptions of all customers, and the invoices of them that wait for an admin. */
+function Subscriptions() {
+  const [d, setD] = useState(null);
+  const load = useCallback(() => api.get('/billing/subscriptions').then(({ data }) => setD(data)).catch(() => {}), []);
+  useEffect(() => { load(); }, [load]);
+  useLive(useCallback((m) => { if (m.t === 'subscription.invoice') load(); }, [load]));
+  if (!d) return null;
+  return (
+    <>
+      {d.waiting.length > 0 && <div className={`${card} mb-5 ring-1 ring-amber-200`} data-testid="billing-waiting">
+        <p className="text-[14px] font-semibold text-zinc-900">Invoices of subscriptions that wait</p><SubInvoices rows={d.waiting} mayChange={d.may_change} onDone={load} showCustomer /></div>}
+      <div className={`${card} mb-5`} data-testid="billing-subscriptions">
+        <div className="flex items-baseline gap-3 flex-wrap"><p className="text-[14px] font-semibold text-zinc-900 flex-1">Subscriptions</p>
+          {d.subscriptions.length > 0 && <p className="text-[12.5px] text-zinc-500"><span className="font-semibold text-zinc-900 tabular-nums">{eur(d.per_month)}</span> / month</p>}</div>
+        {d.subscriptions.length === 0 ? <p className="text-[13px] text-zinc-400 py-2">None yet. Open a customer under <Link to="/customers" className="text-[#5f6ca3] hover:underline">Customers</Link> and choose Subscriptions.</p> : (
+          <ul className="divide-y divide-zinc-100 mt-1">{d.subscriptions.map((s) => (
+            <li key={s.id}><Link to={`/customers/${s.customer_id}?tab=subscriptions`} className="py-2.5 flex items-center gap-x-3 gap-y-1 flex-wrap text-[13px] hover:bg-zinc-50 rounded-xl px-1 -mx-1">
+              <span className="flex-1 min-w-[150px] font-medium text-zinc-900 truncate">{s.customer_name}</span>
+              <span className="flex gap-1 flex-wrap">{s.platforms.map((p) => <PlatformPill key={p} platform={p} />)}</span>
+              {s.status === 'paused' ? <Pill tone="amber">Paused</Pill> : <span className="text-[12px] text-zinc-500">next {new Date(`${s.next_date}T12:00:00`).toLocaleDateString('nl-BE')}</span>}
+              {s.auto_send && <Pill tone="green">Sent by itself</Pill>}
+              <span className="w-[130px] text-right tabular-nums">{eur(s.total)} <span className="text-zinc-400 text-[12px]">{PER[s.period]}</span></span></Link></li>))}</ul>
+        )}
+      </div>
+    </>
+  );
+}
 
 export default function BillingPage() {
   const confirm = useConfirm();
@@ -58,6 +90,7 @@ export default function BillingPage() {
           </ul>
         </div>
       )}
+      <Subscriptions />
       <div className={card}>
         <div className="flex flex-wrap items-center gap-2 mb-2">
           {VIEWS.map(([k, l]) => <button key={k} type="button" onClick={() => setView(k)} className={`h-8 px-3 rounded-full text-[12.5px] ${view === k ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}>{l}</button>)}

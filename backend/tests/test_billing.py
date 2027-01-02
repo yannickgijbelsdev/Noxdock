@@ -360,3 +360,21 @@ def test_restart_while_sending(c, o):
     run(core.db().subscription_invoices.update_one({}, {"$set": {"status": "running", "step": "mailing"}}))
     run(S.on_startup())
     assert invs()[0]["status"] == "check"
+
+
+def test_a_domain_that_was_only_guessed_waits_for_a_colleague(c, o):
+    run(core.db().domains.insert_one({"id": "e", "name": "mail.be", "customer_id": "k1", "cloudflare": {"match": "e-mail"}, "renewal": {"expires": day(20)}}))
+    sub(c)
+    up = lambda: [x.get("domain") for x in c.get("/api/customers/k1/subscriptions").json()["subscriptions"][0]["upcoming"]["lines"]]  # noqa: E731
+    assert up() == [None]
+    c.put("/api/customers/k1/domains/mail.be/renewal", json={"bill": True})
+    assert up() == [None, "mail.be"]
+
+
+def test_customers_are_found_by_invoice_quote_and_domain(c, o):
+    invoice(77, day(5))
+    run(core.db().quotes.insert_one({"id": "q", "name": "S00955", "customer_id": "k1"}))
+    run(core.db().domains.insert_one({"id": "e", "name": "iets-anders.be", "customer_id": "k1"}))
+    for q in ("F77", "S00955", "iets-anders"):
+        assert [x["id"] for x in c.get("/api/customers", params={"q": q}).json()["customers"]] == ["k1"]
+    assert c.get("/api/customers", params={"q": "S9999"}).json()["customers"] == []

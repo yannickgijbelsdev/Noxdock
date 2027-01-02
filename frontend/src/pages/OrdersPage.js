@@ -10,6 +10,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import BrandMark from '../components/BrandMark';
 import TemplatePicker from '../components/TemplatePicker';
 import { FilePrint } from '../components/PrintButton';
+import LateNotice from '../components/LateInvoices';
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
@@ -134,6 +135,7 @@ function Detail({ id, onChanged }) {
   };
   return (
     <div className="space-y-5" data-testid="order-detail">
+      <LateNotice customerId={o.customer_id} />
       <div className={card}>
         <div className="flex items-start gap-3 flex-wrap">
           <div className="flex-1 min-w-0">

@@ -58,6 +58,12 @@ export default function LiveLayer() {
       const what = { 'quote.signed': 'signed', 'quote.cancelled': 'cancelled' }[m.t];
       if (what) toast(`${m.customer} ${what} quote ${m.quote}`, { description: m.text || undefined, duration: 15000, action: { label: 'Open', onClick: () => navigate(`/customers/${m.customer_id}`) } });
     }
+    if (m.t === 'subscription.invoice') {
+      const go = { label: 'Open', onClick: () => navigate(`/customers/${m.customer_id}?tab=subscriptions`) };
+      if (m.what === 'ready') toast(`An invoice for ${m.customer} waits for your OK`, { id: `sub-${m.id}`, duration: 15000, action: go });
+      if (m.what === 'failed') toast.error(`The invoice for ${m.customer} was not sent`, { id: `sub-${m.id}`, description: m.text, duration: 20000, action: go });
+      if (m.what === 'sent') toast.success(`Invoice ${m.number || ''} sent to ${m.customer}`, { id: `sub-${m.id}`, description: undefined, duration: 6000, action: go });
+    }
     if (m.t === 'task.assigned') {
       toast(`${m.by} gave you a task`, { description: m.task.title, action: { label: 'Open', onClick: () => navigate('/tasks') } });
     }

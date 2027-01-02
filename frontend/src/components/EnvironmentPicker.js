@@ -4,10 +4,10 @@ import { api, errText } from '../lib/api';
 import { Search, Loader2, Check } from '../lib/icons';
 
 /*
- * Pick an environment on Clara (a site), Clara Campaigns (a workspace) or VDC (a website) — read live from the platform.
+ * Pick an environment on Clara (a site), Clara Frames (a project), Clara Campaigns (a workspace) or VDC (a website) — read live from the platform.
  * onPick({ platform, tenant_id, tenant_name }). When a platform can't be reached yet, its ID can still be typed by hand.
  */
-const TABS = [['clara', 'Clara'], ['campaigns', 'Clara Campaigns'], ['vdc', 'VDC']];
+const TABS = [['clara', 'Clara'], ['frames', 'Clara Frames'], ['campaigns', 'Clara Campaigns'], ['vdc', 'VDC']];
 
 export default function EnvironmentPicker({ open, platform = 'clara', linked = [], onPick, onClose, title = 'Link an environment' }) {
   const [tab, setTab] = useState(platform);
@@ -35,9 +35,9 @@ export default function EnvironmentPicker({ open, platform = 'clara', linked = [
       <DialogContent className="bg-white border-0 clara-soft text-zinc-900 w-[calc(100vw-2rem)] max-w-xl max-h-[85vh] rounded-[28px] p-6 flex flex-col overflow-hidden" data-testid="env-picker">
         <DialogHeader className="shrink-0">
           <DialogTitle className="font-display text-xl">{title}</DialogTitle>
-          <DialogDescription className="text-zinc-500">The customer's site on Clara, workspace on Clara Campaigns or website on VDC.</DialogDescription>
+          <DialogDescription className="text-zinc-500">The customer's site on Clara, project on Clara Frames, workspace on Clara Campaigns or website on VDC.</DialogDescription>
         </DialogHeader>
-        <div className="grid grid-cols-3 gap-1 rounded-2xl bg-zinc-100 p-1 text-[12.5px] mt-2 shrink-0">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-2xl bg-zinc-100 p-1 text-[12.5px] mt-2 shrink-0">
           {TABS.map(([id, label]) => (
             <button key={id} type="button" onClick={() => setTab(id)} className={`h-9 rounded-xl ${tab === id ? 'bg-[#7380b6] text-white' : 'text-zinc-600'}`} data-testid={`env-tab-${id}`}>{label}</button>
           ))}

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import PageHeader from '../components/PageHeader';
+import StatTile from '../components/StatTile';
 import { card, softBtn, primary, field, Empty, Pill, PlatformPill } from '../components/bits';
 import { Switch } from '../components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
@@ -17,6 +18,8 @@ import ProductSearch from '../components/ProductSearch';
 import EnvironmentPicker from '../components/EnvironmentPicker';
 import TemplatePicker from '../components/TemplatePicker';
 import PrintButton, { FilePrint } from '../components/PrintButton';
+import LateNotice from '../components/LateInvoices';
+import CustomerSubscriptions from '../components/CustomerSubscriptions';
 
 /* Customers: made here, visible in Odoo; platforms and services (Odoo products) per customer; their invoices. */
 export const eur = (n) => new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR' }).format(n || 0);
@@ -457,8 +460,52 @@ function People({ customer, onLinked }) {
   );
 }
 
+/* The tabs of a customer; the open one is in the address (?tab=invoices), so a link can go straight to it. */
+const TABS = [['overview', 'Overview'], ['invoices', 'Invoices'], ['quotes', 'Quotes'], ['subscriptions', 'Subscriptions'], ['conversation', 'Conversation']];
+const chip = (on) => `h-8 px-3 rounded-full text-[12.5px] whitespace-nowrap ${on ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`;
+
+function SearchBox({ value, onChange, placeholder, testid }) {
+  return (
+    <div className="relative flex-1 min-w-[200px]"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={`${field} pl-10`} data-testid={testid} /></div>
+  );
+}
+
+const INV_VIEWS = { all: ['All', () => true], open: ['Open', (i) => i.kind !== 'refund' && i.open > 0], late: ['Late', (i) => i.days_late > 0], paid: ['Paid', (i) => i.kind !== 'refund' && i.open <= 0], credit: ['Credit notes', (i) => i.kind === 'refund'] };
+
+function Invoices({ rows }) {
+  const [view, setView] = useState('all');
+  const [q, setQ] = useState('');
+  const sum = (k) => rows.filter(INV_VIEWS[k][1]).reduce((n, i) => n + (i.open || 0), 0);
+  const year = String(new Date().getFullYear());
+  const words = q.trim().toLowerCase();
+  const shown = rows.filter(INV_VIEWS[view][1]).filter((i) => !words || [i.number, i.date, i.origin, String(i.total), eur(i.total)].join(' ').toLowerCase().includes(words));
+  const late = sum('late');
+  return (
+    <div className={card} data-testid="customer-invoices">
+      <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 mb-3">Invoices<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
+      <div className="grid grid-cols-3 gap-3 mb-3">
+        <StatTile label="Open" value={eur(sum('open'))} onClick={() => setView('open')} />
+        <StatTile label="Late" value={eur(late)} tone={late ? 'danger' : 'default'} onClick={() => setView('late')} />
+        <StatTile label={`Invoiced in ${year}`} value={eur(rows.filter((i) => (i.date || '').startsWith(year)).reduce((n, i) => n + (i.kind === 'refund' ? -i.total : i.total), 0))} onClick={() => setView('all')} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        {Object.entries(INV_VIEWS).map(([k, [l, f]]) => {
+          const n = rows.filter(f).length;
+          return (n > 0 || ['all', view].includes(k)) && <button key={k} type="button" onClick={() => setView(k)} className={chip(view === k)} data-testid={`inv-${k}`}>{l} <span className="opacity-60">{n}</span></button>;
+        })}
+        <SearchBox value={q} onChange={setQ} placeholder="Number, date or amount" testid="inv-search" />
+      </div>
+      {shown.length === 0 ? <p className="text-[13px] text-zinc-400 py-3">{rows.length === 0 ? 'No invoices.' : 'No invoices match.'}</p> : <InvoiceList rows={shown} />}
+    </div>
+  );
+}
+
 function Detail({ id }) {
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'overview';
+  const go = (k) => setParams(k === 'overview' ? {} : { tab: k }, { replace: true });
   const confirm = useConfirm();
   const { staff } = useAuth();
   const isAdmin = ['owner', 'admin'].includes(staff?.role) || staff?.manager;
@@ -507,7 +554,19 @@ function Detail({ id }) {
           </div>
           <button type="button" className={softBtn} onClick={() => setEdit(c)}>Edit</button>
         </div>
+        <LateNotice customerId={c.id} className="mt-4" />
+        <div className="mt-4 -mb-1 flex gap-1.5 overflow-x-auto nx-scroll-x" role="tablist">
+          {TABS.map(([k, l]) => (
+            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => go(k)} className={chip(tab === k)} data-testid={`customer-tab-${k}`}>
+              {l}{k === 'invoices' && c.invoices.length > 0 && <span className="opacity-60"> {c.invoices.length}</span>}</button>
+          ))}
+        </div>
       </div>
+      {tab === 'invoices' && <Invoices rows={c.invoices} />}
+      {tab === 'quotes' && <Quotes customerId={c.id} customer={c} />}
+      {tab === 'subscriptions' && <CustomerSubscriptions customer={c} onChanged={load} />}
+      {tab === 'conversation' && <Conversation customer={c} />}
+      {tab === 'overview' && <>
       <div className={card}>
         <div className="flex items-center mb-2"><p className="text-[14px] font-semibold text-zinc-900 flex-1">Services</p>
           {c.odoo_partner_id && <button type="button" className={`${softBtn} mr-2`} onClick={() => setDetectFor(c)} data-testid="service-detect"><Search className="w-4 h-4" />Detect from invoices</button>}
@@ -536,7 +595,7 @@ function Detail({ id }) {
                       {s.next_invoice && (
                         <p className={`text-[12px] ${s.next_invoice < new Date().toISOString().slice(0, 10) ? 'text-amber-600' : 'text-zinc-500'}`} data-testid="service-next">
                           Next invoice {new Date(s.next_invoice).toLocaleDateString('nl-BE')}
-                          {s.next_source === 'subscription' ? ` · Odoo subscription ${s.subscription}${s.plan ? ` (${s.plan})` : ''}` : ` · expected: ${s.last_invoice} + 1 period`}
+                          {s.next_source === 'noxdock' ? ' · on a subscription in Noxdock' : s.next_source === 'subscription' ? ` · Odoo subscription ${s.subscription}${s.plan ? ` (${s.plan})` : ''}` : ` · expected: ${s.last_invoice} + 1 period`}
                           {s.next_invoice < new Date().toISOString().slice(0, 10) ? ' · overdue?' : ''}</p>
                       )}
                       <p className="text-[12px] text-zinc-500">{(s.logins || []).length ? `Logins: ${s.logins.map((l) => `${l.name || l.email}${l.platform ? ` (${PLATFORM_LABEL[l.platform] || l.platform})` : ''}`).join(', ')}` : 'No logins linked'}</p>
@@ -596,13 +655,6 @@ function Detail({ id }) {
         )}
       </div>
       <People customer={c} onLinked={load} />
-      <Quotes customerId={c.id} customer={c} />
-      <Conversation customer={c} />
-      <div className="grid lg:grid-cols-2 gap-5">
-        <div className={card}>
-          <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 mb-2">Invoices<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
-          {c.invoices.length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No invoices.</p> : <InvoiceList rows={c.invoices} />}
-        </div>
         <div className={card}>
           <p className="text-[14px] font-semibold text-zinc-900 mb-2">Tickets</p>
           {c.tickets.length === 0 ? <p className="text-[13px] text-zinc-400 py-3">No tickets.</p> : (
@@ -611,7 +663,7 @@ function Detail({ id }) {
           {c.actions.length > 0 && <><p className="text-[12px] font-medium text-zinc-400 mt-4 mb-1">Payment actions</p>
             <ul className="space-y-1">{c.actions.map((a) => <li key={a.id} className="text-[12px] text-zinc-600">{ago(a.created_at)} · {a.action} ({a.days_late} days late) · {a.status}{a.decided_by ? ` by ${a.decided_by}` : ''}</li>)}</ul></>}
         </div>
-      </div>
+      </>}
       <CustomerForm value={edit} onClose={() => setEdit(null)} onSaved={load} />
       <AddService customer={svcFor} onClose={() => setSvcFor(null)} onDone={load} />
       <LoginsDialog customer={c} service={loginsFor} onClose={() => setLoginsFor(null)} onDone={load} />
@@ -797,19 +849,33 @@ function Quotes({ customerId, customer }) {
   const [rows, setRows] = useState(null);
   const [make, setMake] = useState(false);
   const [open, setOpen] = useState(null);
+  const [view, setView] = useState('all');
+  const [q, setQ] = useState('');
   const load = useCallback(() => api.get(`/customers/${customerId}/quotes`).then(({ data }) => setRows(data.quotes)).catch(() => setRows([])), [customerId]);
   useEffect(() => { load(); }, [load]);
   useLive(useCallback((m) => { if ((m.t?.startsWith('quote.') && m.customer_id === customerId) || m.t === 'odoo.synced') load(); }, [load, customerId]));
-  if (!rows) return null;
+  if (!rows) return <div className={`${card} h-40 clara-skel`} />;
+  const words = q.trim().toLowerCase();
+  const shown = rows.filter((x) => view === 'all' || x.state === view)
+    .filter((x) => !words || [x.name, x.created_by, eur(x.amount), ...(x.lines || []).map((l) => l.name)].join(' ').toLowerCase().includes(words));
   return (
     <div className={card} data-testid="quotes">
       <div className="flex items-center mb-2"><p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 flex-1">Quotes<BrandMark brand="odoo-word" className="h-3.5 w-auto" /></p>
         {customer?.odoo_partner_id && <button type="button" className={softBtn} onClick={() => setMake(true)} data-testid="quote-new"><Plus className="w-4 h-4" />Quote</button>}</div>
       {customer && <NewQuote customer={customer} open={make} onClose={() => setMake(false)} onDone={load} />}
       <QuoteDialog id={open} onClose={() => setOpen(null)} onChanged={load} />
-      {rows.length === 0 && <p className="text-[13px] text-zinc-400 py-2">No quotes yet.</p>}
+      {rows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 mb-1">
+          {[['all', 'All'], ['draft', 'Draft'], ['sent', 'Sent'], ['signed', 'Signed'], ['cancelled', 'Cancelled']].map(([k, l]) => {
+            const n = k === 'all' ? rows.length : rows.filter((x) => x.state === k).length;
+            return (n > 0 || view === k) && <button key={k} type="button" onClick={() => setView(k)} className={chip(view === k)} data-testid={`quotes-${k}`}>{l} <span className="opacity-60">{n}</span></button>;
+          })}
+          <SearchBox value={q} onChange={setQ} placeholder="Number, product or amount" testid="quotes-search" />
+        </div>
+      )}
+      {shown.length === 0 && <p className="text-[13px] text-zinc-400 py-2">{rows.length === 0 ? 'No quotes yet.' : 'No quotes match.'}</p>}
       <ul className="divide-y divide-zinc-100">
-        {rows.map((q) => {
+        {shown.map((q) => {
           const st = QSTATE[q.state] || QSTATE.draft;
           return (
             <li key={q.id} className="py-3 cursor-pointer hover:bg-zinc-50 rounded-xl px-1 -mx-1" role="button" tabIndex={0} data-testid={`quote-row-${q.id}`}
@@ -830,7 +896,7 @@ function Quotes({ customerId, customer }) {
               {q.sent_unapproved && <p className="mt-1 text-[12px] text-red-600">Sent from Odoo without the Manager's approval.</p>}
               {q.approval?.reason && q.approval.state === 'pending' && <p className="mt-1 text-[12px] text-amber-700">{q.approval.reason}</p>}
               {(q.files || []).length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{q.files.map((f) => <FileChip key={f.id} f={f} signed={f.kind === 'signed_pdf'} />)}</div>}
-              {(q.messages || []).length > 0 && <p className="mt-1.5 text-[12px] text-zinc-500">{q.messages.length} {q.messages.length === 1 ? 'reply' : 'replies'} from the customer — in the conversation below.</p>}
+              {(q.messages || []).length > 0 && <p className="mt-1.5 text-[12px] text-zinc-500">{q.messages.length} {q.messages.length === 1 ? 'reply' : 'replies'} from the customer, under Conversation.</p>}
             </li>
           );
         })}
@@ -1168,21 +1234,26 @@ export default function CustomersPage() {
   const load = useCallback(() => api.get('/customers', { params: { q } }).then(({ data }) => setRows(data.customers)).catch(() => {}), [q]);
   useLive(useCallback((m) => { if (m.t === 'odoo.synced') load(); }, [load]));
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
+  const [params] = useSearchParams();
+  const keep = ['invoices', 'quotes', 'subscriptions'].includes(params.get('tab')) ? `?tab=${params.get('tab')}` : '';   // next customer, same tab
+  const [only, setOnly] = useState('');
+  const shown = (rows || []).filter((c) => !only || (only === 'sub' ? (c.services || []).some((s) => s.noxdock_sub) : c.payment?.state === only));
   return (
     <div data-testid="customers-page">
       <PageHeader title="Customers" subtitle="Koodh's customers — also in Odoo — with their platforms, services and invoices."
         actions={<button type="button" className={primary} onClick={() => setNewOpen({ ...blank })} data-testid="customer-new"><Plus className="w-4 h-4" />Customer</button>} />
       <ToApprove />
-      <div className="grid xl:grid-cols-[340px_minmax(0,1fr)] gap-5 items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] xl:grid-cols-[340px_minmax(0,1fr)] gap-5 items-start">
         <div className={`${card} p-3`}>
           <div className="relative px-1.5 pt-1.5 pb-2"><Search className="absolute left-5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, e-mail, VAT, site…" className={`${field} pl-10`} /></div>
-          {!rows ? <div className="h-40 rounded-2xl clara-skel" /> : rows.length === 0 ? <Empty icon={Users} title="No customers yet." /> : (
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, e-mail, site, invoice or quote" className={`${field} pl-10`} data-testid="customers-search" /></div>
+          <div className="flex gap-1.5 px-1.5 pb-2 flex-wrap">{[['', 'All'], ['late', 'Late'], ['open', 'Open'], ['sub', 'Subscription']].map(([k, l]) => <button key={k} type="button" onClick={() => setOnly(k)} className={chip(only === k)} data-testid={`customers-${k || 'all'}`}>{l}</button>)}</div>
+          {!rows ? <div className="h-40 rounded-2xl clara-skel" /> : shown.length === 0 ? <Empty icon={Users} title={q || only ? 'No customers match.' : 'No customers yet.'} /> : (
             <ul>
-              {rows.map((c) => {
+              {shown.map((c) => {
                 const pay = PAY[c.payment?.state];
                 return (
-                  <li key={c.id}><button type="button" onClick={() => navigate(`/customers/${c.id}`)} className={`w-full text-left px-3 py-2.5 rounded-2xl hover:bg-zinc-50 ${c.id === id ? 'bg-zinc-100' : ''}`}>
+                  <li key={c.id}><button type="button" onClick={() => navigate(`/customers/${c.id}${keep}`)} className={`w-full text-left px-3 py-2.5 rounded-2xl hover:bg-zinc-50 ${c.id === id ? 'bg-zinc-100' : ''}`}>
                     <span className="flex items-center gap-2"><span className="flex-1 min-w-0 truncate text-[13.5px] font-medium text-zinc-900">{c.name}</span>{c.kind ? <Pill tone="zinc">{c.kind === 'private' ? 'Particulier' : 'Zakelijk'}</Pill> : <Pill tone="amber">Type missing</Pill>}{pay && <Pill tone={pay[1]}>{pay[0]}</Pill>}</span>
                     <span className="block text-[11.5px] text-zinc-400 truncate">{(c.services || []).filter((s) => s.status === 'active').length} active services · {(c.platforms || []).map((p) => p.tenant_name).join(', ') || 'no platform'}</span>
                   </button></li>

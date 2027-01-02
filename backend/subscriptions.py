@@ -110,6 +110,12 @@ async def _products() -> list:
     return await C.db().products.find({"active": {"$ne": False}}, {"_id": 0}).sort("name", 1).to_list(2000)
 
 
+def _guessed(doc: dict) -> bool:
+    """Linked to this customer only because their e-mail addresses are on it (customer_dns): a colleague says first that it may be charged."""
+    cf = doc.get("cloudflare") or {}
+    return cf.get("match") == "e-mail" and not cf.get("by_hand")
+
+
 async def domains_of(cid: str) -> list:
     prods = await _products()
     chosen, out = await chosen_products(), []
@@ -118,7 +124,7 @@ async def domains_of(cid: str) -> list:
         r = d.get("renewal") or {}
         p = next((p for p in prods if p["odoo_id"] == r.get("product_id")), None) or guess("domain", prods, chosen)
         price = r.get("price") if r.get("price") is not None else (p or {}).get("price")
-        out.append({"name": d["name"], "expires": e.isoformat() if e else None, "source": src, "days": (e - today()).days if e else None, "bill": r.get("bill") is not False,
+        out.append({"name": d["name"], "expires": e.isoformat() if e else None, "source": src, "days": (e - today()).days if e else None, "bill": r["bill"] if r.get("bill") is not None else not _guessed(d), "unsure": r.get("bill") is None and _guessed(d),
                     "product_id": (p or {}).get("odoo_id"), "product_name": (p or {}).get("name"), "price": price, "own_price": r.get("price") is not None,
                     "invoiced": bool(e) and invoiced(d, e), "checked_at": r.get("checked_at")})
     return out
@@ -256,7 +262,7 @@ async def _set(iid: str, **kw):
 
 async def _tell(inv: dict, what: str, **kw):
     from realtime import hub
-    await hub.to_all_staff({"t": "subscription.invoice", "what": what, "customer": inv["customer_name"], "customer_id": inv["customer_id"], "number": inv.get("number"), **kw},
+    await hub.to_all_staff({"t": "subscription.invoice", "id": inv["id"], "what": what, "customer": inv["customer_name"], "customer_id": inv["customer_id"], "number": inv.get("number"), **kw},
                            only=[s["id"] for s in await C.db().staff.find({"disabled": {"$ne": True}}, {"_id": 0}).to_list(500) if _may_change(s)])
 
 
@@ -446,7 +452,7 @@ async def _check(c: dict, body: SubIn, old: Optional[dict] = None) -> dict:
         raise HTTPException(409, f"Odoo already invoices {hit['product_name']} itself, with subscription {twice[hit['product_id']]}. Leave it off here, or stop it in Odoo first")
     if body.auto_send and not (c.get("email") or "").strip():
         raise HTTPException(400, f"{c['name']} has no e-mail address, so nothing can be sent by itself")
-    return {"name": body.name.strip() or f"{c['name']} {body.period}", "period": body.period, "next_date": d.isoformat(),
+    return {"name": body.name.strip() or f"{body.period.capitalize()} subscription", "period": body.period, "next_date": d.isoformat(),
             "day": d.day if body.next_date != (old or {}).get("next_date") else old.get("day") or d.day, "lines": lines, "domains": body.domains, "domain_days": body.domain_days, "auto_send": body.auto_send}
 
 
