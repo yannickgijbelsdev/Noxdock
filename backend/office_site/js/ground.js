@@ -28,13 +28,16 @@ const CHAIRS = [
 /** The furniture. tools: box, flat, mat and the materials of outside.js, and the group it goes into. */
 export function furnish(g, { box, flat, mat, M, warm, T, name, makeChair }) {
   const m = {
-      green: mat('g-green', { color: 0x32493f, roughness: 0.95 }, warm),
-      rust: mat('g-rust', { color: 0x9a4f30, roughness: 0.95 }, warm),
-      rug: mat('g-rug', { color: 0xb3a68f, roughness: 1 }, warm),
+      paint: mat('g-paint', { color: 0x32493f, roughness: 0.6 }, warm),
+      green: mat('g-green', { color: 0x3a5549, normalMap: T.fabric_n, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.95 }, warm),
+      rust: mat('g-rust', { color: 0xa2552f, normalMap: T.fabric_n, normalScale: new THREE.Vector2(0.55, 0.55), roughness: 0.95 }, warm),
+      rug: mat('g-rug', { color: 0xb3a68f, normalMap: T.rug_n, roughness: 1 }, warm),
       white: mat('g-white', { color: 0xe6e1d6, roughness: 0.55 }, warm),
       card: mat('g-card', { color: 0xa9825a, roughness: 0.95 }, warm),
       black: mat('g-black', { color: 0x16181a, roughness: 0.5 }, warm),
-      leaf: mat('g-leaf', { color: 0x3c6a34, roughness: 0.7, side: THREE.DoubleSide }, warm),
+      leaf: mat('g-leaf', { color: 0x3c6a34, roughness: 0.5, side: THREE.DoubleSide }, warm, { leaf: true, vein: true }),
+      crust: mat('g-crust', { color: 0xb87a3c, roughness: 0.75 }, warm),
+      coffee: mat('g-coffee', { color: 0x2a140a, roughness: 0.25 }, warm),
       earth: mat('g-earth', { color: 0x2a1d14, roughness: 1 }, warm),
       books: ['5b2e2a', '2f4a5a', 'c2a15a', '3c5644', 'd8d0bf', '7a4a2c', '24303c'].map((c, i) => mat('g-book' + i, { color: parseInt(c, 16), roughness: 0.9 }, warm)),
     },
@@ -47,19 +50,53 @@ export function furnish(g, { box, flat, mat, M, warm, T, name, makeChair }) {
       g.add(o);
       return o;
     },
-    /** A cushion: a box with soft edges. */
-    soft = (k, x0, y0, z0, x1, y1, z1, r = 0.05) => {
-      const w = x1 - x0 - 2 * r,
-        h = y1 - y0 - 2 * r,
-        s = new THREE.Shape();
-      s.moveTo(-w / 2, -h / 2);
-      s.lineTo(w / 2, -h / 2);
-      s.lineTo(w / 2, h / 2);
-      s.lineTo(-w / 2, h / 2);
-      const o = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: z1 - z0 - 2 * r, bevelSize: r, bevelThickness: r, bevelSegments: 4, steps: 1 }), k);
-      o.position.set((x0 + x1) / 2, F + (y0 + y1) / 2, z0 + r);
+    /** Noxdock: a box with round edges. puff: how far its sides bulge, as with a filled cushion. */
+    soft = (k, x0, y0, z0, x1, y1, z1, r = 0.05, puff = 0, tilt = 0) => {
+      const w = x1 - x0,
+        h = y1 - y0,
+        d = z1 - z0,
+        b = new THREE.BoxGeometry(w, h, d, 12, 8, 14),
+        p = b.attributes.position,
+        uv = b.attributes.uv,
+        n = b.attributes.normal,
+        H = [w / 2, h / 2, d / 2];
+      for (let i = 0; i < p.count; i++) {
+        // corners close together at the edges, where it bends
+        const q = [p.getX(i), p.getY(i), p.getZ(i)].map((v, a) => Math.sign(v) * H[a] * (1 - Math.max(0, 1 - Math.abs(v) / H[a]) ** 1.6)),
+          c = q.map((v, a) => Math.max(-H[a] + r, Math.min(H[a] - r, v))),
+          e = q.map((v, a) => v - c[a]),
+          l = Math.hypot(...e) || 1,
+          f = q.map((v, a) => Math.max(0, 1 - (v / H[a]) ** 2)),
+          side = [n.getX(i), n.getY(i), n.getZ(i)];
+        const o = c.map((v, a) => v + (e[a] / l) * r + side[a] * puff * f[(a + 1) % 3] ** 0.7 * f[(a + 2) % 3] ** 0.7);
+        p.setXYZ(i, ...o);
+        const a = Math.abs(side[0]) > 0.5 ? [2, 1] : Math.abs(side[1]) > 0.5 ? [0, 2] : [0, 1];
+        uv.setXY(i, o[a[0]] * 2, o[a[1]] * 2);
+      }
+      const o = new THREE.Mesh(join(b), k);
+      o.position.set((x0 + x1) / 2, F + (y0 + y1) / 2, (z0 + z1) / 2);
+      o.rotation.z = tilt;
       o.castShadow = o.receiveShadow = true;
       g.add(o);
+      return o;
+    },
+    lathe = (k, x, y, z, L, n = 28) => {
+      const o = new THREE.Mesh(new THREE.LatheGeometry(L.map((q) => new THREE.Vector2(...q)), n), k);
+      o.position.set(x, F + y, z);
+      o.castShadow = o.receiveShadow = true;
+      g.add(o);
+      return o;
+    },
+    /** A cup with an inside and an ear. full: with coffee in it, on a saucer. */
+    cup = (x, y, z, full = false, turn = 0.6) => {
+      const up = full ? 0.008 : 0;
+      if (full) lathe(m.white, x, y, z, [[0, 0.002], [0.04, 0.002], [0.066, 0.011], [0.064, 0.013], [0.036, 0.007], [0, 0.007]]);
+      lathe(m.white, x, y + up, z, [[0, 0], [0.024, 0], [0.03, 0.012], [0.039, 0.045], [0.042, 0.068], [0.04, 0.069], [0.037, 0.046], [0.027, 0.014], [0, 0.01]], 22);
+      if (full) lathe(m.coffee, x, y + up, z, [[0, 0.055], [0.038, 0.055]], 22).castShadow = false;
+      const ear = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.0042, 6, 14), m.white);
+      ear.position.set(x + Math.cos(turn) * 0.048, F + y + up + 0.038, z - Math.sin(turn) * 0.048);
+      ear.rotation.y = turn;
+      g.add(ear);
     },
     picture = (w, h, x, y, z, draw) => {
       const c = document.createElement('canvas');
@@ -103,23 +140,41 @@ export function furnish(g, { box, flat, mat, M, warm, T, name, makeChair }) {
   B(oak, 0.9, 0, -5.2, 5.0, 1.04, -4.62, 1.6, true);
   B(m.black, 0.84, 1.04, -5.28, 5.06, 1.09, -4.54);
   under(2.95, -4.9, 4.4, 1);
-  B(m.green, 0.3, 0, BACK, 5.4, 0.9, -6.42);
+  B(m.paint, 0.3, 0.1, BACK, 5.4, 0.9, -6.42);
+  B(m.black, 0.3, 0, BACK, 5.4, 0.1, -6.48);
+  for (let i = 1; i < 6; i++) B(m.black, 0.3 + i * 0.85 - 0.004, 0.11, -6.425, 0.3 + i * 0.85 + 0.004, 0.89, -6.417);
+  for (let i = 0; i < 6; i++) B(steel, 0.3 + i * 0.85 + 0.3, 0.8, -6.42, 0.3 + i * 0.85 + 0.55, 0.812, -6.4);
   B(m.white, 0.3, 0.9, BACK, 5.4, 0.94, -6.38);
   B(m.white, 0.3, 0.94, BACK, 5.4, 2.5, BACK + 0.02);
-  // the coffee machine: a body, a top for cups, two groups with handles, and a grinder
-  B(steel, 1.5, 1.0, -6.88, 2.4, 1.36, -6.52);
-  B(m.black, 1.55, 0.94, -6.85, 2.35, 1.0, -6.45);
-  B(steel, 1.46, 1.36, -6.92, 2.44, 1.4, -6.42);
+  // Noxdock: the coffee machine: a round-edged body, groups with handles, steam pipes, a tray, a panel with lamps, and a grinder
+  soft(steel, 1.46, 1.14, -6.93, 2.44, 1.42, -6.44, 0.035);
+  soft(steel, 1.5, 0.99, -6.93, 2.4, 1.18, -6.68, 0.02);
+  B(m.black, 1.52, 1.2, -6.442, 2.38, 1.3, -6.436);
+  soft(m.black, 1.48, 0.95, -6.9, 2.42, 1.0, -6.38, 0.012);
+  for (let i = 0; i < 17; i++) B(steel, 1.53 + i * 0.05, 1.0, -6.66, 1.545 + i * 0.05, 1.004, -6.41);
   for (const x of [1.72, 2.18]) {
-    round(m.black, x, 1.2, -6.45, 0.035, 0.04, 0.08, 16);
-    B(oak, x - 0.012, 1.215, -6.42, x + 0.012, 1.24, -6.28);
+    round(steel, x, 1.1, -6.52, 0.036, 0.042, 0.06, 20);
+    round(m.black, x, 1.075, -6.52, 0.032, 0.037, 0.026, 20);
+    const h = round(m.black, x, 1.08, -6.4, 0.011, 0.015, 0.15, 12);
+    h.rotation.x = 1.42;
+    for (const s of [-1, 1]) round(steel, x + s * 0.012, 1.055, -6.52, 0.004, 0.006, 0.022, 8);
+    cup(x, 1.004, -6.52, false, 0.3);
+    for (let i = 0; i < 3; i++) round(i ? m.white : lamp, x - 0.05 + i * 0.05, 1.245, -6.44, 0.008, 0.008, 0.01, 10).rotation.x = Math.PI / 2;
   }
-  for (let i = 0; i < 14; i++) round(m.white, 1.56 + (i % 7) * 0.13, 1.4 + (i > 6 ? 0.075 : 0), -6.76 + (i % 2) * 0.13, 0.03, 0.042, 0.07, 14);
-  B(m.black, 2.7, 0.94, -6.8, 2.88, 1.28, -6.55);
-  round(steel, 2.79, 1.28, -6.68, 0.06, 0.095, 0.2, 18);
+  for (const s of [-1, 1]) {
+    const pipe = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, 0, 0], [s * 0.01, -0.03, 0.05], [s * 0.02, -0.12, 0.06], [s * 0.035, -0.2, 0.075]].map((q) => new THREE.Vector3(...q))), 14, 0.0055, 8), steel);
+    pipe.position.set(1.95 + s * 0.44, F + 1.22, -6.45);
+    g.add(pipe);
+    round(m.black, 1.95 + s * 0.44, 1.2, -6.42, 0.017, 0.017, 0.03, 14).rotation.x = Math.PI / 2;
+  }
+  for (const z of [-6.9, -6.47]) round(steel, 1.95, 1.47 - 0.45, z, 0.006, 0.006, 0.9, 8).rotation.z = Math.PI / 2;
+  for (let i = 0; i < 14; i++) cup(1.57 + (i % 7) * 0.125, 1.42, -6.8 + Math.floor(i / 7) * 0.2, false, i);
+  soft(m.black, 2.7, 0.94, -6.82, 2.9, 1.26, -6.56, 0.03);
+  round(m.black, 2.8, 1.0, -6.52, 0.03, 0.04, 0.03, 16);
+  lathe(steel, 2.8, 1.26, -6.69, [[0.045, 0], [0.06, 0.02], [0.1, 0.17], [0.1, 0.2], [0.09, 0.212], [0, 0.216]], 24);
   for (const y of [1.62, 2.02]) {
     B(oak, 3.1, y, BACK, 5.3, y + 0.035, -6.72, 1.6);
-    for (let x = 3.2; x < 5.2; x += U(0.11, 0.17)) rnd() < 0.5 ? round(m.white, x, y + 0.035, -6.86, 0.035, 0.045, U(0.07, 0.1), 14) : round(rnd() < 0.5 ? m.card : m.books[Math.floor(rnd() * 7)], x, y + 0.035, -6.86, 0.045, 0.045, U(0.14, 0.24), 16);
+    for (let x = 3.2; x < 5.2; x += U(0.11, 0.17)) rnd() < 0.5 ? cup(x, y + 0.035, -6.86, false, x * 7) : round(rnd() < 0.5 ? m.card : m.books[Math.floor(rnd() * 7)], x, y + 0.035, -6.86, 0.045, 0.045, U(0.14, 0.24), 16);
   }
   picture(1.5, 0.95, 1.95, 2.22, BACK + 0.03, (x, w, h) => {
     x.fillStyle = '#1d2321';
@@ -132,16 +187,25 @@ export function furnish(g, { box, flat, mat, M, warm, T, name, makeChair }) {
   });
   // cakes on the counter, a till, cups
   B(m.white, 3.5, 1.09, -5.12, 4.6, 1.12, -4.7);
-  for (let i = 0; i < 7; i++) round(i % 3 ? m.card : m.rust, 3.62 + i * 0.145, 1.12, -4.92 + (i % 2) * 0.09, 0.055, 0.05, U(0.045, 0.08), 16);
+  for (let i = 0; i < 12; i++) {
+    const x = 3.6 + (i % 6) * 0.17,
+      z = -5.0 + Math.floor(i / 6) * 0.18,
+      k = U(0.9, 1.1);
+    if (i % 3 === 2) lathe(m.crust, x, 1.12, z, [[0.018, 0.012], [0.03, 0], [0.052, 0.004], [0.06, 0.02], [0.052, 0.038], [0.034, 0.044], [0.019, 0.034], [0.018, 0.012]], 22); // a ring
+    else {
+      lathe(m.books[i % 2 ? 4 : 5], x, 1.12, z, [[0, 0], [0.028, 0], [0.039, 0.042]], 18);
+      lathe(i % 3 ? m.coffee : m.crust, x, 1.12, z, [[0.038, 0.04], [0.047 * k, 0.05], [0.044 * k, 0.065], [0.028, 0.08 * k], [0, 0.086 * k]], 18);
+    }
+  }
   B(m.black, 1.3, 1.09, -5.08, 1.56, 1.1, -4.88);
   B(m.black, 1.3, 1.14, -5.0, 1.56, 1.36, -4.98);
-  for (let i = 0; i < 5; i++) round(m.white, 2.3 + i * 0.12, 1.09, -4.8, 0.03, 0.042, 0.07, 14);
+  for (let i = 0; i < 5; i++) cup(2.3 + i * 0.13, 1.09, -4.8, i < 2, i + 0.4);
   for (const x of [1.7, 2.95, 4.2]) pendant(x, -4.9);
   for (const x of [1.7, 4.7]) {
     round(m.white, x, 0.71, -2.2, 0.36, 0.36, 0.028, 40);
     round(inner, x, 0.02, -2.2, 0.025, 0.025, 0.69, 12);
     round(inner, x, 0, -2.2, 0.21, 0.2, 0.02);
-    round(m.white, x + 0.12, 0.738, -2.06, 0.03, 0.042, 0.07, 14);
+    cup(x + 0.12, 0.738, -2.06, true);
     under(x, -2.2, 0.9, 0.9);
     pendant(x, -2.2, 2.3);
   }
@@ -174,17 +238,31 @@ export function furnish(g, { box, flat, mat, M, warm, T, name, makeChair }) {
       X = (a, b) => [Math.min(a, b), Math.max(a, b)],
       [a0, a1] = X(x - s * 0.45, x + s * 0.42),
       [b0, b1] = X(back - s * 0.1, back + s * 0.12);
-    soft(k, a0, 0.12, -3.6, a1, 0.3, -1.7);
-    for (const z of [-3.44, -2.63]) soft(k, a0 + 0.06, 0.28, z, a1, 0.43, z + 0.78);
-    soft(k, b0, 0.2, -3.6, b1, 0.82, -1.7);
-    for (const z of [-3.62, -1.86]) soft(k, a0, 0.2, z, a1, 0.6, z + 0.18);
+    // Noxdock: on legs, with filled cushions to sit on and lean against, and a small one in the corner
+    for (const q of [a0 + 0.1, a1 - 0.1]) for (const z of [-3.48, -1.82]) round(oak, q, 0, z, 0.014, 0.022, 0.14, 14);
+    soft(k, a0, 0.13, -3.6, a1, 0.3, -1.7, 0.04);
+    const [c0, c1] = s > 0 ? [b1 - 0.04, a1 + 0.02] : [a0 - 0.02, b0 + 0.04];
+    for (const z of [-3.43, -2.645]) soft(k, c0, 0.28, z, c1, 0.43, z + 0.775, 0.05, 0.018);
+    soft(k, b0, 0.15, -3.6, b1, 0.76, -1.7, 0.07);
+    for (const z of [-3.42, -2.64]) {
+      const [e0, e1] = s > 0 ? [b1 - 0.05, b1 + 0.1] : [b0 - 0.1, b0 + 0.05];
+      soft(k, e0, 0.42, z, e1, 0.83, z + 0.765, 0.06, 0.03, s * 0.14);
+    }
+    for (const z of [-3.64, -1.87]) soft(k, a0, 0.13, z, a1, 0.58, z + 0.2, 0.07);
+    const p = soft(s > 0 ? m.rust : m.rug, x - 0.06 - s * 0.05, 0.44, -3.42, x + 0.06 - s * 0.05, 0.8, -3.04, 0.05, 0.03, s * 0.34);
+    p.rotation.y = -s * 0.25;
     under(x, -2.65, 1.1, 2.2);
   }
   round(oak, 9.35, 0.36, -2.65, 0.42, 0.42, 0.035, 40);
   round(inner, 9.35, 0, -2.65, 0.16, 0.05, 0.36);
   under(9.35, -2.65, 1, 1);
-  B(m.books[1], 9.2, 0.396, -2.8, 9.45, 0.42, -2.62);
-  round(m.white, 9.55, 0.396, -2.52, 0.03, 0.042, 0.07, 14);
+  // magazines: a cover round pages
+  for (const [i, y] of [[1, 0.396], [0, 0.42]]) {
+    B(m.books[i], 9.16 + y * 0.1, y, -2.84, 9.4 + y * 0.1, y + 0.003, -2.66);
+    B(m.white, 9.163 + y * 0.1, y + 0.003, -2.837, 9.397 + y * 0.1, y + 0.02, -2.663);
+    B(m.books[i], 9.16 + y * 0.1, y + 0.02, -2.84, 9.4 + y * 0.1, y + 0.023, -2.66);
+  }
+  cup(9.55, 0.395, -2.48, true);
   // ---- a table to work at, a wall of books behind it
   B(oak, 13.4, 0.71, -5.05, 16.3, 0.75, -4.05, 1.6);
   for (const x of [13.6, 16.05]) B(inner, x, 0, -4.95, x + 0.05, 0.71, -4.15);
@@ -265,10 +343,30 @@ function spot() {
   x.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(c);
 }
+/** One skin: corners in the same place share their normal, so that no edge shows. */
+function join(b) {
+  b.computeVertexNormals();
+  const p = b.attributes.position,
+    n = b.attributes.normal,
+    at = new Map();
+  const key = (i) => `${Math.round(p.getX(i) * 4000)} ${Math.round(p.getY(i) * 4000)} ${Math.round(p.getZ(i) * 4000)}`;
+  for (let i = 0; i < p.count; i++) {
+    const k = key(i),
+      s = at.get(k) || [0, 0, 0];
+    at.set(k, [s[0] + n.getX(i), s[1] + n.getY(i), s[2] + n.getZ(i)]);
+  }
+  for (let i = 0; i < p.count; i++) {
+    const s = at.get(key(i)),
+      l = Math.hypot(...s) || 1;
+    n.setXYZ(i, s[0] / l, s[1] / l, s[2] / l);
+  }
+  return b;
+}
 /** Long bent leaves out of one pot. */
 function fronds(h, n) {
   const P = [],
-    I = [];
+    I = [],
+    W = []; // for the veins, see core.js
   for (let b = 0; b < n; b++) {
     const a = b * 2.39996,
       far = h * U(0.25, 0.55),
@@ -280,7 +378,7 @@ function fronds(h, n) {
         r = far * t ** 1.7,
         y = up * (t - 0.32 * t ** 3),
         w = wide * Math.sin(Math.PI * Math.min(1, 0.12 + t * 0.9)) ** 0.8;
-      for (const s of [-1, 0, 1]) P.push(Math.cos(a) * r - Math.sin(a) * w * s, y + Math.abs(s) * w * 0.45, Math.sin(a) * r + Math.cos(a) * w * s);
+      for (const s of [-1, 0, 1]) P.push(Math.cos(a) * r - Math.sin(a) * w * s, y + Math.abs(s) * w * 0.45, Math.sin(a) * r + Math.cos(a) * w * s), W.push(t, s, (b * 0.618) % 1, 1);
       if (i) for (const s of [0, 1]) {
         const q = k + (i - 1) * 3 + s;
         I.push(q, q + 1, q + 3, q + 1, q + 4, q + 3);
@@ -290,6 +388,7 @@ function fronds(h, n) {
   const o = new THREE.BufferGeometry();
   o.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   o.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((P.length / 3) * 2), 2));
+  o.setAttribute('aVein', new THREE.Float32BufferAttribute(W, 4));
   o.setIndex(I);
   o.computeVertexNormals();
   return o;

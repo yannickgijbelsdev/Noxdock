@@ -26,5 +26,10 @@ The page runs sandboxed (see `backend/office.py`). Don't serve it from `frontend
 ## Changed later
 - `js/falling.js`: snow and rain outside; weather and daylight come from Noxdock (`sky` message in `noxdock.js`).
 - `js/live.js`, `js/fun/fun.js`, `js/ground.js`: nobody made up any more, flows go to the meeting room.
-- `js/screens.js`: the two big clocks, koodh.com on some screens, the flow on the screen of the meeting room.
+- `js/screens.js`: the weather, koodh.com on some screens, the flow on the screen of the meeting room.
 - `index.html`: opening with the whole Noxdock logo and the name of who comes in.
+- `js/orders.js`: new. Coffee and food, and a break downstairs while the work goes on.
+- `js/traffic.js`: new. Cars, vans, buses, cyclists, people on the pavement and traffic lights.
+- `js/fun/things.js`: Sonos speakers instead of a record player. The music itself plays in Noxdock (`components/OfficeSonos.js`), never in this frame.
+- `js/core.js` (`vein`, `veins`): leaves with ribs and their own shade of green. `js/room.js`: the earth in the pot on the kitchen island fits.
+- `js/ground.js`: sofas, coffee machine, cups and cakes downstairs made anew.

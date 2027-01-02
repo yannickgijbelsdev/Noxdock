@@ -225,6 +225,101 @@ const leaf = (s) => {
     reflectedLight.indirectDiffuse += gi*diffuseColor.rgb*vec3(.14,.17,.04);`,
   );
 };
+/* Noxdock: a leaf with a middle rib, side veins, its own shade of green and a paler underside. aVein: how far along the leaf, how far
+   from its middle (-1 to 1), a number of its own, and 0 for a stem, 1 for a leaf, 2 for a tall striped one. See veins() */
+const vein = (s) => {
+  s.vertexShader = 'attribute vec4 aVein; varying vec4 vVein;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vVein = aVein;');
+  s.fragmentShader =
+    `varying vec4 vVein;
+    float vh(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+    float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(vh(i),vh(i+vec2(1,0)),f.x),mix(vh(i+vec2(0,1)),vh(i+vec2(1,1)),f.x),f.y); }
+    float leafLines(){ float x=vVein.x*9.-abs(vVein.y)*1.5, w=fwidth(x); float side=(1.-smoothstep(.03,.13+w,abs(fract(x)-.5)))*(1.-smoothstep(.12,.45,w))*smoothstep(1.,.75,abs(vVein.y));
+      float m=fwidth(vVein.y); return max(1.-smoothstep(.02,.09+m,abs(vVein.y)),side*.55)*(1.-smoothstep(.25,.8,m)); }\n` +
+    s.fragmentShader
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+      float lines = vVein.w > .5 && vVein.w < 1.5 ? leafLines() : 0.;
+      { float H = -lines*.0011; vec3 lx = dFdx(-vViewPosition), ly = dFdy(-vViewPosition), l1 = cross(ly, normal), l2 = cross(normal, lx); float ld = dot(lx, l1)*faceDirection;
+        normal = normalize(abs(ld)*normal - sign(ld)*(dFdx(H)*l1 + dFdy(H)*l2)); }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+      if (vVein.w > .5) { float own = vVein.z, patchy = vn(vec2(vVein.x*5., vVein.y*2.) + own*40.);
+        if (vVein.w < 1.5) { diffuseColor.rgb *= mix(vec3(.78,.86,.8), vec3(1.16,1.06,.84), own)*(.86 + .26*patchy); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(1.75,1.5,1.25) + vec3(.004,.008,.002), leafLines()*.62); diffuseColor.rgb *= 1. - .16*smoothstep(.7, 1., abs(vVein.y)); }
+        else { float bands = vn(vec2(vVein.x*26. + vn(vec2(vVein.y*3., own*9.))*3., own*30.)); diffuseColor.rgb *= mix(vec3(1.), vec3(.5,.66,.55), smoothstep(.42,.68,bands)*.75*smoothstep(1.,.6,abs(vVein.y))); }
+        if (!gl_FrontFacing) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.33))), .22)*1.18; }`,
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n if (vVein.w > .5) roughnessFactor = (gl_FrontFacing ? .46 : .72) + .14*vn(vVein.xy*vec2(9., 4.) + vVein.z*20.);');
+};
+/** Noxdock: finds each leaf in a mesh, and where every corner of it lies on that leaf. */
+export function veins(g) {
+  const P = g.attributes.position,
+    C = g.attributes.aCol,
+    I = g.index,
+    keys = new Map(),
+    id = new Uint32Array(P.count);
+  for (let i = 0; i < P.count; i++) {
+    const k = `${Math.round(P.getX(i) * 1500)} ${Math.round(P.getY(i) * 1500)} ${Math.round(P.getZ(i) * 1500)}`;
+    if (!keys.has(k)) keys.set(k, keys.size);
+    id[i] = keys.get(k);
+  }
+  const up = Uint32Array.from({ length: keys.size }, (_, i) => i),
+    find = (x) => {
+      while (up[x] !== x) x = up[x] = up[up[x]];
+      return x;
+    };
+  for (let i = 0; i < I.count; i += 3) {
+    const a = find(id[I.getX(i)]);
+    up[find(id[I.getX(i + 1)])] = a;
+    up[find(id[I.getX(i + 2)])] = a;
+  }
+  const parts = new Map();
+  for (let i = 0; i < P.count; i++) {
+    const k = find(id[i]);
+    parts.has(k) ? parts.get(k).push(i) : parts.set(k, [i]);
+  }
+  const out = new Float32Array(P.count * 4);
+  let n = 0;
+  for (const L of parts.values()) {
+    const Q = L.map((i) => [P.getX(i), P.getY(i), P.getZ(i)]),
+      mid = [0, 1, 2].map((k) => Q.reduce((s, q) => s + q[k], 0) / Q.length),
+      D = Q.map((q) => q.map((v, k) => v - mid[k])),
+      dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+      /** The direction in which the corners lie furthest apart, leaving out the one that is already known. */
+      axis = (but) => {
+        let v = [0.31, 0.52, 0.79];
+        for (let t = 0; t < 14; t++) {
+          const s = [0, 0, 0];
+          for (const d of D) {
+            const m = dot(d, v);
+            for (let k = 0; k < 3; k++) s[k] += d[k] * m;
+          }
+          if (but) {
+            const m = dot(s, but);
+            for (let k = 0; k < 3; k++) s[k] -= but[k] * m;
+          }
+          const l = Math.hypot(...s) || 1;
+          v = s.map((x) => x / l);
+        }
+        return v;
+      };
+    let a = axis();
+    if (a[1] < 0) a = a.map((x) => -x); // the foot of a leaf is mostly its lowest end
+    const b = axis(a),
+      A = D.map((d) => dot(d, a)),
+      B = D.map((d) => dot(d, b)),
+      lo = Math.min(...A),
+      len = Math.max(...A) - lo || 1,
+      wide = Math.max(...B.map(Math.abs)) || 1,
+      kind = C && C.getX(L[0]) > 0.5 ? 2 : (wide * 2) / len < 0.1 || L.length < 12 ? 0 : 1,
+      own = (++n * 0.618) % 1;
+    L.forEach((i, k) => out.set([(A[k] - lo) / len, B[k] / wide, own, kind], i * 4));
+  }
+  g.setAttribute('aVein', new THREE.BufferAttribute(out, 4));
+  return g;
+}
 /* kind: 'l' light map, 'v' light stored per vertex, 'p' lit by the probe grid (people, chairs, screens) */
 /* skin lets red light through, so its shadows are softer and warmer; eyeballs are darker at the lids and wet */
 const skin = (s) => {
@@ -343,10 +438,11 @@ export function patch(mat, kind, o = {}) {
         #endif`,
       );
     if (o.leaf) leaf(s);
+    if (o.vein) vein(s);
     if (o.skin) skin(s);
     if (o.extra) o.extra(s);
   };
-  mat.customProgramCacheKey = () => kind + JSON.stringify([!!o.col, !!o.mirror, !!o.ao, o.range, !!o.skin, !!o.leaf, !!o.extra]);
+  mat.customProgramCacheKey = () => kind + JSON.stringify([!!o.col, !!o.mirror, !!o.ao, o.range, !!o.skin, !!o.leaf, !!o.vein, !!o.extra]);
   return mat;
 }
 

@@ -4,7 +4,7 @@ import { RAIN } from './rain.js';
 import { town, HOLE } from './town.js';
 import { outside } from './outside.js';
 import { entrance } from './entrance.js';
-import { U, getPack, tex, geom, patch, Probes, cube6 } from './core.js';
+import { U, getPack, tex, geom, patch, Probes, cube6, veins } from './core.js';
 import { PREVIEW } from './office.js';
 
 export const SUN = new THREE.Vector3(-0.42, -0.52, -0.78).normalize(); // direction sunlight travels
@@ -136,6 +136,7 @@ export async function loadRoom(scene, onBytes, base = '', full = false) {
       col: e.col !== undefined,
       mirror: k === 'floor',
       leaf: !!d?.leaf || k === 'pplant__leaves',
+      vein: !!d?.leaf && !SPECIAL[k],
     });
     return m;
   };
@@ -143,6 +144,19 @@ export async function loadRoom(scene, onBytes, base = '', full = false) {
     if (e.mat === 'sheen__label') continue;
     const m = new THREE.Mesh(geom(e, json.buf, json.at), make(e));
     m.name = e.name;
+    if (M[e.mat]?.leaf && !SPECIAL[e.mat]) veins(m.geometry);
+    if (e.mat === 'soil') {
+      // Noxdock: the earth in the pot on the kitchen island lay beside its middle and was too small for it. And earth isn't flat
+      const p = m.geometry.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        let [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
+        if (y > 1) {
+          [x, z] = [8.8 + (x - 8.72) * 1.28, -8.75 + (z + 8.82) * 1.28];
+          y += 0.012 + 0.022 * (1 - Math.min(1, Math.hypot(x - 8.8, z + 8.75) / 0.19));
+          p.setXYZ(i, x, y, z);
+        }
+      }
+    }
     m.matrixAutoUpdate = false;
     if (e.grp === 'arch' && e.mat === 'felt') m.material.color.multiplyScalar(0.3);
     m.castShadow = !M[e.mat]?.emit && e.mat !== 'floor' && e.name !== 'v__furn__paint' && e.name !== 'v__furn__gloss';

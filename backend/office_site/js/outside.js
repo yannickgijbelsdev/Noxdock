@@ -20,7 +20,7 @@ export function outside(scene, T, facade, panes, name, makeChair) {
   let yard = null; // the terrace, only with Surroundings
   scene.add(g, shell);
   shell.visible = false;
-  const mat = (key, o, ac = airy) => patch(new THREE.MeshStandardMaterial({ envMapIntensity: 0.4, ...o }), 'p', { ac, key: 'out-' + key });
+  const mat = (key, o, ac = airy, more = {}) => patch(new THREE.MeshStandardMaterial({ envMapIntensity: 0.4, ...o }), 'p', { ac, key: 'out-' + key, ...more });
   const M = {
     concrete: mat('concrete', { map: T.concrete_c, normalMap: T.concrete_n, roughness: 0.9, color: 0xd6d2ca }),
     dark: mat('dark', { color: 0x1c2023, roughness: 0.62, metalness: 0.2 }),

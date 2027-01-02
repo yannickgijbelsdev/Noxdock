@@ -221,7 +221,7 @@ export function traffic(group, make, air, share) {
           bike = c.kind === 'bike';
         let gap = a.s - c.s - (a.l + c.l) / 2,
           dv = c.v - a.v;
-        if (gap < -l.len / 2) gap += l.len;
+        if (a.s < c.s || a === c) gap += l.len; // the one in front is already back at the start
         for (const [s, k, side] of l.stops) {
           const d = s - c.s - c.l / 2,
             m = lamp(t, k, side);
