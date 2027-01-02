@@ -27,7 +27,7 @@ export class Floors {
     this.furniture();
     room.floors = this;
     // the floor of the model has the shadows of the furniture in it that isn't here
-    this.second.add(this.ground([0.03, 0.06, 5.94, 5.6], 'l__arch__floor'), this.ground([18.02, 0.03, 22.88, 4.74], 'l__arch__epoxy'));
+    this.second.add(this.ground([0.03, 0.06, 5.94, 5.6], 'l__arch__floor'), this.ground([18.02, 0.03, 22.88, 4.74], 'l__arch__epoxy'), ...this.walls('#eef0f3', true));
     this.show();
   }
   /** The group for what stands on one storey. */
@@ -121,7 +121,7 @@ export class Floors {
         z = P.getZ(i);
       if (look) uv.setXY(i, x / 2.4, z / 2.4);
       else uv.setXY(i, A[0].x * x + A[0].y * z + A[0].z, A[1].x * x + A[1].y * z + A[1].z);
-      pr.sample(x, 1.2, Math.min(-0.15, z), q, 'up');
+      pr.sample(x, 1.2, Math.min(-0.15, z), q, 12);
       D.set([byte(pr.up[0]), byte(pr.up[1]), byte(pr.up[2]), 255], i * 4);
       L.set([byte(pr.up[3]), byte(pr.up[4]), byte(pr.up[5]), 255], i * 4);
     }
@@ -131,6 +131,58 @@ export class Floors {
     m.receiveShadow = true;
     m.matrixAutoUpdate = false;
     return m;
+  }
+  /** The two walls of the side room, painted again: those of the model have the shadows of the lab in them. koodh: with its pattern. */
+  walls(paint, koodh) {
+    const H = 3.58,
+      pr = this.room.probes,
+      q = Array.from({ length: 6 }, () => new THREE.Vector3()),
+      byte = (v) => Math.round(255 * Math.sqrt(Math.min(1, v / 3)));
+    // middle x and z, width, turn, and the side its light comes from
+    return [[20.45, -4.715, 4.86, 0, 9], [22.865, -2.38, 4.68, -Math.PI / 2, 3]].map(([x, z, w, yaw, from], k) => {
+      const g = new THREE.PlaneGeometry(w, H, 14, 9).rotateY(yaw).translate(x, H / 2 + 0.1, z),
+        P = g.attributes.position,
+        D = new Uint8Array(P.count * 4),
+        L = new Uint8Array(P.count * 4);
+      for (let i = 0; i < P.count; i++) {
+        pr.sample(Math.min(22.2, P.getX(i)), Math.max(0.9, Math.min(1.9, P.getY(i))), Math.max(-4, Math.min(-0.2, P.getZ(i))), q, from); // a little into the room: in the corner stands something dark
+        D.set([...pr.up.slice(0, 3).map(byte), 255], i * 4);
+        L.set([...pr.up.slice(3).map(byte), 255], i * 4);
+      }
+      g.setAttribute('aLD', new THREE.BufferAttribute(D, 4, true));
+      g.setAttribute('aLL', new THREE.BufferAttribute(L, 4, true));
+      const cv = document.createElement('canvas'),
+        c = cv.getContext('2d'),
+        S = 200,
+        step = 0.72 * S;
+      cv.width = w * S;
+      cv.height = H * S;
+      c.fillStyle = paint;
+      c.fillRect(0, 0, cv.width, cv.height);
+      c.lineCap = 'round';
+      c.lineWidth = step * 0.21;
+      if (koodh)
+        for (let j = -1; j < 6; j++)
+          for (let i = -1; i < 8; i++) {
+            const r = (n) => (Math.abs(Math.sin((i * 7 + j * 31 + k * 17 + n) * 12.9898)) * 43758.5453) % 1,
+              up = r(3) < 0.2,
+              a = (i + 0.2) * step,
+              b = (j + 0.3) * step;
+            if (r(1) < 0.3) continue;
+            c.strokeStyle = `rgba(${r(5) < 0.5 ? '150,186,245' : '178,204,250'},${(0.15 + 0.65 * r(7)).toFixed(2)})`;
+            c.beginPath();
+            c.moveTo(a + (up ? step : 0), b);
+            c.lineTo(a + (up ? 0 : step), b + step);
+            c.stroke();
+          }
+      const t = new THREE.CanvasTexture(cv);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      const m = new THREE.Mesh(g, patch(new THREE.MeshStandardMaterial({ map: t, roughness: 0.92 }), 'v', { range: 3 }));
+      m.receiveShadow = true;
+      m.matrixAutoUpdate = false;
+      return m;
+    });
   }
   /** Brings the room in line with the storey you look at. */
   show() {
@@ -223,7 +275,7 @@ export class Floors {
     const chairs = (t, g, M, cx, cz) => {
       CHAIRS.filter((c) => c[4] === t).forEach(([x, y, fx, fy], i) => chair(g, M, x - cx, -y - cz, Math.atan2(fx, -fy), (t + i) % 3 ? M.green : M.rust));
     };
-    this.top.add(this.ground([0.03, 0.06, 17.9, 5.5], 'l__arch__floor', this.tiles()), this.ground([18.02, 0.03, 22.88, 4.74], 'l__arch__epoxy'));
+    this.top.add(this.ground([0.03, 0.06, 17.9, 5.5], 'l__arch__floor', this.tiles()), this.ground([18.02, 0.03, 22.88, 4.74], 'l__arch__epoxy'), ...this.walls('#c9d0c3'));
     DINING.forEach(({ x, y, l, w }, t) => {
       const g = own(T.group(x, -y, 0.9)),
         M = looks(g),

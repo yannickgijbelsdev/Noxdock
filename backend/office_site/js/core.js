@@ -490,7 +490,7 @@ export class Probes {
         this.t[j + 18] += w * this.L[n * 18 + j];
       }
     }
-    if (up) return (this.up = [12, 13, 14, 30, 31, 32].map((j) => this.t[j] / W)); // the bare light from above, for a floor (floors.js)
+    if (up) return (this.up = [0, 1, 2, 18, 19, 20].map((j) => this.t[up + j] / W)); // the bare light from one side, for a floor or a wall (floors.js). 12: from above
     const dc = U.uDayCol.value,
       day = U.uDay.value,
       lamp = U.uLamp.value,
