@@ -305,22 +305,26 @@ export function PlatformsPage() {
         <div className={card}>
           {!rows ? <div className="h-32 rounded-2xl clara-skel" /> : rows.length === 0 ? <Empty icon={Plug} title="Nothing connected yet" text="Connect Clara first; the secret goes into Clara's settings." /> : (
             <ul className="divide-y divide-zinc-100">
-              {rows.map((p) => (
+              {rows.map((p) => {
+                // Clara Frames never calls Noxdock by itself; a sync it accepted proves the link just as well
+                const contact = [p.last_seen_at, p.last_sync_error ? null : p.last_sync_at].filter(Boolean).sort().pop();
+                return (
                 <li key={p.id} className="py-3.5 flex items-center gap-3 flex-wrap">
                   <span className="w-10 h-10 rounded-2xl bg-zinc-100 vdc-soft-panel flex items-center justify-center"><Plug className="w-4 h-4 text-zinc-500" /></span>
                   <div className="flex-1 min-w-[200px]">
                     <p className="text-[14px] font-medium text-zinc-900">{p.name} <span className="text-zinc-400 font-normal text-[12px]">· {p.id}</span></p>
-                    <p className="text-[12px] text-zinc-500">{p.base_url} · {p.last_seen_at ? `last contact ${ago(p.last_seen_at)}` : 'not heard from yet'}</p>
+                    <p className="text-[12px] text-zinc-500">{p.base_url} · {contact ? `last contact ${ago(contact)}` : 'not heard from yet'}</p>
                     <p className={`text-[11.5px] ${p.last_sync_error ? 'text-amber-700' : 'text-zinc-400'}`} data-testid={`sync-${p.id}`}>
                       {p.last_sync_at ? `Statuses and dev mode sent ${ago(p.last_sync_at)}${p.last_sync_error ? ` — ${p.last_sync_error}` : ''}` : 'Statuses and dev mode not sent yet'}
                     </p>
                   </div>
-                  {p.last_seen_at ? <Pill tone="green">Connected</Pill> : <Pill tone="amber">Waiting</Pill>}
+                  {contact ? <Pill tone="green">Connected</Pill> : <Pill tone="amber">Waiting</Pill>}
                   <Switch checked={p.enabled !== false} onCheckedChange={(v) => api.patch(`/platforms/${p.id}`, { enabled: v }).then(load)} />
                   <button type="button" className={softBtn} onClick={() => syncNow(p)} data-testid={`sync-now-${p.id}`}><RotateCcw className="w-4 h-4" />Sync now</button>
                   <button type="button" className={softBtn} onClick={() => rotate(p)}><RotateCcw className="w-4 h-4" />New secret</button>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
