@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, addEdge, useNodesState, useEdgesState, useReactFlow, MarkerType, useNodesInitialized,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import PageHeader from '../components/PageHeader';
-import { card, softBtn, primary, field, Empty, Pill } from '../components/bits';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { useConfirm } from '../components/ConfirmDialog';
+import { softBtn, primary, field, Empty, Pill } from '../components/bits';
 import { Switch } from '../components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { api, ago, errText } from '../lib/api';
@@ -15,7 +16,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ClaudeIcon, OdooIcon } from '../components/BrandMark';
 import ProductPicker from '../components/ProductPicker';
 import {
-  Plus, Play, Check, X, Plug, Clock, ListChecks, NotePencil, Megaphone, Lightning, GitBranch, Trash2, History,
+  ArrowLeft, Plus, Play, Check, X, Plug, Clock, ListChecks, NotePencil, Megaphone, Lightning, GitBranch, Trash2, History,
 } from '../lib/icons';
 
 /* Flows: drag blocks onto the canvas and pull wires between them — your own automations on Koodh's platforms. */
@@ -296,7 +297,7 @@ function edgeStyle(h) {
   return { type: 'smoothstep', animated: false, style: { stroke: color, strokeWidth: 2.2 }, markerEnd: { type: MarkerType.ArrowClosed, color } };
 }
 
-function Editor({ flowId, isAdmin, onSaved }) {
+function Editor({ flowId, isAdmin, onSaved, onUnsaved, onBack }) {
   const rf = useReactFlow();
   const wrap = useRef(null);
   const [flow, setFlow] = useState(null);
@@ -343,11 +344,13 @@ function Editor({ flowId, isAdmin, onSaved }) {
     if (dirty && !(await save())) return;
     try { await api.post(`/flows/${flowId}/run`, { input: {} }); toast.success('Started'); setRunsOpen(true); } catch (e) { toast.error(errText(e)); }
   };
-  if (!flow) return <div className={`${card} h-[70vh] clara-skel`} />;
+  useEffect(() => { onUnsaved(dirty); return () => onUnsaved(false); }, [dirty, onUnsaved]);
+  if (!flow) return <div className="flex-1 clara-skel" />;
   const selected = nodes.find((n) => n.id === sel);
   return (
-    <div className={`${card} p-0 overflow-hidden`} data-testid="flow-editor">
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-zinc-100 flex-wrap">
+    <div className="flex-1 min-h-0 flex flex-col" data-testid="flow-editor">
+      <div className="flex items-center gap-3 pl-3 pr-14 py-3 border-b border-zinc-100 flex-wrap">
+        <button type="button" className="w-10 h-10 rounded-full inline-flex items-center justify-center text-zinc-500 hover:bg-zinc-100" onClick={onBack} title="All flows" aria-label="All flows" data-testid="flows-back"><ArrowLeft className="w-[18px] h-[18px]" /></button>
         <input className="text-[16px] font-semibold text-zinc-900 bg-transparent outline-none min-w-[200px] flex-1" value={flow.name} readOnly={!isAdmin}
           onChange={(e) => { setFlow({ ...flow, name: e.target.value }); setDirty(true); }} data-testid="flow-name" />
         {flow.last_run && <span className="text-[11.5px] text-zinc-400">Last run {ago(flow.last_run.at)} · {flow.last_run.status}</span>}
@@ -356,7 +359,7 @@ function Editor({ flowId, isAdmin, onSaved }) {
         <button type="button" className={softBtn} onClick={run} data-testid="flow-run"><Play className="w-4 h-4" />Run</button>
         {isAdmin && <button type="button" className={primary} disabled={!dirty} onClick={() => save()} data-testid="flow-save"><Check className="w-4 h-4" />{dirty ? 'Save' : 'Saved'}</button>}
       </div>
-      <div className="grid grid-cols-[170px_minmax(0,1fr)_280px] h-[calc(100vh-330px)] min-h-[520px]">
+      <div className="grid grid-cols-[170px_minmax(0,1fr)_280px] grid-rows-[minmax(0,1fr)] flex-1 min-h-0">
         <div className="border-r border-zinc-100 p-3 overflow-y-auto bg-zinc-50/60">
           <p className="text-[11px] font-medium text-zinc-400 mb-2 px-1">Drag onto the canvas</p>
           {Object.entries(BLOCKS).filter(([k]) => k !== 'trigger').map(([k, b]) => (
@@ -388,7 +391,7 @@ function Editor({ flowId, isAdmin, onSaved }) {
 }
 
 const RUN_TONE = { running: 'blue', waiting: 'zinc', waiting_approval: 'amber', done: 'green', failed: 'red', stopped: 'zinc' };
-function RunsPanel({ flowId, onClose, isAdmin }) {
+export function RunsPanel({ flowId, onClose, isAdmin }) {
   const [runs, setRuns] = useState(null);
   const [open, setOpen] = useState(null);
   const load = useCallback(() => api.get('/flow-runs', { params: { flow: flowId } }).then(({ data }) => { setRuns(data.runs); }).catch(() => {}), [flowId]);
@@ -423,31 +426,47 @@ function RunsPanel({ flowId, onClose, isAdmin }) {
   );
 }
 
-export default function FlowsPage() {
-  const { id } = useParams();
+const shell = 'bg-white border-0 clara-soft text-zinc-900 rounded-[28px]';
+const lastRun = (r) => (!r ? 'Never ran' : `${{ done: 'Done', failed: 'Failed', stopped: 'Stopped', waiting_approval: 'Waits for an OK', running: 'At work', waiting: 'Waits' }[r.status] || r.status} ${ago(r.at)}`);
+/* A window over the office (OfficePage.js), at /office/flows: the list, or with an id the editor, which gets more room. */
+export default function FlowsDialog({ open, id }) {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const { staff } = useAuth();
   const isAdmin = ['owner', 'admin'].includes(staff?.role) || staff?.manager;
   const [flows, setFlows] = useState(null);
-  const load = useCallback(() => api.get('/flows').then(({ data }) => setFlows(data.flows)).catch(() => {}), []);
-  useEffect(() => { load(); }, [load]);
+  const unsaved = useRef(false);
+  const keep = useCallback((v) => { unsaved.current = v; }, []);
+  const load = useCallback(() => api.get('/flows').then(({ data }) => setFlows(data.flows.filter((f) => !f.archived))).catch((e) => toast.error(errText(e))), []);
+  useEffect(() => { if (open) load(); }, [open, id, load]);
+  const go = async (to) => {
+    if (unsaved.current && !(await confirm({ title: 'Leave without saving?', description: 'What you changed in this flow is lost.', confirmLabel: 'Leave', destructive: true }))) return;
+    unsaved.current = false; navigate(to);
+  };
   const add = async () => {
-    try { const { data } = await api.post('/flows', { name: 'New flow', enabled: false, nodes: [], edges: [] }); await load(); navigate(`/flows/${data.id}`); } catch (e) { toast.error(errText(e)); }
+    try { const { data } = await api.post('/flows', { name: 'New flow', enabled: false, nodes: [], edges: [] }); navigate(`/office/flows/${data.id}`); } catch (e) { toast.error(errText(e)); }
   };
   return (
-    <div data-testid="flows-page">
-      <PageHeader title="Flows" subtitle="Your own automations: drag blocks, pull wires. Connector tools follow their Off / Ask / Auto setting."
-        actions={isAdmin && <button type="button" className={primary} onClick={add} data-testid="flow-new"><Plus className="w-4 h-4" />Flow</button>} />
-      <div className="flex gap-2 mb-4 flex-wrap">
-        {!flows ? null : flows.filter((f) => !f.archived).length === 0 ? null : flows.filter((f) => !f.archived).map((f) => (
-          <button key={f.id} type="button" onClick={() => navigate(`/flows/${f.id}`)} className={`h-10 px-4 rounded-full text-[13px] inline-flex items-center gap-2 ${f.id === id ? 'bg-zinc-900 text-white' : 'bg-white clara-soft text-zinc-700 hover:bg-zinc-50'}`}>
-            <span className={`w-2 h-2 rounded-full ${f.enabled ? 'bg-emerald-500' : 'bg-zinc-300'}`} />{f.name}
-            <span className={`text-[11px] ${f.id === id ? 'text-white/60' : 'text-zinc-400'}`}>{EVENTS[f.trigger?.event] || ''}</span>
-          </button>
-        ))}
-      </div>
-      {id ? <ReactFlowProvider><Editor key={id} flowId={id} isAdmin={isAdmin} onSaved={load} /></ReactFlowProvider>
-        : <div className={card}>{flows && flows.length === 0 ? <Empty icon={GitBranch} title="No flows yet — make one and drag your first blocks." /> : <p className="text-[13px] text-zinc-400 py-6 text-center">Pick a flow above.</p>}</div>}
-    </div>
+    <Dialog open={open} onOpenChange={(o) => !o && go('/office')}>
+      {id ? (
+        <DialogContent className={`${shell} p-0 gap-0 overflow-hidden flex flex-col max-w-none w-[min(1480px,calc(100vw-32px))] lg:w-[min(1480px,calc(100vw-208px))] h-[calc(100vh-140px)] min-h-[420px]`} onInteractOutside={(e) => e.preventDefault()} data-testid="flows-page">
+          <DialogTitle className="sr-only">Flow</DialogTitle><DialogDescription className="sr-only">Drag blocks onto the canvas and pull wires between them.</DialogDescription>
+          <ReactFlowProvider><Editor key={id} flowId={id} isAdmin={isAdmin} onSaved={load} onUnsaved={keep} onBack={() => go('/office/flows')} /></ReactFlowProvider>
+        </DialogContent>
+      ) : (
+        <DialogContent className={`${shell} max-w-xl p-6 max-h-[calc(100vh-140px)] overflow-y-auto`} data-testid="flows-page">
+          <DialogHeader><DialogTitle className="font-display text-xl">Flows</DialogTitle>
+            <DialogDescription className="text-zinc-500">Work that runs by itself: when something happens, these steps follow. Changes on a platform still ask for an OK.</DialogDescription></DialogHeader>
+          {!flows ? <div className="h-32 rounded-2xl clara-skel" /> : flows.length === 0 ? <Empty icon={GitBranch} title="No flows yet" text={isAdmin ? 'Make one and drag your first steps onto it.' : 'An admin can make one.'} /> : (
+            <ul className="space-y-2">{flows.map((f) => (
+              <li key={f.id}><button type="button" onClick={() => navigate(`/office/flows/${f.id}`)} className="w-full text-left rounded-2xl bg-zinc-50 vdc-soft-panel hover:bg-zinc-100 px-4 py-3 flex items-center gap-3" data-testid={`flow-${f.id}`}>
+                <GitBranch className="w-[18px] h-[18px] text-zinc-500 shrink-0" />
+                <span className="flex-1 min-w-0"><span className="block text-[14px] font-medium text-zinc-900 truncate">{f.name}</span><span className="block text-[12px] text-zinc-500 truncate">{EVENTS[f.trigger?.event] || 'By hand (Run)'} · {lastRun(f.last_run)}</span></span>
+                <Pill tone={f.last_run?.status === 'waiting_approval' ? 'amber' : f.enabled ? 'green' : 'zinc'}>{f.last_run?.status === 'waiting_approval' ? 'Needs you' : f.enabled ? 'On' : 'Off'}</Pill>
+              </button></li>))}</ul>)}
+          {isAdmin && <div><button type="button" className={primary} onClick={add} data-testid="flow-new"><Plus className="w-4 h-4" />New flow</button></div>}
+        </DialogContent>
+      )}
+    </Dialog>
   );
 }

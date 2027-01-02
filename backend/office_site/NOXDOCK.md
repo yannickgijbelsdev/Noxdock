@@ -1,0 +1,36 @@
+# Agent office in Noxdock
+
+This folder is the page of [Agent office](https://github.com/iskandarputra/agents_office) by Iskandar Putra, MIT License (`LICENSE.txt`).
+Commit `970ccca`. The licences of the parts made by others are in `LICENSES.md`; keep all of these files and the credits under Settings → About.
+
+Changed for Noxdock:
+
+* `noxdock.js`, `noxdock.css`: new. The connection with Noxdock, and what is hidden (terminals, usage, costs, plugins, lock …).
+* `js/feed.js`, `js/office.js`: the agents come from Noxdock (`backend/office.py`) through `OfficePage.js`; there is no office program.
+* `js/control.js`, `js/session.js`: approving and looking at a run happen in Noxdock's own windows.
+* `js/main.js`, `js/opening.js`, `js/entrance.js`, `js/screens.js`, `index.html`: words, and light or dark as Noxdock.
+* `js/cast.js`, `people/`: 30 of the 65 people, to keep the repository small.
+* `js/mark.js`, `brand/`, `icon.svg`: the real Noxdock logo on the walls, screens and entrance (`agent-office.svg` is the project's own, under About).
+* The page fills the window; `noxdock.css` keeps its panels clear of Noxdock's menu, bar and profile button. Daylight follows sunrise and sunset.
+* Left out: `phone/`, `plugin/`, `vendor/xterm/`, the terminal's font.
+
+The page runs sandboxed (see `backend/office.py`). Don't serve it from `frontend/public`: there it would share the staff session.
+
+## Noxdock's own bar and AIs
+
+- The page's own dock, mood and light choice are hidden (`noxdock.css`); the bar and prompt around it are in `frontend/src/pages/OfficePage.js`
+  and `components/OfficeWork.js`. They talk by postMessage: `do` (an action), `state` (what is on), `work` (give work), `edges`, `sun`.
+- Every name has the mark of its AI in front (`brand/claude.png`, `openai.svg`, `copilot.svg`); the agent and the AI come from `GET /api/office`.
+- `js/pace.js` is told the window always has focus, because the bar around the frame takes it.
+
+## Changed later
+- `js/falling.js`: snow and rain outside; weather and daylight come from Noxdock (`sky` message in `noxdock.js`).
+- `js/live.js`, `js/fun/fun.js`, `js/ground.js`: nobody made up any more, flows go to the meeting room.
+- `js/screens.js`: the weather, koodh.com on some screens, the flow on the screen of the meeting room.
+- `index.html`: opening with the whole Noxdock logo and the name of who comes in.
+- `js/orders.js`: new. Coffee and food, and a break downstairs while the work goes on.
+- `js/traffic.js`: new. Cars, vans, buses, cyclists, people on the pavement and traffic lights.
+- `js/fun/things.js`: Sonos speakers instead of a record player. The music itself plays in Noxdock (`components/OfficeSonos.js`), never in this frame. While it plays, `playing()` shows the station and waves of sound at the speakers.
+- `js/station.js`: new. The screen with the weather takes turns with the station that plays and its song (`backend/radio.py`). `brand/radio-*.png` are the logos of the stations.
+- `js/core.js` (`vein`, `veins`): leaves with ribs and their own shade of green. `js/room.js`: the earth in the pot on the kitchen island fits.
+- `js/ground.js`: sofas, coffee machine, cups and cakes downstairs made anew.

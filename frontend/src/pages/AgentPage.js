@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
-import PageHeader from '../components/PageHeader';
 import { card, softBtn, primary, field, Empty, Pill } from '../components/bits';
 import { Switch } from '../components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
@@ -9,13 +8,14 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
-import { Plug, Plus, RotateCcw, Check, X, Loader2 } from '../lib/icons';
-import BrandMark, { ClaudeIcon } from '../components/BrandMark';
+import { ListChecks, Plug, Plus, RotateCcw, Check, X, Loader2 } from '../lib/icons';
+import { money } from '../components/OfficeWork';
+import BrandMark from '../components/BrandMark';
 
 /* The Noxdock agent: runs (with approvals), and for admins the switch, the Claude API key and the connectors. */
 export const RUN_STATUS = {
   queued: ['Queued', 'zinc'], running: ['Running', 'blue'], waiting_approval: ['Waiting for you', 'amber'],
-  done: ['Done', 'green'], failed: ['Failed', 'red'], stopped: ['Stopped', 'zinc'],
+  done: ['Done', 'green'], failed: ['Not done', 'red'], stopped: ['Stopped', 'zinc'],
 };
 const POLICY = [['off', 'Off'], ['ask', 'Ask'], ['auto', 'Auto']];
 
@@ -30,10 +30,11 @@ export function RunView({ runId, onClose }) {
   return (
     <Dialog open={!!runId} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-2xl rounded-[28px] p-6 max-h-[88vh] flex flex-col">
-        <DialogHeader><DialogTitle className="font-display text-xl flex items-center gap-2"><BrandMark brand="claude" className="w-5 h-5" />{run?.task_title || 'Run'}</DialogTitle>
-          <DialogDescription className="text-zinc-500">{run ? <>Started by {run.by} · {ago(run.created_at)} · {run.steps} steps · {(run.usage?.input_tokens || 0) + (run.usage?.output_tokens || 0)} tokens</> : '…'}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle className="font-display text-xl flex items-center gap-2"><BrandMark brand={run?.ai || 'claude'} className="w-5 h-5" />{run?.task_title || 'Run'}</DialogTitle>
+          <DialogDescription className="text-zinc-500">{run ? <>Started by {run.by} · {ago(run.created_at)} · {run.steps} steps · {run.ai === 'copilot' ? 'in the Copilot licence' : run.usd === null || run.usd === undefined ? 'cost not known' : `about ${money(run.usd)}`}</> : '…'}</DialogDescription></DialogHeader>
         {run && (
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 mt-2 pr-1" data-testid="run-log">
+            {run.prompt && <div className="rounded-2xl px-3.5 py-2.5 text-[13px] bg-[#7380b6]/8 border border-[#7380b6]/20" data-testid="run-prompt"><p className="text-[11px] text-zinc-400 mb-0.5">{run.by} asked</p><p className="whitespace-pre-wrap break-words text-zinc-900">{run.prompt}</p></div>}
             {run.log.map((e, i) => (
               <div key={i} className={`rounded-2xl px-3.5 py-2.5 text-[13px] ${e.kind === 'text' ? 'bg-zinc-50' : e.kind === 'tool_call' ? 'bg-[#7380b6]/8 border border-[#7380b6]/20' : e.kind === 'tool_result' ? (e.is_error ? 'bg-red-50' : 'bg-emerald-50/60') : e.kind === 'denied' ? 'bg-red-50' : e.kind === 'approved' ? 'bg-emerald-50' : 'bg-zinc-50 text-zinc-500'}`}>
                 <p className="text-[11px] text-zinc-400 mb-0.5">{ago(e.at)} · {e.kind.replace('_', ' ')}{e.tool ? ` · ${e.tool}` : ''}{e.policy ? ` · ${e.policy}` : ''}{e.by ? ` · ${e.by}` : ''}</p>
@@ -43,6 +44,10 @@ export function RunView({ runId, onClose }) {
             ))}
           </div>
         )}
+        {run?.prompt && (run.mine ? (
+          <label className="mt-3 flex items-center justify-between gap-3 text-[13px] text-zinc-700 px-1"><span>Private<span className="block text-[12px] text-zinc-500">{run.hidden ? 'Only you see this prompt and the answer.' : run.private ? 'Colleagues see your prompt. Only you see what Copilot answers.' : 'Colleagues see this prompt and the answer.'}</span></span>
+            <Switch checked={!!run.hidden} onCheckedChange={(v) => api.put(`/ai/work/${run.task_id}/private`, { private: v }).then(load).catch((e) => toast.error(errText(e)))} data-testid="run-private" /></label>
+        ) : null)}
         {run?.status === 'waiting_approval' && pending && (
           <div className="mt-3 rounded-2xl bg-amber-50 border border-amber-200 p-3.5" data-testid="run-approval">
             <p className="text-[13px] text-amber-900 font-medium">The agent wants to run {pending.connector} · {pending.tool}</p>
@@ -119,7 +124,7 @@ export function ConnectorsCard() {
         <div key={c.id} className="rounded-2xl bg-zinc-50 vdc-soft-panel p-3.5 mb-3">
           <div className="flex items-center gap-2 flex-wrap">
             <p className="text-[14px] font-semibold text-zinc-900">{c.name}</p>
-            <span className="text-[12px] text-zinc-400 truncate">{c.url}</span>
+            <span className="text-[12px] text-zinc-400 truncate">{c.program ? 'with the account of who the agent works for' : c.url}</span>
             {!c.enabled && <Pill>off</Pill>}{c.error && <Pill tone="red">{c.error}</Pill>}
             <span className="flex-1" />
             <span className="text-[11.5px] text-zinc-400">{c.tools?.length || 0} tools · {c.refreshed_at ? `checked ${ago(c.refreshed_at)}` : 'not checked'}</span>
@@ -152,9 +157,9 @@ export function ConnectorsCard() {
           {edit && (
             <form onSubmit={save} className="space-y-3 mt-2">
               <input className={field} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="Name, e.g. Clara" required minLength={2} />
-              <input className={field} value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} placeholder="https://clr.koodh.com/api/mcp" required />
+              {!edit.program && <><input className={field} value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} placeholder="https://clr.koodh.com/api/mcp" required />
               <input className={field} type="password" autoComplete="new-password" value={edit.token} onChange={(e) => setEdit({ ...edit, token: e.target.value })}
-                placeholder={edit.has_token ? '•••••••• keep the current token' : 'Token (stored encrypted)'} />
+                placeholder={edit.has_token ? '•••••••• keep the current token' : 'Token (stored encrypted)'} /></>}
               <label className="flex items-center justify-between text-[13px] text-zinc-700 px-1">In use<Switch checked={edit.enabled} onCheckedChange={(v) => setEdit({ ...edit, enabled: v })} /></label>
               <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={() => setEdit(null)}>Cancel</button>
                 <button type="submit" className={primary} disabled={busy === 'save'}><Check className="w-4 h-4" />Save</button></div>
@@ -166,34 +171,38 @@ export function ConnectorsCard() {
   );
 }
 
-export default function AgentPage() {
+/* Everything the agents did and are doing. In the office (History); this was the page Agent. */
+export function RunsDialog({ open, onClose, onRun }) {
   const { staff } = useAuth();
-  const [params, setParams] = useSearchParams();
   const [runs, setRuns] = useState(null);
-  const load = useCallback(() => api.get('/agent/runs').then(({ data }) => setRuns(data.runs)).catch(() => {}), []);
+  const [only, setOnly] = useState('all');
+  const load = useCallback(() => open && api.get('/agent/runs').then(({ data }) => setRuns(data.runs)).catch(() => {}), [open]);
   useEffect(() => { load(); }, [load]);
   useLive(useCallback((m) => { if (m.t === 'agent.run' || m.t === 'agent.approval') load(); }, [load]));
-  const open = params.get('run');
+  const waits = (runs || []).filter((r) => r.status === 'waiting_approval').length;
+  const shown = (runs || []).filter((r) => only === 'all' || (only === 'you' ? r.status === 'waiting_approval' : ['queued', 'running'].includes(r.status)));
   return (
-    <div data-testid="agent-page">
-      <PageHeader title="Agent" subtitle="Tasks that the Noxdock agent carries out on Clara, Campaigns and VDC — every step visible, changes only with your OK." />
-      <div className={card}>
-        <p className="text-[15px] font-semibold text-zinc-900 mb-2">Runs</p>
-        {!runs ? <div className="h-24 rounded-2xl clara-skel" /> : runs.length === 0 ? <Empty icon={ClaudeIcon} title="No runs yet — give a task to the agent on the Tasks page." /> : (
-          <ul className="divide-y divide-zinc-100">
-            {runs.map((r) => (
-              <li key={r.id} className="py-3 flex items-center gap-3 cursor-pointer hover:bg-zinc-50 -mx-2 px-2 rounded-xl" onClick={() => setParams({ run: r.id })} data-testid={`run-${r.id}`}>
-                <BrandMark brand="claude" className="w-4 h-4" />
-                <span className="flex-1 min-w-0"><span className="block text-[13.5px] text-zinc-900 truncate">{r.task_title}</span>
-                  <span className="block text-[11.5px] text-zinc-400 truncate">{r.by} · {ago(r.created_at)} · {r.steps} steps{r.summary ? ` · ${r.summary}` : ''}</span></span>
-                <Pill tone={RUN_STATUS[r.status]?.[1]}>{RUN_STATUS[r.status]?.[0]}</Pill>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      {staff?.manager && <p className="mt-4 text-[12.5px] text-zinc-500">The Claude key, the model, the on/off switch and the connectors are on <Link to="/manager" className="text-[#5f6ca3] hover:underline">Manager settings</Link>.</p>}
-      <RunView runId={open} onClose={() => setParams({})} />
-    </div>
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-2xl rounded-[28px] p-6 max-h-[88vh] flex flex-col" data-testid="runs-dialog">
+        <DialogHeader><DialogTitle className="font-display text-xl">History</DialogTitle>
+          <DialogDescription className="text-zinc-500">What the agents did and are doing. Every step is visible, and changes wait for your OK.</DialogDescription></DialogHeader>
+        <div className="self-start inline-flex p-1 rounded-full bg-zinc-100 mt-1">{[['all', 'Everything'], ['you', `Waiting for you${waits ? ` (${waits})` : ''}`], ['busy', 'At work']].map(([k, l]) => (
+          <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(k)} className={`h-9 px-3.5 rounded-full text-[12.5px] font-medium ${only === k ? 'bg-white clara-soft text-zinc-900' : 'text-zinc-500 hover:text-zinc-800'}`}>{l}</button>))}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          {!runs ? <div className="h-24 rounded-2xl clara-skel" /> : shown.length === 0 ? <Empty icon={ListChecks} title={only === 'all' ? 'Nothing yet. Type below in the office what an agent should do.' : 'Nothing right now'} /> : (
+            <ul className="divide-y divide-zinc-100">
+              {shown.map((r) => (
+                <li key={r.id}><button type="button" className="w-full text-left py-3 px-2 flex items-center gap-3 hover:bg-zinc-50 rounded-xl" onClick={() => onRun(r.id)} data-testid={`run-${r.id}`}>
+                  <BrandMark brand={r.ai || 'claude'} className="w-4 h-4" />
+                  <span className="flex-1 min-w-0"><span className="block text-[13.5px] text-zinc-900 truncate">{r.task_title}</span>
+                    <span className="block text-[11.5px] text-zinc-400 truncate">{r.agent_id && r.agent_id !== 'agent' ? `${r.agent_name} · ` : ''}{r.by} · {r.hidden ? 'private · ' : ''}{ago(r.created_at)} · {r.steps} steps{r.usd ? ` · about ${money(r.usd)}` : ''}{r.summary ? ` · ${r.summary}` : ''}</span></span>
+                  <Pill tone={RUN_STATUS[r.status]?.[1]}>{RUN_STATUS[r.status]?.[0]}</Pill></button></li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {staff?.manager && <p className="pt-2 text-[12.5px] text-zinc-500">The on/off switch, limits and connectors are on <Link to="/manager" className="text-[#5f6ca3] hover:underline">Manager settings</Link>.</p>}
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -6,14 +6,14 @@ import { Sparkles } from '../lib/icons';
  * The files live in /public/brand: odoo-mark.png and odoo.png (Odoo's own logo), claude-mark.png and
  * claude.png (Claude's logo). Without a file a neutral sparkle is shown.
  */
-const SRC = { odoo: '/brand/odoo-mark.png', 'odoo-word': '/brand/odoo.png', claude: '/brand/claude-mark.png', 'claude-word': '/brand/claude.png',
+const SRC = { openai: '/brand/openai-mark.svg', copilot: '/brand/copilot-mark.svg', odoo: '/brand/odoo-mark.png', 'odoo-word': '/brand/odoo.png', claude: '/brand/claude-mark.png', 'claude-word': '/brand/claude.png',
   microsoft: '/brand/microsoft-mark.png', 'microsoft-word': '/brand/microsoft.png', xink: '/brand/xink-mark.png', 'xink-word': '/brand/xink.png' };
-const NAME = { odoo: 'Odoo', 'odoo-word': 'Odoo', claude: 'Claude', 'claude-word': 'Claude', microsoft: 'Microsoft', 'microsoft-word': 'Microsoft', xink: 'Xink', 'xink-word': 'Xink' };
+const NAME = { openai: 'ChatGPT', copilot: 'Copilot', odoo: 'Odoo', 'odoo-word': 'Odoo', claude: 'Claude', 'claude-word': 'Claude', microsoft: 'Microsoft', 'microsoft-word': 'Microsoft', xink: 'Xink', 'xink-word': 'Xink' };
 
 export default function BrandMark({ brand, className = 'w-4 h-4', title }) {
   const [missing, setMissing] = useState(false);
   if (missing) return <Sparkles className={`${className} text-[#c96442]`} aria-label={NAME[brand]} />;
-  return <img src={SRC[brand]} alt={NAME[brand]} title={title || NAME[brand]} className={`${className} object-contain shrink-0${String(brand).startsWith('xink') ? ' nx-logo' : ''}`}
+  return <img src={SRC[brand]} alt={NAME[brand]} title={title || NAME[brand]} className={`${className} object-contain shrink-0${(brand === 'openai' || String(brand).startsWith('xink')) ? ' nx-logo' : ''}`}
     draggable="false" onError={() => setMissing(true)} data-brand={brand} />;
 }
 

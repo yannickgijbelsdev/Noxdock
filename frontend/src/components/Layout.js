@@ -5,8 +5,8 @@ import { api, errText } from '../lib/api';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
-  Package, Clock, Printer, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
+  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt,
+  Package, Clock, Printer, Office, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -20,7 +20,7 @@ import KoodhQueueBar from './shell/KoodhQueueBar';
 import TeamCallLayer from './TeamCallLayer';
 import LiveLayer from './LiveLayer';
 import PasswordDialog from './PasswordDialog';
-import { ClaudeIcon, withBrandBadge } from './BrandMark';
+import { withBrandBadge } from './BrandMark';
 import { connect, disconnect, useQueue, useLive } from '../lib/live';
 import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
 import OrderBubble from './OrderBubble';
@@ -39,8 +39,7 @@ const mainNav = [
   { to: '/live', page: 'live', label: 'Live chats & calls', icon: MessageCircle },
   { to: '/tasks', page: 'tasks', label: 'Tasks', icon: ListChecks },
   { to: '/clock', label: 'Time clock', icon: Clock },
-  { to: '/agent', page: 'agent', label: 'Agent', icon: ClaudeIcon },
-  { to: '/flows', page: 'flows', label: 'Flows', icon: FlowIcon },
+  { to: '/office', page: ['agent', 'flows'], label: 'Office', icon: Office },
   { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },
   { to: '/customers', page: 'customers', label: 'Customers', icon: withBrandBadge(AddressBook, 'odoo') },
   { to: '/billing', page: 'billing', label: 'Billing', icon: withBrandBadge(Receipt, 'odoo') },
@@ -160,10 +159,11 @@ export default function Layout() {
 
   const isAdmin = ['owner', 'admin'].includes(staff?.role);
   // only the pages this colleague may open (set per person under Koodh Support staff)
-  const mine = mainNav.filter((i) => !i.page || !staff?.pages || staff.pages.includes(i.page));
+  const mine = mainNav.filter((i) => !i.page || !staff?.pages || [i.page].flat().some((p) => staff.pages.includes(p)));
   const admin = adminNav.filter((i) => !i.manager || staff?.manager);   // Manager settings: only for the Manager
   const nav = isAdmin ? [...mine, ...admin] : mine;
   useLive(useCallback((m) => { if (m.t === 'me.pages') setStaff((s) => (s ? { ...s, pages: m.pages } : s)); }, [setStaff]));
+  const whole = /^\/office(\/|$)/.test(location.pathname);   // that page fills the window, under the menu and the bar
   const current = nav.find((i) => isActive(location.pathname, i));
   const navStatus = useNavStatus();
   const ns = (to) => { const x = navStatus[to] || {}; return { badge: x.count || 0, badgeTone: x.tone }; };
@@ -187,16 +187,16 @@ export default function Layout() {
     <TooltipProvider delayDuration={0}>
       <div className="min-h-screen clara-canvas-bg lg:pl-[104px]" data-testid="layout">
         <TopLoadingBar active={routeLoading} />
-        <header className="h-20 relative z-40 clara-topbar" data-testid="top-navbar">
+        <header className={`h-20 relative z-40 clara-topbar ${whole ? 'pointer-events-none' : ''}`} data-testid="top-navbar">
           <div className="max-w-[1400px] mx-auto px-6 h-full flex items-center gap-3">
             <button onClick={() => setMobileOpen(true)} aria-label="Menu"
-              className="lg:hidden w-9 h-9 flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors">
+              className={`lg:hidden w-9 h-9 flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors ${whole ? 'bg-white clara-soft pointer-events-auto' : ''}`}>
               <Menu className="w-5 h-5" />
             </button>
-            <button onClick={() => navigate('/')} className="flex items-center gap-3 hover:opacity-80 transition-opacity shrink-0" aria-label="Noxdock — queue">
+            <button onClick={() => navigate('/')} className={`${whole ? 'hidden' : 'flex'} items-center gap-3 hover:opacity-80 transition-opacity shrink-0`} aria-label="Noxdock — queue">
               <img src="/brand/noxdock.png" alt="Noxdock" className="h-[22px] w-auto object-contain nx-logo" draggable="false" />
             </button>
-            {current && (
+            {current && !whole && (
               <span className="hidden sm:flex items-center gap-3 ml-3 min-w-0" data-queue-hide>
                 <span className="h-1 w-1 rounded-full bg-zinc-300" />
                 <span className="truncate text-[15px] font-medium text-zinc-500">{current.label}</span>
@@ -236,7 +236,7 @@ export default function Layout() {
         </aside>
 
         <main className="pb-28" data-testid="main-content">
-          <div key={location.pathname} className="max-w-[1400px] mx-auto px-6 pt-2 clara-page-in"><Outlet /></div>
+          <div key={whole ? 'office' : location.pathname} className="max-w-[1400px] mx-auto px-6 pt-2 clara-page-in"><Outlet /></div>
         </main>
 
         <LiveLayer />

@@ -274,6 +274,8 @@ button:not(:disabled):active { transform: scale(0.97); }
 
 /* Flows canvas */
 .nx-flow .react-flow__controls { border-radius: 14px; overflow: hidden; box-shadow: 0 8px 24px -12px rgba(15,23,42,.35); }
+/* its map and buttons follow the dark mode too */
+.theme-dark .nx-flow .react-flow { --xy-minimap-background-color-default: #1b1f27; --xy-minimap-mask-background-color-default: rgba(10,12,16,.55); --xy-controls-button-background-color-default: #262b35; --xy-controls-button-background-color-hover-default: #313744; --xy-controls-button-color-default: #e4e7ec; --xy-controls-button-color-hover-default: #fff; --xy-controls-button-border-color-default: #3a404d; }
 .nx-flow .react-flow__minimap { border-radius: 14px; overflow: hidden; }
 .nx-flow .react-flow__edge.selected .react-flow__edge-path { stroke-width: 3.2 !important; }
 .nx-flow .react-flow__node { cursor: grab; }

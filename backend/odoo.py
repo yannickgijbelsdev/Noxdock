@@ -701,8 +701,11 @@ async def _move_fields(s: dict) -> set:
 async def invoice_detail(odoo_id: int, request: Request):
     """What was on the invoice and how it was paid — read live from Odoo (never stored)."""
     await C.require_page(request, "billing", "customers")
-    inv = await _known_invoice(odoo_id)
-    s = await odoo_settings()
+    return await detail(await _known_invoice(odoo_id))
+
+
+async def detail(inv: dict) -> dict:
+    s, odoo_id = await odoo_settings(), inv["odoo_id"]
     if not ready(s):
         raise HTTPException(400, "Odoo is not connected")
     try:

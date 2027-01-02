@@ -27,6 +27,47 @@ function OnceSecret({ title, value, text, onClose }) {
   );
 }
 
+/* What a colleague may do with the agents in the Office (backend/rights.py). Only the Manager gets here. */
+const CHANGES = [['own', 'After their own OK', 'What changes something asks them first.'], ['admin', 'After the OK of an admin', 'Every change waits for an admin.'], ['look', 'Nothing', 'Their agents only look things up.']];
+function AgentRights({ who, onClose }) {
+  const [d, setD] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const id = who?.id, first = who?.name?.split(' ')[0];
+  useEffect(() => { setD(null); if (id) api.get(`/staff/${id}/agent-rights`).then(({ data }) => setD(data)).catch((e) => toast.error(errText(e))); }, [id]);
+  const r = d?.rights;
+  const set = (x) => setD({ ...d, rights: { ...r, ...x } });
+  const has = (k, v) => r[k] === null || r[k].includes(v);
+  // everything on: also what is added later
+  const flip = (k, all, v) => { const now = all.map((x) => x.id).filter((i) => (i === v ? !has(k, v) : has(k, i))); set({ [k]: now.length === all.length ? null : now }); };
+  const save = async () => { setBusy(true); try { await api.put(`/staff/${id}/agent-rights`, r); toast.success(`Saved. It counts for ${first} right away`); onClose(); } catch (e) { toast.error(errText(e)); } finally { setBusy(false); } };
+  const row = (k, text, hint, on, change) => (
+    <li key={k}><label className="flex items-center gap-3 px-4 py-2.5 min-h-[52px] cursor-pointer"><span className="flex-1 min-w-0"><span className="block text-[13px] font-medium text-zinc-800">{text}</span>{hint && <span className="block text-[11.5px] text-zinc-500 break-words">{hint}</span>}</span>
+      <Switch checked={on} onCheckedChange={change} data-testid={`right-${k}`} /></label></li>);
+  const list = 'rounded-2xl bg-zinc-50 vdc-soft-panel divide-y divide-zinc-100', head = 'text-[12px] font-medium text-zinc-500 mb-1.5 px-1';
+  return (
+    <Dialog open={!!who} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6 max-h-[calc(100vh-140px)] overflow-y-auto" data-testid="agent-rights">
+        <DialogHeader><DialogTitle className="font-display text-xl">What {first} can do with agents</DialogTitle>
+          <DialogDescription className="text-zinc-500">An agent never gets more than {first}'s own account in a program. Noxdock itself refuses what is off.</DialogDescription></DialogHeader>
+        {!r ? <div className="h-64 rounded-2xl clara-skel mt-2" /> : (
+          <div className="space-y-4 mt-2">
+            <ul className={list}>{row('use', 'Work with agents', 'Give them work in the Office', r.use, (v) => set({ use: v }))}</ul>
+            {r.use && (<>
+              <div><p className={head}>AI</p><ul className={list}>{d.ais.map((a) => row(a.id, a.name, '', has('ais', a.id), () => flip('ais', d.ais, a.id)))}</ul></div>
+              {d.programs.length > 0 && <div><p className={head}>Programs</p><ul className={list}>{d.programs.map((p) => row(p.id, p.name, p.account === null ? '' : p.account ? `As ${p.account}` : `${first} has no account here yet (Accounts)`, has('programs', p.id), () => flip('programs', d.programs, p.id)))}</ul></div>}
+              <div><p className={head}>What may their agents change in a program?</p>
+                <ul className={list} role="radiogroup" aria-label="Changes">{CHANGES.map(([k, text, hint]) => (
+                  <li key={k}><button type="button" role="radio" aria-checked={r.changes === k} className="w-full px-4 py-2.5 min-h-[52px] flex items-center gap-3 text-left" onClick={() => set({ changes: k })} data-testid={`changes-${k}`}><span className="flex-1"><span className="block text-[13px] font-medium text-zinc-800">{text}</span><span className="block text-[11.5px] text-zinc-500">{hint}</span></span>
+                    <span className={`w-5 h-5 rounded-full shrink-0 inline-flex items-center justify-center ${r.changes === k ? 'bg-[#7380b6] text-white' : 'ring-1 ring-zinc-300'}`}>{r.changes === k && <Check className="w-3 h-3" />}</span></button></li>))}</ul></div>
+              <ul className={list}>{row('make', 'Make agents', 'Agents of their own, with a name and instructions', r.make, (v) => set({ make: v }))}{row('plan', 'Pin and plan work', 'Also every day or every week', r.plan, (v) => set({ plan: v }))}</ul>
+            </>)}
+            <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={onClose}>Cancel</button><button type="button" className={primary} disabled={busy} onClick={save} data-testid="rights-save"><Check className="w-4 h-4" />Save</button></div>
+          </div>)}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /* ── Koodh Support staff ──────────────────────────────────────────────── */
 export function StaffPage() {
   const { staff: me } = useAuth();
@@ -35,7 +76,8 @@ export function StaffPage() {
   const [inv, setInv] = useState({ open: false, email: '', name: '', role: 'agent' });
   const [link, setLink] = useState('');
   const [acc, setAcc] = useState(null);   // the colleague whose platform accounts you are editing
-  const [pg, setPg] = useState(null);     // the colleague whose pages you are editing
+  const [pg, setPg] = useState(null);
+  const [ag, setAg] = useState(null);       // whose rights with the agents are open     // the colleague whose pages you are editing
   const load = useCallback(() => api.get('/staff').then(({ data }) => setRows(data.staff)).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
   const patch = async (id, body, ok) => { try { await api.patch(`/staff/${id}`, body); if (ok) toast.success(ok); load(); } catch (e) { toast.error(errText(e)); } };
@@ -82,6 +124,7 @@ export function StaffPage() {
                   )}
                   {(!s.manager || me?.manager) && <button type="button" className={softBtn} onClick={() => setAcc({ ...s, links: { ...(s.links || {}) } })} data-testid={`accounts-${s.id}`}><Link2 className="w-4 h-4" />Accounts</button>}
                   {!s.manager && s.role === 'agent' && <button type="button" className={softBtn} onClick={() => setPg({ ...s, chosen: s.pages.filter((x) => x !== 'queue') })} data-testid={`pages-${s.id}`}><Eye className="w-4 h-4" />Pages</button>}
+                  {me?.manager && !s.manager && <button type="button" className={softBtn} onClick={() => setAg(s)} data-testid={`agents-${s.id}`}><Robot className="w-4 h-4" />Agents</button>}
                   {s.manager ? <Pill tone="violet" className="h-9 px-4 text-[12.5px]">Manager · can do everything</Pill> : (
                   <Select value={s.role} onValueChange={(v) => patch(s.id, { role: v }, 'Role changed')} disabled={s.id === me?.id}>
                     <SelectTrigger className="h-9 w-[120px] rounded-full bg-zinc-100 border-0 text-[12.5px]"><SelectValue /></SelectTrigger>
@@ -205,6 +248,7 @@ export function StaffPage() {
           )}
         </DialogContent>
       </Dialog>
+      <AgentRights who={ag} onClose={() => setAg(null)} />
       <OnceSecret title="Invite link" value={link} onClose={() => setLink('')} text="Send this link to your colleague. It is shown only once and works for 48 hours." />
     </div>
   );
@@ -216,8 +260,8 @@ const PAGE_LIST = [
   ['orders', 'Orders', 'Signed quotes to set up and deliver', Package],
   ['live', 'Live chats & calls', 'Answer chats and calls from the platforms', MessageCircle],
   ['tasks', 'Tasks', 'Their own tasks and tasks on tickets', ListChecks],
-  ['agent', 'Agent', 'Runs of the Claude agent', Robot, 'claude'],
-  ['flows', 'Flows', 'Automations with blocks and wires', FlowIcon],
+  ['agent', 'Office: agents', 'Give work to the agents in the 3D office, approve it and see what they did', Robot],
+  ['flows', 'Flows', 'Automations with blocks and wires, also seen in the office', FlowIcon],
   ['vault', 'Passwords', 'The password manager (shared and team items)', Vault],
   ['customers', 'Customers', 'Customers, platforms and services', AddressBook, 'odoo'],
   ['billing', 'Billing', 'Invoices and payment actions', Receipt, 'odoo'],

@@ -7,10 +7,8 @@ import Layout from './components/Layout';
 import LoginPage, { InvitePage } from './pages/LoginPage';
 import TasksPage from './pages/TasksPage';
 import VaultPage from './pages/VaultPage';
-import AgentPage from './pages/AgentPage';
 import CustomersPage from './pages/CustomersPage';
 import BillingPage from './pages/BillingPage';
-import FlowsPage from './pages/FlowsPage';
 import QueuePage from './pages/QueuePage';
 import TicketsPage from './pages/TicketsPage';
 import LivePage from './pages/LivePage';
@@ -25,6 +23,7 @@ import ClockPage, { TapPage } from './pages/ClockPage';
 import ClockGate from './components/ClockGate';
 import KioskPage from './pages/KioskPage';
 import PrintersPage from './pages/PrintersPage';
+import OfficePage from './pages/OfficePage';
 import OpenAppPage from './pages/OpenAppPage';
 
 /* Signed in. Without `bare` you must be clocked in as well before anything of Noxdock opens; `plain` has no menu around it. */
@@ -48,9 +47,20 @@ function ManagerOnly({ children }) {
   return staff?.manager ? children : <Navigate to="/" replace />;
 }
 
+/* The page Agent is now in the office; old links keep working. */
+function ToOffice() {
+  const { search } = useLocation();
+  return <Navigate to={`/office${search || '?runs=1'}`} replace />;
+}
+
+function FlowsToOffice() {
+  const { pathname, search } = useLocation();
+  return <Navigate to={`/office${pathname}${search}`} replace />;
+}
+
 function PageOnly({ page, children }) {
   const { staff } = useAuth();
-  return !staff?.pages || staff.pages.includes(page) ? children : <Navigate to="/" replace />;
+  return !staff?.pages || [page].flat().some((p) => staff.pages.includes(p)) ? children : <Navigate to="/" replace />;
 }
 
 export default function App() {
@@ -79,12 +89,12 @@ export default function App() {
               <Route path="/clock" element={<ClockPage />} />
               <Route path="/printers" element={<PrintersPage />} />
               <Route path="/vault" element={<PageOnly page="vault"><VaultPage /></PageOnly>} />
-              <Route path="/agent" element={<PageOnly page="agent"><AgentPage /></PageOnly>} />
+              <Route path="/agent" element={<ToOffice />} />
+              <Route path="/office/*" element={<PageOnly page={['agent', 'flows']}><OfficePage /></PageOnly>} />
               <Route path="/customers" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
               <Route path="/customers/:id" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
               <Route path="/billing" element={<PageOnly page="billing"><BillingPage /></PageOnly>} />
-              <Route path="/flows" element={<PageOnly page="flows"><FlowsPage /></PageOnly>} />
-              <Route path="/flows/:id" element={<PageOnly page="flows"><FlowsPage /></PageOnly>} />
+              <Route path="/flows/*" element={<FlowsToOffice />} />
               <Route path="/announcements" element={<PageOnly page="announcements"><AnnouncementsPage /></PageOnly>} />
               <Route path="/staff" element={<AdminOnly><StaffPage /></AdminOnly>} />
               <Route path="/platforms" element={<AdminOnly><PlatformsPage /></AdminOnly>} />

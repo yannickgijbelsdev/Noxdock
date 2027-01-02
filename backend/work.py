@@ -180,9 +180,11 @@ async def list_tasks(request: Request, view: str = "mine", category: str = "", t
         q["status"] = {"$in": ["done", "cancelled"]}
     if category:
         q["category_id"] = category
+    mine = {"$or": [{"agent.hidden": {"$ne": True}}, {"created_by_id": staff["id"]}]}      # private work for an agent
+    q.update(mine)
     rows = await C.db().tasks.find(q, {"_id": 0}).sort([("due_at", 1), ("created_at", -1)]).to_list(500)
     counts = {"mine": await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": {"$in": ["todo", "doing"]}}),
-              "open": await C.db().tasks.count_documents({"status": {"$in": ["todo", "doing"]}})}
+              "open": await C.db().tasks.count_documents({"status": {"$in": ["todo", "doing"]}, **mine})}
     return {"tasks": rows, "counts": counts}
 
 
@@ -215,13 +217,19 @@ async def add_task(body: TaskIn, request: Request):
 async def update_task(task_id: str, body: TaskPatch, request: Request):
     staff = await C.require_page(request, "tasks")
     task = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
-    if not task:
+    from ai import hidden
+    if not task or hidden(task, staff["id"]):
         raise HTTPException(404, "Task not found")
+    if body.title is not None or body.notes is not None:
+        from ai import owner_only
+        await owner_only(task, staff["id"])
     upd: dict = {"updated_at": C.iso()}
     for k in ("title", "notes", "due_at"):
         v = getattr(body, k)
         if v is not None:
             upd[k] = v.strip() or None if k == "due_at" else v.strip()
+    if task.get("agent") and any(k in upd and upd[k] != task.get(k) for k in ("title", "notes")):
+        upd["agent.as_id"] = staff["id"]      # other words: from now on the agent does it with the account of who wrote them
     if body.status is not None:
         if body.status not in TASK_STATUSES:
             raise HTTPException(400, "Unknown status")
