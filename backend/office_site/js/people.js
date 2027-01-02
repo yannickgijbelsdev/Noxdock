@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { getPack, tex, patch, cube6, U } from './core.js';
+import { parse, mix, neck, colours, glasses } from './look.js';
 
 const V = THREE.Vector3,
   Q = THREE.Quaternion;
@@ -55,7 +56,7 @@ function buildClips(g, buf, at) {
 const MAPS = { repeat: false, aniso: 8 },
   COLS = { ...MAPS, srgb: true };
 /** One person: the body from its file, and the pictures of skin, clothes and hair. */
-async function loadLook(id, base, onBytes) {
+async function loadLook(id, base, onBytes, dye = false) {
   const r = await fetch(`${base}people/${id}.glb`);
   if (!r.ok) throw new Error(id + ' ' + r.status);
   const g = await new GLTFLoader().parseAsync(await r.arrayBuffer(), ''),
@@ -70,6 +71,7 @@ async function loadLook(id, base, onBytes) {
     if (x.isMesh) parts.add(x.material.name);
   });
   const jobs = [];
+  if (dye) for (const n of ['body', 'head']) jobs.push(get(n + 'P', n + '_part', MAPS));
   for (const n of parts) {
     if (n === 'opacity') jobs.push(get(n, n, COLS));
     else {
@@ -107,6 +109,28 @@ class People {
     this.n = 0;
     this.warm = null; // main.js: sends a picture to the graphics card, one per frame
   }
+  /** What is really fetched: one person, or one with the head of another. Colours cost nothing extra, so looks share it. */
+  async base_(id, onBytes) {
+    const p = parse(id),
+      key = p.who + (p.own || p.mixed ? '#' : '');
+    this.raw ??= new Map();
+    if (!this.raw.has(key))
+      this.raw.set(
+        key,
+        (async () => {
+          if (key === p.who) return loadLook(p.body, this.base, onBytes);
+          this.parts ??= await fetch(`${this.base}people/parts.json`).then((r) => r.json());
+          const [a, b] = await Promise.all([...new Set([p.body, p.head])].map((x) => loadLook(x, this.base, onBytes, true)));
+          return b ? mix(a, b, cloneSkinned) : a;
+        })(),
+      );
+    try {
+      return { key, a: await this.raw.get(key) };
+    } catch (e) {
+      this.raw.delete(key);
+      throw e;
+    }
+  }
   has(id) {
     return !!this.avatars[id];
   }
@@ -117,10 +141,11 @@ class People {
     if (!this.coming.has(id))
       this.coming.set(
         id,
-        loadLook(id, this.base, onBytes)
-          .then(async (a) => {
-            await this.warm?.(Object.values(a.t));
-            this.avatars[id] = a;
+        this.base_(id, onBytes)
+          .then(async ({ key, a }) => {
+            if (!a.warm) await this.warm?.(Object.values(a.t));
+            a.warm = true;
+            this.avatars[id] = { ...a, key };
             return true;
           })
           .catch((e) => {
@@ -138,11 +163,13 @@ class People {
       .sort((a, b) => (this.at[b] || 0) - (this.at[a] || 0));
     for (const id of idle.slice(spare)) {
       const a = this.avatars[id];
+      delete this.avatars[id];
+      if (this.coming.size || Object.values(this.avatars).some((x) => x.key === a.key)) continue; // another colour of the same person
+      this.raw.delete(a.key);
       for (const k in a.t) a.t[k].dispose();
       a.scene.traverse((x) => {
         if (x.isMesh) (x.geometry.dispose(), x.material.dispose());
       });
-      delete this.avatars[id];
     }
   }
 }
@@ -208,6 +235,7 @@ export class Person {
       rate = x ? x.timeScale : 1,
       loop = !x || x.loop === THREE.LoopRepeat;
     this.mixer.stopAllAction();
+    this.bare();
     this.dress(id);
     for (const s of ['L_Hand', 'R_Hand']) for (const o of [...B[s].children]) if (!o.isBone) this.B[s].add(o); // a mug stays in the hand
     old.removeFromParent();
@@ -217,6 +245,12 @@ export class Person {
     }
     this.cur = null;
     if (c) this.play(c, { fade: 0, at: Math.min(k, 1), rate, loop });
+  }
+  bare() {
+    for (const m of this.worn?.userData.mats || []) m.dispose();
+    this.worn?.traverse((o) => o.geometry?.dispose());
+    this.worn?.removeFromParent();
+    this.worn = null;
   }
   dress(id) {
     const a = this.lib.avatars[id],
@@ -231,6 +265,9 @@ export class Person {
     this.meshes = [];
     this._f = null;
     this._bQ = null;
+    const own = parse(id);
+    let cut = null;
+    if (own.mixed) mdl.traverse((o) => (cut ??= o.isSkinnedMesh ? neck(o) : null));
     mdl.traverse((o) => {
       if (o.isBone) this.B[o.name.replace('Bip01_', '')] = o;
       if (o.isSkinnedMesh) {
@@ -246,11 +283,11 @@ export class Person {
             alphaTest: 0.36,
             alphaToCoverage: true,
           });
-        else if (n === 'head')
+        else if (n === 'head' || n === 'bust')
           m = new THREE.MeshPhysicalMaterial({
-            map: t.head,
-            normalMap: t.headN,
-            roughnessMap: t.headR,
+            map: t[n],
+            normalMap: t[n + 'N'],
+            roughnessMap: t[n + 'R'],
             roughness: 0.82,
             sheen: 0.35,
             sheenColor: new THREE.Color(0.5, 0.22, 0.15),
@@ -258,12 +295,16 @@ export class Person {
             specularIntensity: 0.7,
           });
         else m = new THREE.MeshStandardMaterial({ map: t[n], normalMap: t[n + 'N'], roughnessMap: t[n + 'R'] || null, roughness: t[n + 'R'] ? 1 : 0.62 });
-        o.material = patch(m, 'p', { ac: this.ac, key: n, skin: n === 'head' });
+        o.material = patch(m, 'p', { ac: this.ac, key: n, skin: n === 'head' || n === 'bust', ...colours(id, n, t, this.lib.parts || {}, cut) });
         o.castShadow = o.receiveShadow = true;
         o.frustumCulled = false;
         this.meshes.push(o);
       }
     });
+    if (own.glasses) {
+      this.root.updateMatrixWorld(true);
+      this.worn = glasses(own.glasses, this.B, (m) => patch(m, 'p', { ac: this.ac }));
+    }
     this.mixer = new THREE.AnimationMixer(mdl);
     this.act = {};
     this.rest = {};

@@ -1,6 +1,7 @@
 // Everybody who can be in the office, and who you want to see there. Your choice stays in this browser and changes looks only.
 //
 // Each line: file in site/people, first name, group, what they wear. The first ten are the demo's cast.
+import { parse, idOf } from './look.js';
 export const GROUPS = { all: 'All', everyday: 'Everyday', business: 'Business', lab: 'Lab and outdoors', uniform: 'Uniforms' };
 const L = `
 Female_Adult_09|Mira|everyday|Long grey cardigan
@@ -40,11 +41,20 @@ export const PEOPLE = L.trim()
     return { id, name, group, wears };
   });
 const BY = Object.fromEntries(PEOPLE.map((p) => [p.id, p]));
-export const known = (id) => Object.hasOwn(BY, id);
+const plain = (id) => typeof id === 'string' && Object.hasOwn(BY, id);
+/** Somebody from the list, or one put together from them (look.js). */
+export const known = (id) => plain(id) && true || (typeof id === 'string' && /[+#]/.test(id) && plain(parse(id).body) && plain(parse(id).head));
+/** What Noxdock keeps about how somebody looks, as the id of a person. Null: nothing chosen. */
+export const lookId = (d) => {
+  const id = idOf(d?.look, plain);
+  if (id && d.look.face) faces.set(id, d.look.face);
+  return id;
+};
+const faces = new Map();
 /** The first name somebody has off duty. */
-export const nameOf = (id) => BY[id]?.name || '';
-export const wearsOf = (id) => BY[id]?.wears || '';
-export const face = (id) => `people/${id}_face.webp`;
+export const nameOf = (id) => BY[id && parse(id).head]?.name || '';
+export const wearsOf = (id) => BY[id && parse(id).body]?.wears || '';
+export const face = (id) => faces.get(id) || `people/${id && parse(id).head}_face.webp`;
 /** People who may turn up without being chosen. Uniforms only come when you pick them. */
 const USUAL = PEOPLE.filter((p) => p.group !== 'uniform').map((p) => p.id);
 export const hash = (s) => {

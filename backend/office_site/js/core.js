@@ -442,7 +442,7 @@ export function patch(mat, kind, o = {}) {
     if (o.skin) skin(s);
     if (o.extra) o.extra(s);
   };
-  mat.customProgramCacheKey = () => kind + JSON.stringify([!!o.col, !!o.mirror, !!o.ao, o.range, !!o.skin, !!o.leaf, !!o.vein, !!o.extra]);
+  mat.customProgramCacheKey = () => kind + JSON.stringify([!!o.col, !!o.mirror, !!o.ao, o.range, !!o.skin, !!o.leaf, !!o.vein, !!o.extra, o.tag || 0]);
   return mat;
 }
 

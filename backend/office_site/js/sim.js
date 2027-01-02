@@ -180,6 +180,7 @@ export class Office {
     a.p.hook = null;
     a.p.root.removeFromParent();
     a.p.mixer.stopAllAction();
+    a.p.bare();
     for (const m of a.p.meshes) {
       m.material.dispose();
       m.skeleton?.dispose();

@@ -822,7 +822,7 @@ export class Screens {
     this.board = wall('board', 1420, 800, 1.0);
     this.meet = wall('meet', 1280, 720, 1.0);
     this.white = wall('white', 1170, 595, 0);
-    this.lit = [];
+    this.lit = [...room.lit];
     const print = (o, map, rough, p) => {
       const ac = cube6();
       o.material = patch(new THREE.MeshStandardMaterial({ map, roughness: rough }), 'p', { ac });

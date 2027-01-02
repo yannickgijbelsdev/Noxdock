@@ -140,18 +140,25 @@ export async function loadRoom(scene, onBytes, base = '', full = false) {
     });
     return m;
   };
+  const lit = []; // Noxdock: new things that take their light from the place they stand in, see screens.js
   for (const e of json.meshes) {
     if (e.mat === 'sheen__label') continue;
+    if (e.mat === 'pplant__base') {
+      const ac = cube6();
+      lit.push([flowerpot(room, T, ac), ac]);
+      continue;
+    }
     const m = new THREE.Mesh(geom(e, json.buf, json.at), make(e));
     m.name = e.name;
     if (M[e.mat]?.leaf && !SPECIAL[e.mat]) veins(m.geometry);
+    if (e.mat === 'pplant__leaves') through(m.geometry);
     if (e.mat === 'soil') {
       // Noxdock: the earth in the pot on the kitchen island lay beside its middle and was too small for it. And earth isn't flat
       const p = m.geometry.attributes.position;
       for (let i = 0; i < p.count; i++) {
         let [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
         if (y > 1) {
-          [x, z] = [8.8 + (x - 8.72) * 1.28, -8.75 + (z + 8.82) * 1.28];
+          [x, z] = [8.8 + (x - 8.72) * 1.36, -8.75 + (z + 8.82) * 1.36];
           y += 0.012 + 0.022 * (1 - Math.min(1, Math.hypot(x - 8.8, z + 8.75) / 0.19));
           p.setXYZ(i, x, y, z);
         }
@@ -360,5 +367,71 @@ export async function loadRoom(scene, onBytes, base = '', full = false) {
   scene.traverse((o) => {
     if (o.isMesh && (o.material.transparent || o.material.alphaTest || o.material.colorWrite === false)) thin.push(o);
   });
-  return { door, out, country, city: (on) => town(scene, SUN, on), thin, json, layout: json.layout, probes, room, ceil, glow, makeChair, sun, view, glass: gm, facade, panes, setBlinds, setSun, tex: T };
+  return { lit, door, out, country, city: (on) => town(scene, SUN, on), thin, json, layout: json.layout, probes, room, ceil, glow, makeChair, sun, view, glass: gm, facade, panes, setBlinds, setSun, tex: T };
+}
+
+/** Noxdock: the pot on the kitchen island. The one in the model was torn under its rim and had no inside, so you looked through it. */
+const POT = [8.8, -8.75];
+function flowerpot(room, T, ac) {
+  const V = (q) => q.map(([r, y]) => new THREE.Vector2(r, y)),
+    soft = new THREE.SplineCurve(
+      V([[0.118, 0.915], [0.135, 0.921], [0.16, 0.96], [0.184, 0.99], [0.209, 1.027], [0.226, 1.07], [0.233, 1.105], [0.228, 1.145], [0.216, 1.18], [0.211, 1.2]]),
+    ).getPoints(40),
+    lip = new THREE.SplineCurve(V([[0.211, 1.2], [0.222, 1.208], [0.233, 1.222], [0.235, 1.238], [0.227, 1.25], [0.213, 1.252], [0.203, 1.245], [0.2, 1.23]])).getPoints(28),
+    inside = V([[0.199, 1.21], [0.203, 1.17], [0.205, 1.12], [0.0, 1.12]]),
+    g = new THREE.LatheGeometry([...V([[0, 0.915]]), ...soft, ...lip.slice(1), ...inside], 72),
+    map = T.pot_c.clone(),
+    n = T.pot_n.clone(),
+    uv = g.attributes.uv;
+  // a clean piece of the picture of the old pot, mirrored so that it has no seam
+  for (const t of [map, n]) {
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    t.needsUpdate = true;
+  }
+  const tri = (x) => 1 - Math.abs((x % 2) - 1),
+    p = g.attributes.position;
+  for (let i = 0; i < uv.count; i++) {
+    const a = 0.07 + 0.24 * tri(uv.getX(i) * 6),
+      b = 0.66 + 0.24 * tri((p.getY(i) - 0.9) * 3.2);
+    uv.setXY(i, a, 1 - b);
+  }
+  const m = new THREE.Mesh(g, patch(new THREE.MeshStandardMaterial({ map, normalMap: n, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.85 }), 'p', { ac }));
+  m.name = 'flowerpot';
+  m.position.set(POT[0], 0, POT[1]);
+  m.castShadow = m.receiveShadow = true;
+  const o = new THREE.Group();
+  o.position.set(POT[0], 1.3, POT[1]); // where its light is measured
+  m.position.y = -1.3;
+  m.position.x = m.position.z = 0;
+  o.add(m);
+  room.add(o);
+  return o;
+}
+/** Leaves that go through the wall of the pot are left out, and the ones beside it stay. */
+function through(g) {
+  const p = g.attributes.position,
+    ix = g.index.array,
+    at = new Map(),
+    up = Array.from({ length: p.count }, (_, i) => i),
+    top = (i) => {
+      while (up[i] !== i) i = up[i] = up[up[i]];
+      return i;
+    };
+  for (let i = 0; i < p.count; i++) {
+    const k = [p.getX(i), p.getY(i), p.getZ(i)].map((v) => Math.round(v * 1e4)).join();
+    if (at.has(k)) up[top(i)] = top(at.get(k));
+    else at.set(k, i);
+  }
+  for (let i = 0; i < ix.length; i += 3) {
+    up[top(ix[i + 1])] = top(ix[i]);
+    up[top(ix[i + 2])] = top(ix[i]);
+  }
+  const bad = new Set();
+  for (let i = 0; i < p.count; i++) {
+    const r = Math.hypot(p.getX(i) - POT[0], p.getZ(i) - POT[1]);
+    if (r > 0.192 && p.getY(i) < 1.265) bad.add(top(i));
+  }
+  const keep = [];
+  for (let i = 0; i < ix.length; i += 3) if (!bad.has(top(ix[i]))) keep.push(ix[i], ix[i + 1], ix[i + 2]);
+  g.setIndex(keep);
 }
