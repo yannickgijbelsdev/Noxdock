@@ -53,13 +53,13 @@
     new MutationObserver(look).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     look();
   });
-  var plays = '';   // the station that plays in your browser
+  var plays = '', station = { id: '', here: false, song: null };   // the station that plays in your browser
   var last = null, lost = false, ears = [];
   window.addEventListener('message', function (e) {
     if (!up || e.source !== up || !e.data || e.data.noxdock !== 'office') return;
     if (e.data.t === 'theme') return theme(e.data.theme);
     if (e.data.t === 'do') return act(e.data);
-    if (e.data.t === 'radio') { plays = String(e.data.name || '').slice(0, 40); return; }
+    if (e.data.t === 'radio') { plays = String(e.data.name || '').slice(0, 40); station = { id: String(e.data.id || ''), here: !!e.data.here, song: e.data.song || null }; return; }
     if (e.data.t === 'edges') return edges(e.data.edges);
     if (e.data.t === 'picture' && e.data.sun) sun = e.data.sun;
     if (e.data.t === 'sky') { sun = e.data.sun || sun; weather = e.data.weather || null; town = String(e.data.town || '').slice(0, 60); asked = !!e.data.known; return; }
@@ -74,6 +74,7 @@
     town: function () { return { name: town, known: asked }; },
     place: function () { tell({ t: 'place' }); },
     radio: function () { return plays; },
+    station: function () { return station; },      // which one, and whether it plays here or on the real speakers
     sonos: function () { tell({ t: 'sonos' }); },
     silence: function () { tell({ t: 'silence' }); },
     hear: function (f) { ears.push(f); if (last) f(last, lost); },

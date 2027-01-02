@@ -1323,6 +1323,7 @@ export class Fun {
     const T = this.things,
       tn = this.tune;
     const beat = tn ? Math.max(0, Math.cos(((this.clock * TUNES[tn].bpm) / 60) * 2 * Math.PI)) ** 4 : 0;
+    T.playing(dt, this.clock);
     T.meter.emissiveIntensity = damp(T.meter.emissiveIntensity, window.noxdock?.radio() ? 3 : 0.1, 4, dt);
   }
   staff(dt) {

@@ -138,13 +138,14 @@ const KEPT = 'noxdock:office:prompt';      // what you typed survives signing in
 const kept = () => { try { return sessionStorage.getItem(KEPT) || ''; } catch { return ''; } };
 
 /* Always there in the office: pick who, type what, send. Pinning and planning open the window above with what you typed. */
-export function PromptBar({ refresh, onMore, onAgents, onUse, onStarted }) {
+export function PromptBar({ refresh, talk, onMore, onAgents, onUse, onStarted }) {
   const [ai, load] = useAi(true);
   const [who, setWho] = useState('agent');
   const [text, setText] = useState(kept);
   const [menu, setMenu] = useState('');          // '', 'who', 'tips'
   const [busy, setBusy] = useState(false);
-  const [priv, setPriv] = useState(false);
+  const [hide, setPriv] = useState(false);
+  const [fresh, setFresh] = useState('');        // the answer you don't go on with
   const input = useRef(null);
   useEffect(() => { load(true); }, [refresh, load]);      // an agent or an AI may have been added
   useEffect(() => { const t = setInterval(() => !document.hidden && load(true), 60000); return () => clearInterval(t); }, [load]);
@@ -154,13 +155,15 @@ export function PromptBar({ refresh, onMore, onAgents, onUse, onStarted }) {
     if (el) { el.style.height = '0px'; el.style.height = `${Math.min(el.scrollHeight, 180)}px`; }
   }, [text, !ai]);      // eslint-disable-line react-hooks/exhaustive-deps
   if (!ai) return null;
-  const agent = ai.agents.find((a) => a.id === who) || ai.agents[0];
+  const same = talk && talk.id !== fresh && ai.agents.find((a) => a.id === talk.agent);      // what you type answers this agent
+  const agent = same || ai.agents.find((a) => a.id === who) || ai.agents[0];
+  const priv = hide || !!(same && talk.hidden);
   const why = needs(ai, agent);
   const high = alarm(ai);
   const written = text.trim().length > 1;
   const start = async () => {
     setBusy(true); setMenu('');
-    try { const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt: text, when: 'once', private: priv }); setText(''); onStarted(data.run_id); }
+    try { const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt: text, when: 'once', private: priv, ...(same ? { reply_to: talk.id } : {}) }); setText(''); onStarted(data.run_id); }
     catch (err) { toast.error(errText(err)); load(true); } finally { setBusy(false); }
   };
   const send = async (e) => {
@@ -191,7 +194,7 @@ export function PromptBar({ refresh, onMore, onAgents, onUse, onStarted }) {
       {menu && <div className="fixed inset-0" onClick={() => setMenu('')} />}
       {menu === 'who' && (
         <div className={`${panel} w-[270px] max-h-[50vh]`} role="menu" data-testid="prompt-agents">
-          {ai.agents.map((a) => <button key={a.id} type="button" role="menuitem" className="w-full min-h-[44px] px-2.5 rounded-xl flex items-center gap-3 text-left hover:bg-zinc-100" onClick={() => { setWho(a.id); setMenu(''); }} data-testid={`prompt-pick-${a.id}`}><AiIcon ai={a.ai} className="w-3.5 h-3.5" />
+          {ai.agents.map((a) => <button key={a.id} type="button" role="menuitem" className="w-full min-h-[44px] px-2.5 rounded-xl flex items-center gap-3 text-left hover:bg-zinc-100" onClick={() => { setWho(a.id); if (same && a.id !== same.id) setFresh(talk.id); setMenu(''); }} data-testid={`prompt-pick-${a.id}`}><AiIcon ai={a.ai} className="w-3.5 h-3.5" />
             <span className="flex-1 min-w-0"><span className="block text-[13px] text-zinc-900 truncate">{a.name}</span>{needs(ai, a) && <span className="block text-[11px] text-amber-700 truncate">{needs(ai, a)}</span>}</span>{a.id === agent.id && <Check className="w-4 h-4 text-[#7380b6]" />}</button>)}
           {ai.rights.make && <button type="button" role="menuitem" className="w-full h-11 px-2.5 rounded-xl flex items-center gap-3 text-[13px] text-zinc-700 hover:bg-zinc-100" onClick={() => { setMenu(''); onAgents('new'); }}><span className="w-6 h-6 inline-flex items-center justify-center"><Plus className="w-4 h-4" /></span>New agent</button>}
         </div>)}
@@ -209,13 +212,17 @@ export function PromptBar({ refresh, onMore, onAgents, onUse, onStarted }) {
         {high && (
           <button type="button" className={`w-full text-left px-4 min-h-[44px] flex items-center gap-3 text-[13px] border-b ${high.level === 'over' ? 'bg-red-600 border-red-600 text-white' : 'bg-amber-50 border-amber-200 text-amber-900'}`} onClick={onUse} data-testid="use-high">
             <AlertTriangle className="w-[18px] h-[18px] shrink-0" /><span className="flex-1">{high.text}</span><span className="underline shrink-0">Show</span></button>)}
+        {same && (
+          <div className="pl-4 pr-1.5 min-h-[40px] flex items-center gap-2 text-[12.5px] text-zinc-500 border-b border-zinc-100" data-testid="prompt-reply">
+            <span className="flex-1 min-w-0 truncate">You answer in <span className="font-medium text-zinc-800">{talk.title}</span></span>
+            <button type="button" className="h-8 px-3 rounded-full hover:bg-zinc-100 text-zinc-700 font-medium shrink-0" onClick={() => { setWho(agent.id); setFresh(talk.id); input.current?.focus(); }} data-testid="prompt-new">New question</button></div>)}
         <div className="p-1.5 flex items-end gap-1">
           <button type="button" className="h-[42px] pl-2 pr-3 rounded-full bg-zinc-100 hover:bg-zinc-200 text-[13px] font-medium text-zinc-800 inline-flex items-center gap-2 max-w-[34%] shrink-0" onClick={() => setMenu(menu === 'who' ? '' : 'who')} aria-haspopup="menu" aria-expanded={menu === 'who'} title="Who does it?" data-testid="prompt-who">
             <AiIcon ai={agent.ai} className="w-3.5 h-3.5" /><span className="truncate">{agent.name}</span><ChevronDown className="w-3.5 h-3.5 shrink-0 text-zinc-400" /></button>
-          <textarea ref={input} rows={1} className="flex-1 min-w-0 min-h-[42px] px-3 py-[11px] bg-transparent outline-none resize-none text-[14px] leading-5 text-zinc-900 placeholder:text-zinc-400 placeholder:truncate" value={text} onChange={(e) => { setText(e.target.value); if (menu) setMenu(''); }} onKeyDown={keys} onClick={() => !text && setMenu('tips')}
-            maxLength={5000} placeholder={`What should ${agent.name} do?`} aria-label={`What should ${agent.name} do?`} data-testid="prompt-text" />
+          <textarea ref={input} rows={1} className="flex-1 min-w-0 min-h-[42px] px-3 py-[11px] bg-transparent outline-none resize-none text-[14px] leading-5 text-zinc-900 placeholder:text-zinc-400 placeholder:truncate" value={text} onChange={(e) => { setText(e.target.value); if (menu) setMenu(''); }} onKeyDown={keys} onClick={() => !text && !same && setMenu('tips')}
+            maxLength={5000} placeholder={same ? `Answer ${agent.name}` : `What should ${agent.name} do?`} aria-label={same ? `Answer ${agent.name}` : `What should ${agent.name} do?`} data-testid="prompt-text" />
           <button type="button" className={`${small} ${menu === 'tips' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-100'}`} onClick={() => setMenu(menu === 'tips' ? '' : 'tips')} title={`What can ${agent.name} do?`} aria-label="Tips" aria-expanded={menu === 'tips'} data-testid="prompt-tips-open"><Lightbulb className="w-[18px] h-[18px]" /></button>
-          <button type="button" className={`h-10 min-w-[40px] shrink-0 rounded-full inline-flex items-center justify-center gap-1.5 text-[12px] ${priv ? 'px-3 bg-zinc-900 text-white' : 'px-2.5 text-zinc-500 hover:bg-zinc-100'}`} onClick={() => setPriv(!priv)} aria-pressed={priv} title={seen(priv, agent)} aria-label="Private" data-testid="prompt-private">{priv ? <Lock className="w-4 h-4" /> : <Eye className="w-4 h-4" />}<span className="hidden sm:inline">{priv ? 'Private' : 'Colleagues'}</span></button>
+          <button type="button" className={`h-10 min-w-[40px] shrink-0 rounded-full inline-flex items-center justify-center gap-1.5 text-[12px] ${priv ? 'px-3 bg-zinc-900 text-white' : 'px-2.5 text-zinc-500 hover:bg-zinc-100'}`} disabled={!!(same && talk.hidden)} onClick={() => setPriv(!hide)} aria-pressed={priv} title={seen(priv, agent)} aria-label="Private" data-testid="prompt-private">{priv ? <Lock className="w-4 h-4" /> : <Eye className="w-4 h-4" />}<span className="hidden sm:inline">{priv ? 'Private' : 'Colleagues'}</span></button>
           {ai.rights.plan && <button type="button" className={`${small} text-zinc-500 hover:bg-zinc-100 hidden sm:inline-flex`} onClick={() => { onMore({ agent: agent.id, prompt: text.trim(), hide: priv }); setText(''); }} title="Pin or plan it" aria-label="Pin or plan it" data-testid="prompt-pin"><PushPin className="w-[18px] h-[18px]" /></button>}
           <button type="submit" className={`${small} bg-[#7380b6] hover:bg-[#5f6ca3] text-white disabled:opacity-40`} disabled={busy || !written} title="Send" aria-label="Send" data-testid="prompt-send">{busy ? <Loader2 className="w-[18px] h-[18px] animate-spin" /> : <Send className="w-[18px] h-[18px]" />}</button>
         </div>

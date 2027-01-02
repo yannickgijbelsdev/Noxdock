@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { patch, cube6 } from '../core.js';
 import { drawWeather } from '../weather.js';
+import { drawStation, onAir } from '../station.js';
 import { Lab, BENCH, TABLE } from './lab.js';
 const V = THREE.Vector3;
 /** Where they stand, in floor-plan metres. nav.js has the same places as furniture to walk around. */
@@ -73,7 +74,7 @@ export class Gear {
     if ((this.mapT = (this.mapT || 0) - dt) < 0) {
       const near = seen(FLEET.x, 1.45, -FLEET.y, 9);
       this.mapT = near ? 1 : 5;
-      drawWeather(this.map.c);
+      (onAir(this.clock) ? drawStation : drawWeather)(this.map.c);
       this.map.t.needsUpdate = true;
     }
     if ((this.labT = (this.labT || 0) - dt) < 0 && (seen(BENCH.x, 1.3, -BENCH.y, 8) || seen(TABLE.x, 1.1, -TABLE.y, 8))) {

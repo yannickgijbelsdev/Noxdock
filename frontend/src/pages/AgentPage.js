@@ -15,7 +15,7 @@ import BrandMark from '../components/BrandMark';
 /* The Noxdock agent: runs (with approvals), and for admins the switch, the Claude API key and the connectors. */
 export const RUN_STATUS = {
   queued: ['Queued', 'zinc'], running: ['Running', 'blue'], waiting_approval: ['Waiting for you', 'amber'],
-  done: ['Done', 'green'], failed: ['Failed', 'red'], stopped: ['Stopped', 'zinc'],
+  done: ['Done', 'green'], failed: ['Not done', 'red'], stopped: ['Stopped', 'zinc'],
 };
 const POLICY = [['off', 'Off'], ['ask', 'Ask'], ['auto', 'Auto']];
 

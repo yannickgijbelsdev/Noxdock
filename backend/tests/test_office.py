@@ -639,6 +639,95 @@ def test_sonos(monkeypatch):
     assert c.post("/api/sonos/play", json={"group": "G:1", "station": "grk"}).status_code == 200
     assert sent[-1][1] == "/playbackSessions/s1/playbackSession/loadStreamUrl" and sent[-1][2]["streamUrl"] == S.STATIONS["grk"][1] and "refresh_token" in sent
     assert c.get("/api/sonos/groups").json()["groups"][0]["station"] == "grk"
+    n = len(sent)
+    assert c.get("/api/sonos/playing").json() == c.get("/api/sonos/playing").json() == {"station": {"id": "grk", "name": "GRK"}} and len(sent) == n + 2      # asked once
     assert c.post("/api/sonos/volume", json={"group": "G:1", "volume": 101}).status_code == 422
     assert c.post("/api/sonos/stop", json={"group": "G:1"}).status_code == 200 and sent[-1][1].endswith("/playback/pause")
     assert c.delete("/api/sonos").status_code == 200 and not c.get("/api/sonos").json()["has_key"]
+
+
+def test_not_done_says_why_and_you_can_answer(monkeypatch):
+    import ai
+    c = setup_owner()
+    mia = colleague(c)
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    got, say = [], ["I have no tools for VDC.\n\nNOT_DONE: vdc"]
+
+    async def ask(s, system, offer, messages):
+        got.append((system, [(m["role"], m["content"]) for m in messages]))
+        return {"content": [{"type": "text", "text": say[0]}], "usage": {}}
+    monkeypatch.setattr(ai, "ask", ask)
+
+    def give(who, **b):
+        r = who.post("/api/ai/work", json=b)
+        return r.json()["run_id"] if r.status_code == 200 else r.status_code
+
+    def mine(who):
+        return who.get("/api/agent/mine").json()["runs"]
+    a = give(c, prompt="Is the backup of GRK made?")
+    r = mine(c)[0]
+    assert (r["status"], r["summary"], r["fix"]) == ("failed", "I have no tools for VDC.", "link") and r["why"] == "Koodh VDC isn't linked to the agents yet."
+    assert "NOT available" in got[0][0] and "NOT_DONE" not in c.get(f"/api/agent/runs/{a}").text
+    give(mia, prompt="Is the backup of GRK made?")
+    assert "The Manager can do that" in mine(mia)[0]["why"]
+    say[0] = "Which GRK?\n**NOT_DONE: answer**"
+    b = give(c, prompt="GRK is a customer", reply_to=a, private=True)
+    r = mine(c)
+    assert [x["id"] for x in r] == [b] and r[0]["fix"] == "answer" and r[0]["summary"] == "Which GRK?"       # the old one is in the conversation now
+    assert got[-1][1][:2] == [("user", "Is the backup of GRK made?"), ("assistant", "I have no tools for VDC.")] and "GRK is a customer" in got[-1][1][2][1]
+    say[0] = "Yes, at 14:50."
+    d = give(c, prompt="The radio station", reply_to=b)
+    r = mine(c)[0]
+    assert r["status"] == "done" and r["why"] == "" and len(r["talk"]) == 2 and r["hidden"]       # private stays private
+    assert len(got[-1][1]) == 5
+    assert give(mia, prompt="And now?", reply_to=d) == 409 and give(mia, prompt="And now?", reply_to=a) == 409
+    c.put(f"/api/ai/work/{r['task_id']}/private", json={"private": False})
+    assert "talk" not in mia.get(f"/api/agent/runs/{d}").json() and "talk" in c.get(f"/api/agent/runs/{d}").json()
+
+
+def test_song_of_each_station(monkeypatch):
+    import radio as X
+    c = setup_owner()
+    ms = int(core.now().timestamp() * 1000)
+    track = ["SUPERHEROES", "THE SCRIPT", ms]
+    asked = []
+
+    class R:
+        def __init__(self, d=None, text="", content=b"", kind=""):
+            self.d, self.text, self.content, self.headers = d, text, content, {"content-type": kind}
+
+        def json(self):
+            return self.d
+
+    async def get(url, **params):
+        asked.append(url)
+        if "qmusic" in url:
+            return R({"played_tracks": [{"played_at": core.iso(), "duration": 200, "title": "In The Shadows", "artist": {"name": "The Rasmus"}}]})
+        if "triton" in url:
+            p = "".join(f'<property name="{k}"><![CDATA[{v}]]></property>' for k, v in zip(("cue_title", "track_artist_name", "cue_time_start"), track))
+            return R(text=f"<nowplaying-info-list><nowplaying-info>{p}</nowplaying-info></nowplaying-info-list>")
+        if "itunes" in url:
+            return R({"results": [{"artistName": "Tribute Band", "trackName": "Superheroes"}, {"artistName": "The Script", "trackName": "Superheroes", "artworkUrl100": "https://is1-ssl.mzstatic.com/a/100x100bb.jpg"}]})
+        if "mzstatic" in url:
+            return R(content=b"JPG", kind="image/jpeg")
+        return R({"song_title": "The Weeknd - In Your Eyes", "is_stale": False})
+    monkeypatch.setattr(X, "_get", get)
+
+    def song(k):
+        X._kept.clear()
+        return c.get(f"/api/sonos/song/{k}").json()["song"]
+    assert song("538") == {"artist": "The Script", "title": "Superheroes", "cover": "data:image/jpeg;base64,SlBH"}
+    assert song("grk") == {"artist": "The Weeknd", "title": "In Your Eyes", "cover": None}
+    assert song("qmusic-be")["title"] == song("qmusic-nl")["title"] == "In The Shadows"
+    track[:] = ["AD INSERT", "PUB", ms]
+    assert song("topradio") is None
+    track[:] = ["Old", "Song", ms - 3_600_000]
+    assert song("topradio") is None
+    n = len(asked)
+    assert c.get("/api/sonos/song/topradio").json()["song"] is None and len(asked) == n         # kept for a moment
+    assert c.get("/api/sonos/song/nope").status_code == 404
+
+    async def down(url, **params):
+        raise X.httpx.ConnectError("no")
+    monkeypatch.setattr(X, "_get", down)
+    assert song("grk") is None

@@ -30,6 +30,7 @@ The page runs sandboxed (see `backend/office.py`). Don't serve it from `frontend
 - `index.html`: opening with the whole Noxdock logo and the name of who comes in.
 - `js/orders.js`: new. Coffee and food, and a break downstairs while the work goes on.
 - `js/traffic.js`: new. Cars, vans, buses, cyclists, people on the pavement and traffic lights.
-- `js/fun/things.js`: Sonos speakers instead of a record player. The music itself plays in Noxdock (`components/OfficeSonos.js`), never in this frame.
+- `js/fun/things.js`: Sonos speakers instead of a record player. The music itself plays in Noxdock (`components/OfficeSonos.js`), never in this frame. While it plays, `playing()` shows the station and waves of sound at the speakers.
+- `js/station.js`: new. The screen with the weather takes turns with the station that plays and its song (`backend/radio.py`). `brand/radio-*.png` are the logos of the stations.
 - `js/core.js` (`vein`, `veins`): leaves with ribs and their own shade of green. `js/room.js`: the earth in the pot on the kitchen island fits.
 - `js/ground.js`: sofas, coffee machine, cups and cakes downstairs made anew.

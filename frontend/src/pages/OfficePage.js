@@ -57,6 +57,7 @@ export default function OfficePage() {
   const [open, setOpen] = useState(null);           // { kind: 'agent' | 'flow', id }
   const [edges, setEdges] = useState(room);
   const [now, setNow] = useState({ view: '', walk: false, sound: false, ready: false });     // what the office shows
+  const [talk, setTalk] = useState(null);             // the answer that is open above the prompt
   const [menu, setMenu] = useState('');               // '', 'go', 'look'
   const [work, setWork] = useState(null);             // { agent, prompt }
   const [team, setTeam] = useState(null);             // 'list' | 'new' | 'connect'
@@ -90,10 +91,23 @@ export default function OfficePage() {
   useEffect(() => { tellSky(sky); }, [sky, tellSky]);
   const quiet = useRef(radio.stop);
   quiet.current = radio.stop;
-  const plays = radio.state === 'playing' ? radio.on.name : '';
-  const playsNow = useRef('');
+  const [real, setReal] = useState(null);             // the station on the real speakers
+  const hearReal = useCallback(() => { if (!document.hidden) api.get('/sonos/playing').then(({ data }) => setReal((w) => (w?.id === data.station?.id ? w : data.station))).catch(() => {}); }, []);
+  useEffect(() => { hearReal(); const t = setInterval(hearReal, 30000); return () => clearInterval(t); }, [hearReal]);
+  const here = radio.state === 'playing' ? radio.on : null;
+  const on = here || real;
+  const [song, setSong] = useState(null);             // { of, artist, title, cover }, for the screen in the office
+  useEffect(() => {
+    if (!on?.id) return undefined;
+    const f = () => !document.hidden && api.get(`/sonos/song/${on.id}`).then(({ data }) => setSong(data.song && { of: on.id, ...data.song })).catch(() => {});
+    f();
+    const t = setInterval(f, 15000);
+    return () => clearInterval(t);
+  }, [on?.id]);
+  const plays = JSON.stringify(on ? { name: on.name, id: on.id, here: !!here, song: song?.of === on.id ? song : null } : { name: '' });
+  const playsNow = useRef('{}');
   playsNow.current = plays;
-  useEffect(() => { tell({ t: 'radio', name: plays }); }, [plays, tell]);
+  useEffect(() => { tell({ t: 'radio', ...JSON.parse(plays) }); }, [plays, tell]);
   useEffect(() => {
     const f = () => !document.hidden && api.get('/office/sky').then(({ data }) => setSky(data)).catch(() => {});
     f();
@@ -106,7 +120,7 @@ export default function OfficePage() {
     const hear = (e) => {
       if (!frame.current || e.source !== frame.current.contentWindow || e.data?.noxdock !== 'office') return;
       const m = e.data;
-      if (m.t === 'ready') { ready.current = true; tell({ t: 'edges', edges: room() }); tellSky(skyNow.current); tell({ t: 'radio', name: playsNow.current }); look(); }
+      if (m.t === 'ready') { ready.current = true; tell({ t: 'edges', edges: room() }); tellSky(skyNow.current); tell({ t: 'radio', ...JSON.parse(playsNow.current) }); look(); }
       if (m.t === 'work' && mayWork && isId(m.agent)) setWork({ agent: m.agent });
       if (m.t === 'place') setMoving(true);
       if (m.t === 'sonos') setSpeakers(true);
@@ -168,8 +182,8 @@ export default function OfficePage() {
         {menu && <div className="absolute inset-0" onClick={() => setMenu('')} />}
         {now.ready && (
           <div className="absolute flex flex-col items-center gap-2 pointer-events-none" style={{ left: edges.left + 12, right: edges.right + 12, bottom: edges.bottom - PROMPT + 14 }}>
-            {mayWork && <Results refresh={started} onOpen={(id) => setOpen({ kind: 'agent', id })} onConnect={() => setTeam('connect')} onUse={() => setUse(true)} />}
-            {mayWork && <PromptBar refresh={`${!!work}${!!team}${use}`} onMore={(w) => setWork(w)} onAgents={setTeam} onUse={() => setUse(true)} onStarted={() => { look(); setStarted((n) => n + 1); }} />}
+            {mayWork && <Results refresh={started} manager={!!staff?.manager} onTalk={setTalk} onOpen={(id) => setOpen({ kind: 'agent', id })} onConnect={() => setTeam('connect')} onUse={() => setUse(true)} />}
+            {mayWork && <PromptBar talk={talk} refresh={`${!!work}${!!team}${use}`} onMore={(w) => setWork(w)} onAgents={setTeam} onUse={() => setUse(true)} onStarted={() => { look(); setStarted((n) => n + 1); }} />}
             <nav className="relative pointer-events-auto h-[58px] px-1.5 rounded-full bg-white clara-soft shadow-[0_18px_50px_rgba(16,24,40,0.2)] flex items-center gap-1" aria-label="Office" data-testid="office-bar">
               {mayWork && <Tool icon={Users} label="Agents" onClick={() => setTeam('list')} />}
               {mayWork && <Tool icon={History} label="History" onClick={() => setHistory(true)} waits={waits.runs} />}
@@ -206,7 +220,7 @@ export default function OfficePage() {
       {mayFlows && <FlowsDialog open={!!flowPath} id={flowPath?.[1]} />}
       <AgentsDialog open={!!team} start={team} onClose={() => setTeam(null)} onWork={(id) => { setTeam(null); setWork({ agent: id || null }); }} />
       <UseDialog open={use} onClose={() => setUse(false)} />
-      <SonosDialog open={speakers} onClose={() => setSpeakers(false)} radio={radio} />
+      <SonosDialog open={speakers} onClose={() => setSpeakers(false)} radio={radio} onChange={hearReal} />
       <RunsDialog open={history} onClose={() => setHistory(false)} onRun={(id) => { setHistory(false); setOpen({ kind: 'agent', id }); }} />
       <RunView runId={open?.kind === 'agent' ? open.id : null} onClose={() => setOpen(null)} />
     </div>

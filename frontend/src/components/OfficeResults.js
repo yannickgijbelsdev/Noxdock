@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import Answer from './Answer';
 import BrandMark from './BrandMark';
@@ -6,9 +6,10 @@ import { primary, softBtn } from './bits';
 import { money, onDay } from './OfficeWork';
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
-import { AlertTriangle, Check, ChevronDown, Copy, Loader2, X } from '../lib/icons';
+import { AlertTriangle, Check, ChevronDown, Copy, Loader2, Plug, X } from '../lib/icons';
 
 /* Above the prompt: what you gave the agents, how far they are, and what came out of it. It stays until you put it away (GET /agent/mine). */
+const asks = (r) => r.status === 'failed' && r.fix === 'answer';
 const busy = (r) => ['queued', 'running', 'waiting_approval'].includes(r.status);
 /* An estimate: it gets slower the longer it takes, and never reaches the end before the answer is there. */
 const part = (t, usual) => 0.95 * (1 - Math.exp((-1.9 * t) / usual));
@@ -51,7 +52,23 @@ function Busy({ r, price, onOpen, reload }) {
   );
 }
 
-export default function Results({ refresh, onOpen, onConnect, onUse }) {
+/* The conversation: what was said before, your question, and then the answer. Opens at your last question. */
+function Talk({ r }) {
+  const box = useRef(null), last = useRef(null);
+  const talk = r.talk || [];
+  useEffect(() => { if (talk.length && box.current) box.current.scrollTop = last.current.offsetTop - box.current.offsetTop; }, [r.id, r.status, talk.length]);
+  const Q = ({ children, ...p }) => <p className="w-fit max-w-[85%] ml-auto my-2.5 px-3.5 py-2 rounded-2xl bg-[#7380b6]/10 text-zinc-900 whitespace-pre-wrap break-words" {...p}>{children}</p>;
+  return (
+    <div ref={box} className="px-4 pb-3 overflow-y-auto max-h-[min(38vh,400px)] text-[14px] leading-relaxed text-zinc-800" tabIndex={0} data-testid="result-text">
+      {talk.map((x, i) => <div key={i} data-testid="result-before"><Q>{x.q}</Q><Answer text={x.a} /></div>)}
+      <div ref={last}>{(talk.length > 0 || (r.prompt || '').length > 60) && <Q>{r.prompt}</Q>}</div>
+      {!busy(r) && <>
+        {r.why && <p className={`mb-2.5 flex gap-2 font-medium ${r.fix === 'answer' ? 'text-amber-700' : 'text-red-600'}`} data-testid="result-why"><AlertTriangle className="w-[18px] h-[18px] mt-[2px] shrink-0" />{r.why}</p>}
+        <div className={r.status === 'failed' && !r.why ? 'text-red-600' : ''}><Answer text={r.summary} /></div></>}
+    </div>);
+}
+
+export default function Results({ refresh, manager, onOpen, onConnect, onUse, onTalk }) {
   const [runs, setRuns] = useState([]);
   const [credit, setCredit] = useState({});
   const [open, setOpen] = useState(null);       // null: the newest one
@@ -61,8 +78,10 @@ export default function Results({ refresh, onOpen, onConnect, onUse }) {
   useLive(useCallback((m) => { if (['agent.run', 'agent.approval', 'agent.finished'].includes(m.t)) load(); }, [load]));
   const some = runs.some(busy);
   useEffect(() => { const i = setInterval(() => !document.hidden && load(), some ? 4000 : 30000); return () => clearInterval(i); }, [some, load]);      // also when the live line is away
-  if (!runs.length) return null;
   const now = open === '' ? null : runs.find((r) => r.id === open) || runs[0];
+  const talk = now && !busy(now) ? now : null;       // the one you answer when you type below
+  useEffect(() => { onTalk(talk && { id: talk.id, title: talk.task_title, agent: talk.agent_id || 'agent', hidden: talk.hidden }); }, [talk?.id, talk?.hidden, onTalk]);      // eslint-disable-line react-hooks/exhaustive-deps
+  if (!runs.length) return null;
   const away = (r) => { setRuns((l) => l.filter((x) => x.id !== r.id)); return api.post(`/agent/runs/${r.id}/seen`).catch(() => {}); };
   const again = async (r) => { setTrying(true); try { await api.post(`/tasks/${r.task_id}/run`); await away(r); setOpen(null); await load(); } catch (e) { toast.error(errText(e)); } finally { setTrying(false); } };
   const copy = (r) => navigator.clipboard.writeText(r.summary || '').then(() => toast.success('Copied')).catch(() => toast.error('Copying isn’t allowed here'));
@@ -76,21 +95,23 @@ export default function Results({ refresh, onOpen, onConnect, onUse }) {
               <button type="button" className="flex-1 min-w-0 min-h-[52px] pl-4 pr-2 flex items-center gap-3 text-left" onClick={() => setOpen(on ? '' : r.id)} aria-expanded={on}>
                 <span className="w-6 h-6 rounded-full bg-white ring-1 ring-zinc-200 inline-flex items-center justify-center shrink-0"><BrandMark brand={r.ai} className="w-3.5 h-3.5" /></span>
                 <span className="flex-1 min-w-0 text-[13.5px] font-medium text-zinc-900 truncate">{r.task_title}</span>
-                <span className={`shrink-0 inline-flex items-center gap-1.5 text-[12.5px] ${r.status === 'failed' ? 'text-red-600' : r.status === 'waiting_approval' ? 'text-amber-700' : 'text-zinc-500'}`}>
+                <span className={`shrink-0 inline-flex items-center gap-1.5 text-[12.5px] ${asks(r) ? 'text-amber-700' : r.status === 'failed' ? 'text-red-600' : r.status === 'waiting_approval' ? 'text-amber-700' : 'text-zinc-500'}`}>
                   {r.status === 'done' ? <Check className="w-4 h-4 text-emerald-600" /> : r.status === 'failed' ? <AlertTriangle className="w-4 h-4" /> : !bad && r.status !== 'waiting_approval' ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  {{ done: 'Ready', failed: 'Not done', stopped: 'Stopped', waiting_approval: 'Waits for your OK' }[r.status] || 'At work'}{!busy(r) && <span className="hidden sm:inline text-zinc-400">{ago(r.ended_at)}</span>}</span>
+                  {asks(r) ? 'Needs your answer' : { done: 'Ready', failed: 'Not done', stopped: 'Stopped', waiting_approval: 'Waits for your OK' }[r.status] || 'At work'}{!busy(r) && <span className="hidden sm:inline text-zinc-400">{ago(r.ended_at)}</span>}</span>
                 <ChevronDown className={`w-4 h-4 shrink-0 text-zinc-400 transition-transform ${on ? '' : '-rotate-90'}`} />
               </button>
               {!busy(r) && <button type="button" className="w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" onClick={() => away(r)} title="Put away (it stays in History)" aria-label="Put away" data-testid="result-away"><X className="w-4 h-4" /></button>}
             </div>
+            {on && busy(r) && r.talk?.length > 0 && <Talk r={r} />}
             {on && busy(r) && <Busy r={r} price={<Price r={r} c={credit[r.ai]} onUse={onUse} />} onOpen={onOpen} reload={load} />}
             {on && !busy(r) && (<>
-              <div className={`px-4 pb-3 overflow-y-auto max-h-[min(38vh,400px)] text-[14px] leading-relaxed ${r.status === 'failed' ? 'text-red-600' : 'text-zinc-800'}`} tabIndex={0} data-testid="result-text"><Answer text={r.summary} /></div>
+              <Talk r={r} />
               <div className="px-4 pb-2"><Price r={r} c={credit[r.ai]} onUse={onUse} /></div>
               <div className="px-3 pb-3 flex flex-wrap items-center gap-2">
                 {bad && r.fix === 'key' && <button type="button" className={primary} onClick={onConnect}>Open the agents</button>}
                 {bad && r.fix === 'credit' && <button type="button" className={primary} onClick={onUse}>Show the credit</button>}
-                {bad && <button type="button" className={r.fix ? softBtn : primary} disabled={trying} onClick={() => again(r)} data-testid="result-again">{trying && <Loader2 className="w-4 h-4 animate-spin" />}Try again</button>}
+                {bad && r.fix === 'link' && manager && <button type="button" className={primary} onClick={onConnect} data-testid="result-link"><Plug className="w-4 h-4" />Link it under Agents</button>}
+                {bad && !asks(r) && <button type="button" className={r.fix ? softBtn : primary} disabled={trying} onClick={() => again(r)} data-testid="result-again">{trying && <Loader2 className="w-4 h-4 animate-spin" />}Try again</button>}
                 {!bad && <button type="button" className={softBtn} onClick={() => copy(r)} data-testid="result-copy"><Copy className="w-4 h-4" />Copy</button>}
                 <button type="button" className={softBtn} onClick={() => onOpen(r.id)} data-testid="result-steps">What it did</button>
               </div></>)}

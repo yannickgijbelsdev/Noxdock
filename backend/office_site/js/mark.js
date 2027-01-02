@@ -21,6 +21,17 @@ const tinted = (im, color) => {
   return c;
 };
 const LOGO = { n, black, white, nwhite: tinted(n, '#fff') };
+/** The logo of a radio station, fetched when it is needed. Gives null until it's there. */
+const radio = {};
+export function station(id) {
+  const f = { topradio: 'radio-topradio', grk: 'radio-grk', 538: 'radio-538', 'qmusic-be': 'radio-qmusic', 'qmusic-nl': 'radio-qmusic' }[id];
+  if (!f) return null;
+  if (!(f in radio)) {
+    radio[f] = null;
+    load(f).then((im) => (radio[f] = im));
+  }
+  return radio[f];
+}
 /** Draws it as high as h, from its top left, or around x with mid. Returns how wide it is. */
 export function logo(c, which, x, y, h, mid = false) {
   const im = LOGO[which];

@@ -311,7 +311,7 @@ export class FunUI {
       line = this.robotLine(id) || {
         tennis: t?.full ? `${t.names[0]} ${t.score[0]} : ${t.score[1]} ${t.names[1]}` : 'Nobody is playing.',
         arcade: top ? `Best today: ${top.n}, ${top.s} points.` : 'Catch the beans, let the bugs fall.',
-        music: window.noxdock?.radio() ? `${window.noxdock.radio()} is playing, only for you.` : 'Nothing is playing.',
+        music: window.noxdock?.radio() ? `${window.noxdock.radio()} is playing${window.noxdock.station().here ? ', only for you' : ' on the speakers'}.` : 'Nothing is playing.',
       }[id],
       acts = {
         coffee: [
@@ -336,7 +336,7 @@ export class FunUI {
         ],
         music: [
           ['Choose a station', () => window.noxdock?.sonos()],
-          ...(window.noxdock?.radio() ? [['Stop', () => window.noxdock.silence()]] : []),
+          ...(window.noxdock?.radio() && window.noxdock.station().here ? [['Stop', () => window.noxdock.silence()]] : []),
         ],
       }[id];
     this.card(this.label(id), line, (this.page.you()?.on && this.page.you().acts(id)) || acts, x, y);

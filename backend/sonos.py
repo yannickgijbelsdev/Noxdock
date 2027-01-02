@@ -7,6 +7,7 @@
 * The speaker then fetches the stream from the station itself. Only stations of this list can be sent, never an address from outside.
 """
 import asyncio
+import time
 from datetime import timedelta
 from typing import Optional
 from urllib.parse import quote, urlencode
@@ -171,6 +172,37 @@ async def groups(request: Request):
     return {"groups": L}
 
 
+_now: dict = {"at": 0.0, "station": None}
+
+
+@router.get("/playing")
+async def playing(request: Request):
+    """Which of our stations the real speakers play, for the office. Everybody who has the office open asks this: Sonos hears it twice a minute at most."""
+    await _me(request)
+    s = await _kept()
+    if not s.get("refresh"):
+        return {"station": None}
+    if time.monotonic() - _now["at"] > 30 or not _now["at"]:
+        _now["at"] = time.monotonic()
+        try:
+            on = s.get("on") or {}
+            _now["station"] = next((on[_key(g["id"])] for g in await _groups() if g["playing"] and on.get(_key(g["id"])) in STATIONS), None)
+        except HTTPException:
+            _now["station"] = None
+    k = _now["station"]
+    return {"station": {"id": k, "name": STATIONS[k][0]} if k else None}
+
+
+@router.get("/song/{station}")
+async def song(station: str, request: Request):
+    """What a station plays now, for the screen in the office."""
+    await _me(request)
+    if station not in STATIONS:
+        raise HTTPException(404, "Unknown station")
+    import radio
+    return {"song": await radio.song(station)}
+
+
 def _key(group: str) -> str:
     return group.replace(".", "_").replace("$", "_")[:200]
 
@@ -201,6 +233,7 @@ async def play(body: PlayIn, request: Request):
     await call("POST", f"/playbackSessions/{quote(str(s.get('sessionId')), safe='')}/playbackSession/loadStreamUrl",
                {"streamUrl": url, "playOnCompletion": True, "stationMetadata": {"name": name}, "itemId": body.station})
     await _keep(**{f"on.{_key(g['id'])}": body.station})
+    _now["at"] = 0.0
     await C.audit(me, "sonos.play", g["name"], station=name)
     return {"ok": True, "name": g["name"]}
 
@@ -210,6 +243,7 @@ async def stop(body: GroupIn, request: Request):
     me = await _me(request)
     g = await _ours(body.group)
     await call("POST", f"/groups/{quote(g['id'], safe='')}/playback/pause", {})
+    _now["at"] = 0.0
     await C.audit(me, "sonos.stop", g["name"])
     return {"ok": True}
 

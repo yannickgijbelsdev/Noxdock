@@ -2,6 +2,7 @@
 // All shapes and pictures are made here. They take their light from the probes, like people do, so nothing has to be baked again.
 import * as THREE from 'three';
 import { patch, cube6, U } from '../core.js';
+import { station } from '../mark.js';
 const R = Math.random,
   V = THREE.Vector3;
 export const TABLE = { x: 12.8, z: -7.65, l: 1.9, w: 1.05, h: 0.76, net: 0.13 };
@@ -454,6 +455,73 @@ export class Things {
     this.fuse(g);
     this.shade(g, 1.95, 0.7, 0.6);
     this.pick('music', HIFI.x, 0.55, HIFI.z, 1.75, 1.0, 0.45);
+    // while music plays: a card with the station above the speakers, and waves of sound out of each of them
+    const flat = (map, x, h, w, t) => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, toneMapped: false, opacity: 0 }));
+      s.position.set(x, h, 0.1);
+      s.scale.set(w, t, 1);
+      s.visible = false;
+      g.add(s);
+      return s;
+    };
+    const wave = canvas(128, 128, (c) => {
+      c.strokeStyle = '#fff';
+      c.lineWidth = 6;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.arc(64, 64, 58, -0.5, 0.5); // left and right, so that the cabinet doesn't cut them
+      c.stroke();
+      c.beginPath();
+      c.arc(64, 64, 58, Math.PI - 0.5, Math.PI + 0.5);
+      c.stroke();
+    });
+    this.waves = [-0.62, 0, 0.62].flatMap((x) => [0, 1, 2].map((i) => Object.assign(flat(wave, x, y + 0.11, 0.1, 0.1), { userData: { at: i / 3 + Math.abs(x) * 0.25 } })));
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 176;
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    this.card = { c: c.getContext('2d'), t, s: flat(t, 0, y + 0.52, 0.8, 0.275), on: 0, next: 0, name: '', id: '' };
+    this.card.s.renderOrder = 3;
+  }
+  /** The speakers show that there is music, and which station. */
+  playing(dt, clock) {
+    const k = this.card,
+      name = window.noxdock?.radio() || '';
+    if (name) (k.name = name), (k.id = window.noxdock.station().id);
+    k.on = Math.max(0, Math.min(1, k.on + (name ? dt : -dt) * 2.5));
+    k.s.visible = k.on > 0;
+    for (const w of this.waves) {
+      w.visible = k.on > 0;
+      if (!w.visible) continue;
+      const u = (clock * 0.55 + w.userData.at) % 1;
+      w.scale.setScalar(0.14 + u * 0.42);
+      w.material.opacity = k.on * 0.75 * Math.sin(Math.PI * Math.min(1, u * 1.15)) ** 1.5;
+    }
+    if (!k.s.visible) return;
+    k.s.material.opacity = k.on;
+    if (clock < k.next && clock > k.next - 1) return;
+    k.next = clock + 0.09;
+    const c = k.c,
+      im = station(k.id);
+    c.clearRect(0, 0, 512, 176);
+    c.fillStyle = '#fff';
+    c.beginPath();
+    c.roundRect(4, 4, 504, 168, 44);
+    c.fill();
+    if (im) c.drawImage(im, 22, 22, 132, 132);
+    c.fillStyle = '#18181b';
+    c.font = `600 ${k.name.length > 9 ? 34 : 44}px Outfit, system-ui, sans-serif`;
+    const two = k.name.length > 9 && k.name.includes(' ') ? k.name.split(' ') : [k.name];
+    two.forEach((v, i) => c.fillText(v, 172, two.length > 1 ? 80 + i * 40 : 103));
+    c.fillStyle = '#7380b6';
+    for (let i = 0; i < 5; i++) {
+      const h = 18 + 74 * Math.abs(Math.sin(clock * (3.1 + i * 0.83) + i * 1.9) * Math.cos(clock * 1.7 + i));
+      c.beginPath();
+      c.roundRect(394 + i * 20, 88 - h / 2, 11, h, 5.5);
+      c.fill();
+    }
+    k.t.needsUpdate = true;
   }
 
   ball() {

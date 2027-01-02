@@ -105,7 +105,8 @@ def _why(r: httpx.Response) -> str:
 
 async def ask(s: dict, system: str, tools: list, messages: list) -> dict:
     if s.get("ai") == "copilot":          # one question, one answer: no tools, and its answer never leads to another step
-        return await P.ask(s["staff_id"], system, messages[0]["content"])
+        before = "\n\n".join(f"{'Me' if m['role'] == 'user' else 'You'}: {m['content']}" for m in messages[:-1])
+        return await P.ask(s["staff_id"], system, (f"What we said before:\n{before}\n\nNow: " if before else "") + messages[-1]["content"])
     if s.get("ai") == "openai":
         return await openai(s, system, tools, messages)
     from agent import claude
@@ -298,6 +299,7 @@ class WorkIn(BaseModel):
     time: Optional[str] = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     weekday: Optional[int] = Field(None, ge=0, le=6)
     private: bool = False         # colleagues see the prompt and the answer, unless you say it's private
+    reply_to: Optional[str] = Field(None, max_length=40)      # a run of yours: the same agent goes on with that conversation
 
 
 @router.post("/work")
@@ -311,6 +313,12 @@ async def give_work(body: WorkIn, request: Request):
     prompt = body.prompt.strip()
     if len(prompt) < 2:
         raise HTTPException(400, "Write what has to be done")
+    old = None
+    if body.reply_to:
+        old = await C.db().agent_runs.find_one({"id": body.reply_to, "staff_id": staff["id"]}, {"_id": 0, "id": 1, "agent_id": 1, "status": 1, "hidden": 1})
+        if not old or old["status"] in A.ACTIVE:
+            raise HTTPException(409, "You can answer when the agent is ready")
+        body.agent_id, body.private = old.get("agent_id") or CHIEF, body.private or bool(old.get("hidden"))      # private stays private
     who = await get_agent(body.agent_id)
     R.check(staff, ai=who["ai"], plan=body.when != "once")
     now = body.when == "once" or (body.when == "pinned" and body.start)
@@ -318,7 +326,7 @@ async def give_work(body: WorkIn, request: Request):
         await A.ready(who, staff["id"])            # before the task exists: nothing is left behind when it can't start
     first = prompt.split("\n")[0].strip()
     ag = {"enabled": True, "agent_id": who["id"], "connector_ids": [], "schedule": "none" if body.when == "once" else body.when, "time": body.time,
-          "weekday": body.weekday, "set_by": staff["name"], "as_id": staff["id"], "set_at": C.iso(), "hidden": body.private}
+          "weekday": body.weekday, "set_by": staff["name"], "as_id": staff["id"], "set_at": C.iso(), "hidden": body.private, **({"reply_to": old["id"]} if old else {})}
     ag["next_run_at"] = A.next_run(ag, None)
     task = {"id": C.new_id(), "title": first if len(first) <= 80 else first[:79] + "…", "notes": prompt if prompt != first or len(first) > 80 else "", "status": "todo",
             "assignee_id": staff["id"], "assignee_name": staff["name"], "category_id": None, "category_name": None, "category_color": None, "due_at": None,
@@ -327,6 +335,8 @@ async def give_work(body: WorkIn, request: Request):
     await C.db().tasks.insert_one(dict(task))
     await C.audit(staff, "ai.work", "Private work" if body.private else task["title"], agent=who["name"], when=body.when)
     run = await A.start_run(task["id"], staff["name"], staff) if now else None
+    if old:
+        await C.db().agent_runs.update_one({"id": old["id"]}, {"$set": {"seen": True}})      # it's in the conversation of the new one
     return {"task_id": task["id"], "run_id": run["id"] if run else None}
 
 

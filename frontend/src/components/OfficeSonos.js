@@ -9,7 +9,7 @@ import { Loader2, Play, Screencast, SpeakerHifi, Stop, Volume2 } from '../lib/ic
 /* The Sonos speakers in the office: choose a station to hear it here, or send it to Koodh's real speakers (backend/sonos.py).
    Nothing ever starts by itself: a station plays after a click, only in this browser, and stops when you leave the office. */
 const KEEP = 'noxdock:radio-volume';
-const LOOK = { topradio: ['TOP', '#d5202c'], grk: ['GRK', '#1f4e9c'], 538: ['538', '#5b2d90'], 'qmusic-be': ['Q', '#c8102e'], 'qmusic-nl': ['Q', '#c8102e'] };
+const LOGO = { topradio: 'topradio', grk: 'grk', 538: '538', 'qmusic-be': 'qmusic', 'qmusic-nl': 'qmusic' };      // public/brand/radio-….png, also in the 3D office
 const box = 'bg-white border-0 clara-soft text-zinc-900 max-w-lg rounded-[28px] p-6 max-h-[calc(100vh-140px)] overflow-y-auto';
 const round = 'w-11 h-11 rounded-full inline-flex items-center justify-center shrink-0 disabled:opacity-50';
 
@@ -35,9 +35,9 @@ export function useRadio() {
   return { on, state, volume, play, stop, setVolume };
 }
 
-const Badge = ({ id }) => { const [t, c] = LOOK[id] || ['♪', '#7380b6']; return <span className="w-10 h-10 rounded-2xl inline-flex items-center justify-center text-white font-display font-bold text-[13px] shrink-0" style={{ background: c }} aria-hidden="true">{t}</span>; };
+const Badge = ({ id }) => <img src={`/brand/radio-${LOGO[id]}.png`} alt="" className="w-12 h-12 rounded-2xl shrink-0 ring-1 ring-zinc-200" style={{ background: '#fff' }} />;
 
-export default function SonosDialog({ open, onClose, radio }) {
+export default function SonosDialog({ open, onClose, radio, onChange }) {
   const confirm = useConfirm();
   const [d, setD] = useState(null);
   const [groups, setGroups] = useState(null);      // null: not asked yet
@@ -52,7 +52,7 @@ export default function SonosDialog({ open, onClose, radio }) {
   const seen = useRef(null);
   useEffect(() => { if (link) seen.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [link]);
   const run = async (what, f, ok) => { setBusy(what); try { await f(); if (ok) toast.success(ok); return true; } catch (e) { toast.error(errText(e)); return false; } finally { setBusy(''); } };
-  const to = async (s, g) => { if (await run(`send-${g.id}`, () => api.post('/sonos/play', { group: g.id, station: s.id }), `${s.name} plays on ${g.name}`)) { setSend(null); setTimeout(look, 1500); } };
+  const to = async (s, g) => { if (await run(`send-${g.id}`, () => api.post('/sonos/play', { group: g.id, station: s.id }), `${s.name} plays on ${g.name}`)) { setSend(null); setTimeout(() => { look(); onChange(); }, 1500); } };
   const cast = (s) => {
     if (!d.linked) { setLink(true); setSend(null); return; }
     if (groups?.length === 1) to(s, groups[0]); else { setSend(send?.id === s.id ? null : s); look(); }
@@ -89,7 +89,7 @@ export default function SonosDialog({ open, onClose, radio }) {
                   <div className="flex-1 min-w-[110px]"><p className="text-[13.5px] text-zinc-900">{g.name}</p>{g.playing && <p className="text-[12px] text-zinc-500">{g.station ? name(g.station) : 'Plays something else'}</p>}</div>
                   {send ? <button type="button" className={primary} disabled={!!busy} onClick={() => to(send, g)}>{busy === `send-${g.id}` ? 'Sending…' : 'Play here'}</button> : (<>
                     {g.volume !== null && <input type="range" min="0" max="100" defaultValue={g.volume} key={`${g.id}-${g.volume}`} className="w-24 h-11 accent-[#7380b6]" aria-label={`Volume of ${g.name}`} onPointerUp={(e) => run('volume', () => api.post('/sonos/volume', { group: g.id, volume: Number(e.target.value) }))} onKeyUp={(e) => run('volume', () => api.post('/sonos/volume', { group: g.id, volume: Number(e.target.value) }))} />}
-                    {g.playing && <button type="button" className={`${round} bg-zinc-100 text-zinc-800 hover:bg-zinc-200`} disabled={!!busy} aria-label={`Stop ${g.name}`} title="Stop" onClick={async () => { if (await run('stop', () => api.post('/sonos/stop', { group: g.id }))) setTimeout(look, 1000); }}><Stop className="w-[18px] h-[18px]" weight="fill" /></button>}</>)}
+                    {g.playing && <button type="button" className={`${round} bg-zinc-100 text-zinc-800 hover:bg-zinc-200`} disabled={!!busy} aria-label={`Stop ${g.name}`} title="Stop" onClick={async () => { if (await run('stop', () => api.post('/sonos/stop', { group: g.id }))) setTimeout(() => { look(); onChange(); }, 1000); }}><Stop className="w-[18px] h-[18px]" weight="fill" /></button>}</>)}
                 </li>))}</ul>
               {d.manager && !send && <button type="button" className="mt-2 text-[12px] text-zinc-500 hover:text-zinc-800 h-8" onClick={async () => { if (await confirm({ title: 'Unlink Sonos?', description: 'Nobody can send a station to the speakers until you link it again.', confirmLabel: 'Unlink' }) && await run('link', () => api.delete('/sonos'), 'Unlinked')) load(); }}>Unlink Sonos</button>}
             </section>)}
@@ -102,7 +102,8 @@ export default function SonosDialog({ open, onClose, radio }) {
                   : (
                     <form className="mt-2 space-y-2" onSubmit={async (e) => { e.preventDefault(); if (await run('link', () => api.put('/sonos/key', key))) signIn(); }}>
                       <ol className="text-[12.5px] text-zinc-600 space-y-1 list-decimal pl-5">
-                        <li>Sign in at <a className="text-[#5f6ca3] hover:underline" href="https://integration.sonos.com/" target="_blank" rel="noopener noreferrer">integration.sonos.com</a> and choose New control integration. Call it Noxdock.</li>
+                        <li>Sign in at <a className="text-[#5f6ca3] hover:underline" href="https://developer.sonos.com/" target="_blank" rel="noopener noreferrer">developer.sonos.com</a> and choose New control integration. Call it Noxdock, fill in the description and category, then choose Continue.</li>
+                        <li>Give the key a name, for example Noxdock, and save. Sonos then makes the key and the secret.</li>
                         <li>Add this redirect URL: <code className="font-mono text-[11px] break-all">{d.redirect}</code></li>
                         <li>Copy the key and the secret here. Then you sign in with the Sonos account of the speakers.</li>
                       </ol>
