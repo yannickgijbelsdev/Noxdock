@@ -1,6 +1,7 @@
 // What fills the ground floor: a café, a front desk, a lounge, a table to work at and a room for parcels, and the people there.
 // They belong to the building. They are never agents: they are in no list, no count and no feed, have no name tag, and nothing
 // they do touches a session. If a session's person has the same look, the one down here changes.
+import { closed } from './hours.js';
 import { logo } from './mark.js';
 import * as THREE from 'three';
 import { GROUND as G } from './street.js';
@@ -473,6 +474,7 @@ export class Staff {
   }
   /** on: whether the ground floor can be seen at all. If not, nothing here costs anything. */
   update(dt, on, cam) {
+    on &&= !closed();
     if (on !== this.on) {
       this.on = on;
       for (const o of this.people) if (o.p) o.p.root.visible = on;

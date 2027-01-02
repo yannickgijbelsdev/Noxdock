@@ -284,7 +284,7 @@ export class FunUI {
   }
   // ---- things in the room
   label(id) {
-    return { tennis: 'Table tennis', arcade: 'Bean Drop', music: 'Sonos speakers', robot: 'Tray robot', coffee: 'Coffee robot', fleet: 'Weather', bench: 'Electronics bench', hood: 'Fume hood', probe: 'Test table' }[id];
+    return { tennis: 'Table tennis', arcade: 'Bean Drop', music: 'Sonos speakers', robot: 'Tray robot', coffee: 'Coffee robot', fleet: 'Weather', bench: 'Server keyboard', hood: 'Servers', probe: 'Batteries and disks' }[id];
   }
   thing(id, x, y) {
     const e = $('thing');
@@ -378,9 +378,9 @@ export class FunUI {
         .join(' ');
     }
     if (id === 'fleet') return weatherLine();
-    if (id === 'bench') return this.sim.gear.using ? `${this.sim.gear.using.name} is soldering.` : 'Oscilloscope, signal generator, power supply, spectrum analyser, microscope, soldering and hot air. Nobody is using it.';
-    if (id === 'hood') return 'For cleaning boards and other work with fumes. Its pipe leads the air outside.';
-    if (id === 'probe') return 'Logic analyser, signal generator and a robot joint under test.';
+    if (id === 'bench') return this.sim.gear.using ? `${this.sim.gear.using.name} is checking the servers.` : 'The screen and keyboard of this rack. Nobody is using it.';
+    if (id === 'hood') return 'Racks with servers, disks and switches. Decoration, not the real VDC.';
+    if (id === 'probe') return 'Keeps everything on when the power fails. Decoration.';
     return '';
   }
   next() {

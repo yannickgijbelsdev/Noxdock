@@ -150,6 +150,7 @@ export async function loadRoom(scene, onBytes, base = '', full = false) {
     }
     const m = new THREE.Mesh(geom(e, json.buf, json.at), make(e));
     m.name = e.name;
+    if (e.grp === 'furn') emptied(m.geometry);
     if (M[e.mat]?.leaf && !SPECIAL[e.mat]) veins(m.geometry);
     if (e.mat === 'pplant__leaves') through(m.geometry);
     if (e.mat === 'soil') {
@@ -282,7 +283,7 @@ export async function loadRoom(scene, onBytes, base = '', full = false) {
     scene.add(m);
     panes.push(m);
   };
-  json.layout.glass.forEach((g) => pane(g.p, g.s, g.rz, g.band));
+  json.layout.glass.forEach((g) => g.p[0] < 20 && pane(g.p, g.s, g.rz, g.band)); // the last one belonged to the fume hood of the lab
   pane([11.45, 0.01, 1.8], [22.9, 3.4], 0, 0, facade);
 
   // motorized glare-control solar roller blinds along the 12 south window bays (1 single draw call)
@@ -406,6 +407,17 @@ function flowerpot(room, T, ac) {
   o.add(m);
   room.add(o);
   return o;
+}
+/** Noxdock: the benches of the electronics lab are left out, racks stand there now (robot/lab.js). */
+function emptied(g) {
+  const p = g.attributes.position,
+    ix = g.index.array,
+    keep = [];
+  for (let i = 0; i < ix.length; i += 3) {
+    const [a, b, c] = [ix[i], ix[i + 1], ix[i + 2]];
+    if (Math.min(p.getX(a), p.getX(b), p.getX(c)) < 18.08 || Math.min(p.getZ(a), p.getZ(b), p.getZ(c)) < -4.77) keep.push(a, b, c);
+  }
+  if (keep.length < ix.length) g.setIndex(keep);
 }
 /** Leaves that go through the wall of the pot are left out, and the ones beside it stay. */
 function through(g) {

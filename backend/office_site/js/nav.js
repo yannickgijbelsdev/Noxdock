@@ -42,11 +42,11 @@ export const RECT = [
   // fleet screen, charger of the coffee robot, server rack, printer station (robot/gear.js)
   [17.95, 0, 18.05, 1.9],
   [17.95, 2.94, 18.1, 11],
-  [18, 4.72, 22.9, 11], // the lab: glass with the door, north wall
+  [18, 4.72, 22.9, 11], // the server room: glass with the door, north wall
   [18.14, 4.0, 22.9, 4.75],
   [21.55, 3.9, 22.9, 4.75],
   [22.17, 0.65, 22.9, 3.8],
-  [19.45, 1.34, 21.15, 2.15], // shelves and bench, fume hood, side bench, table (pipeline/lab.py)
+  [19.45, 1.34, 21.15, 2.15], // racks along two walls and in the middle (robot/lab.js)
 ];
 export const DISC = [
   [5.42, 6.02, 0.2],
@@ -60,9 +60,6 @@ export const DISC = [
   [6.45, 5.2, 0.16],
   [15.4, 5.2, 0.16],
   [17.74, 4.42, 0.17],
-  [18.95, 3.45, 0.2],
-  [21.82, 2.75, 0.2],
-  [18.35, 0.62, 0.15], // stools and bin in the lab
 ];
 const R = 0.25,
   G = new Uint8Array(NX * NY);

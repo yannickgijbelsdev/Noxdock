@@ -11,6 +11,7 @@ import { Air } from './air.js';
 import { U } from './core.js';
 import { loadRoom } from './room.js';
 import { Staff } from './ground.js';
+import { closed } from './hours.js';
 import { loadPeople, addClips, lendClips, damp, wrap } from './people.js';
 import { STATE } from './sim.js';
 import { Live } from './live.js';
@@ -261,10 +262,10 @@ const VIEWS = {
   robots: { e: [8.35, 1.62, 7.35], t: [5.75, 1.22, 8.75] },
   ground: { e: [16.2, -2.55, 1.3], t: [7.4, -3.25, 4.6] },
   lobby: { e: [18.35, 1.66, 5.05], t: [20.35, 1.2, 7.3] },
-  lab: { e: [18.42, 1.72, 0.62], t: [20.95, 1.12, 3.6] },
-  bench: { e: [18.85, 1.72, 2.75], t: [20.15, 1.16, 4.5] },
-  probe: { e: [18.7, 1.62, 0.6], t: [20.15, 1.05, 1.75] },
-  hood: { e: [20.55, 1.7, 2.75], t: [22.2, 1.42, 4.4] },
+  lab: { e: [18.42, 1.78, 0.62], t: [20.95, 1.12, 3.6] },
+  bench: { e: [19.25, 1.62, 3.0], t: [19.7, 1.1, 4.05] },
+  probe: { e: [19.5, 1.7, 0.62], t: [20.3, 1.15, 1.75] },
+  hood: { e: [19.3, 1.7, 2.6], t: [22.2, 1.15, 3.4] },
   fleet: { e: [7.35, 1.5, 8.15], t: [5.7, 1.45, 8.15] },
   outside: { e: [-1, -2.2, -16.5], t: [12.6, -0.9, -1] },
   cctv: { e: [17.45, 3.05, 10.45], t: [9.0, 0.92, 3.3] },
@@ -689,6 +690,7 @@ function skyNow() {
   return window.noxdock?.weather() || CLEAR;
 }
 let skyWas = '';
+const skyKey = () => JSON.stringify(skyNow()) + closed();
 const clockTod = () => {
   // Noxdock: as light as it is outside. Dark until 35 minutes before sunrise and from 35 minutes after sunset, full daylight 90 minutes inside.
   const sun = window.noxdock?.sun();
@@ -721,6 +723,7 @@ function light(v) {
     th = LOOK.theme || 'hq',
     cloud = Math.min(0.97, sky.cloud * (sky.rain || sky.snow || sky.fog ? 0.95 : 0.72)), // thin clouds let more light through than rain clouds
     d = Math.pow(v, 1.7),
+    low = closed() ? 0.32 : 1, // Noxdock: closed, so only some of the lamps are on
     dayMul = th === 'noc' ? 0.42 : th === 'lab' ? 0.94 : 1;
   U.uDay.value = (0.012 + d * 0.988) * (1 - cloud * 0.36) * dayMul;
   U.uDayCol.value.setRGB(1, 1, 1).lerp(new THREE.Color(0.62, 0.78, 1.25), 1 - v);
@@ -728,7 +731,7 @@ function light(v) {
   if (cloud > 0) U.uDayCol.value.lerp(new THREE.Color(0.84, 0.91, 1.02), cloud * 0.65);
   if (th === 'noc') U.uDayCol.value.multiply(new THREE.Color(0.76, 0.88, 1.14));
   else if (th === 'lab') U.uDayCol.value.multiply(new THREE.Color(0.93, 1.01, 1.06));
-  U.uLamp.value = (1.12 - 0.3 * v + cloud * 0.24) * (th === 'noc' ? 1.18 : th === 'lab' ? 1.08 : 1);
+  U.uLamp.value = (1.12 - 0.3 * v + cloud * 0.24) * (th === 'noc' ? 1.18 : th === 'lab' ? 1.08 : 1) * low;
   const s = Math.max(0, (v - 0.22) / 0.78);
   room.sun.intensity = 8.5 * s * s * (1 - Math.min(1, cloud / 0.95) * 0.86) * (1 - sky.fog * 0.8) * (th === 'noc' ? 0.22 : th === 'lab' ? 0.82 : 1);
   room.sun.color.setRGB(1, 0.72 + 0.17 * s, 0.44 + 0.3 * s);
@@ -746,7 +749,7 @@ function light(v) {
   sound.rainLevel = sky.rain;
   grade.uniforms.day.value = v * (1 - cloud * 0.35) * (th === 'noc' ? 0.35 : 1);
   grade.uniforms.toneMappingExposure.value = 1.14 + (1 - v) * 0.2 + cloud * 0.08 + (th === 'noc' ? 0.08 : 0);
-  for (const m of room.glow) m.emissiveIntensity = m.userData.e * (m.userData.e < 1 ? 1.4 - 0.6 * v : 1) * (th === 'noc' ? 0.85 : 1);
+  for (const m of room.glow) m.emissiveIntensity = m.userData.e * (m.userData.e < 1 ? 1.4 - 0.6 * v : 1) * (th === 'noc' ? 0.85 : 1) * (low < 1 ? 0.3 : 1);
   scr.dm.emissiveIntensity = (0.72 + 0.5 * v) * (th === 'noc' ? 1.38 : th === 'lab' ? 1.16 : 1);
   scr.board.m.material.emissiveIntensity = th === 'noc' ? 1.32 : th === 'lab' ? 1.12 : 1.0;
   scr.meet.m.material.emissiveIntensity = th === 'noc' ? 1.28 : th === 'lab' ? 1.12 : 1.0;
@@ -1932,8 +1935,8 @@ function frame(ms, first, dry) {
   }
   if (LOOK.realtime && !window.__test && fc % 120 === 0) {
     const ct = clockTod();
-    if (Math.abs(ct - tod) > 0.01 || JSON.stringify(skyNow()) !== skyWas) {
-      skyWas = JSON.stringify(skyNow());
+    if (Math.abs(ct - tod) > 0.01 || skyKey() !== skyWas) {
+      skyWas = skyKey();
       $('tod').value = Math.round(ct * 100);
       light(ct);
     }

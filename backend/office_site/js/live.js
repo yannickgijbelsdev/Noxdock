@@ -6,6 +6,7 @@ import { damp, wrap } from './people.js';
 import { cast, keyOf, lookId } from './cast.js';
 import { SEATED } from './team.js';
 import { rest, says, FOOD, MOST } from './orders.js';
+import { closed } from './hours.js';
 
 const R = Math.random,
   U = (a, b) => a + R() * (b - a),
@@ -540,7 +541,7 @@ export class Live extends Office {
   }
   /** Something to eat for somebody. They get up for it when they can. */
   meal(a, k) {
-    if (!FOOD[k] || a.leaving || a.going || a.you || !this.agents.includes(a) || a.state === 'need' || (a.meal?.length || 0) >= MOST) return false;
+    if (!FOOD[k] || closed() || a.leaving || a.going || a.you || !this.agents.includes(a) || a.state === 'need' || (a.meal?.length || 0) >= MOST) return false;
     (a.meal ??= []).push(k);
     if (a.off && a.kind !== 'eat' && !a.trip) this.fun?.send(a, 'eat');
     else if (a.playing && a.kind !== 'eat') a.playing = 'end';

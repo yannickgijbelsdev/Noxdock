@@ -43,7 +43,7 @@ const VIEWS_META = [
   ['lounge', 'Lounge', 'Sofas and games'],
   ['board', 'Board', 'The board on the wall'],
   ['lobby', 'Lobby', 'The lift'],
-  ['lab', 'Lab', 'The electronics lab'],
+  ['lab', 'Server room', 'Racks with servers'],
   ['outside', 'Outside', 'Street and terrace'],
   ['ground', 'Ground floor', 'Café downstairs'],
   ['robots', 'Robots', 'Robot dock and weather screen'],

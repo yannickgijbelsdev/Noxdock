@@ -4,7 +4,7 @@ import { api, API } from '../lib/api';
 import { useLive } from '../lib/live';
 import { sunTimes, useTheme } from '../lib/theme';
 import { useAuth } from '../contexts/AuthContext';
-import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, SpeakerHifi, Stop, Users, Volume2, VolumeX, Walk } from '../lib/icons';
+import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Server, Settings, SpeakerHifi, Stop, Users, Volume2, VolumeX, Walk } from '../lib/icons';
 import { softBtn } from '../components/bits';
 import Results from '../components/OfficeResults';
 import { BillDialog, Bills } from '../components/OfficeBill';
@@ -32,7 +32,7 @@ const room = () => {
 };
 /* The bar: what you want to do first, then where you want to look. */
 const PLACES = [
-  ['At work', [['overview', 'Whole office', Office], ['desks', 'Desks', Desk], ['board', 'Board', ListChecks], ['meeting', 'Meeting room', Presentation], ['lab', 'Lab', Flask], ['robots', 'Robots', Robot]]],
+  ['At work', [['overview', 'Whole office', Office], ['desks', 'Desks', Desk], ['board', 'Board', ListChecks], ['meeting', 'Meeting room', Presentation], ['lab', 'Server room', Server], ['robots', 'Robots', Robot]]],
   ['Taking a break', [['kitchen', 'Kitchen', Coffee], ['lounge', 'Lounge', Couch], ['ground', 'Coffee bar', Coffee]]],
   ['The building', [['lobby', 'Entrance', Door], ['outside', 'Outside', Buildings], ['cctv', 'Cameras', SecurityCamera]]],
 ];

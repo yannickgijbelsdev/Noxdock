@@ -6,7 +6,7 @@ import { damp, wrap } from './people.js';
 import { cast, known } from './cast.js';
 import { free, nearest } from './nav.js';
 import { GROUND, DOOR } from './street.js';
-import { solder, stop as leaveBench, SPOT as BENCHSPOT } from './robot/bench.js';
+import { tend, stop as leaveBench, SPOT as BENCHSPOT } from './robot/bench.js';
 import { PROBE } from './robot/lab.js';
 import { END } from './fun/tennis.js';
 const $ = (i) => document.getElementById(i),
@@ -23,7 +23,7 @@ const GO = {
   music: [2.15, 5.15, 0, 1],
   fleet: PLACES.fleet[0],
   bench: BENCHSPOT,
-  hood: [21.75, 3.55, 0.5, 1],
+  hood: [21.6, 2.9, 1, 0],
   probe: PROBE,
   kitchen: [7.2, 10.0, 0, 1],
   shelf: PLACES.shelf[0],
@@ -496,10 +496,10 @@ export class You {
   }
   *work() {
     const S = this.sim;
-    if (S.busy.bench0) return this.page.ui.say('Somebody is using the bench.');
+    if (S.busy.bench0) return this.page.ui.say('Somebody is at the keyboard already.');
     S.busy.bench0 = true;
     this.a.spot = 'bench0';
-    yield* solder(S, this.a, () => false);
+    yield* tend(S, this.a, () => false);
   }
   *look(secs) {
     this.a.p.play('look', { fade: 0.5 });
@@ -641,7 +641,7 @@ export class You {
       tennis: () => [go('Play', () => ui.tennis())],
       arcade: () => [go('Play', () => ui.arcade())],
       music: () => [go('Choose a station', () => window.noxdock?.sonos())],
-      bench: () => (this.sim.busy.bench0 ? [] : [go('Solder', this.work())]),
+      bench: () => (this.sim.busy.bench0 ? [] : [go('Check the servers', this.work())]),
       fleet: () => [go('Go there', this.look(4))],
       hood: () => [go('Go there', this.look(4))],
       probe: () => [go('Go there', this.look(4))],

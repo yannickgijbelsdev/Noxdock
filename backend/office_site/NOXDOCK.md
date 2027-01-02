@@ -40,3 +40,7 @@ The page runs sandboxed (see `backend/office.py`). Don't serve it from `frontend
 - `js/look.js`: a body with the head of somebody else, each part in a colour you choose, a beard and glasses. One id holds the whole look. The masks (`people/*_part.webp`, `parts.json`) come from `tools/office_masks.py`, the small pictures of the clothes from `tools/office_wear.mjs`.
 - `js/dress.js` shows the figure while you choose. The window is Noxdock's own (`OfficeLook.js`), the look is kept in `office_looks` (`PUT /api/office/look`), so everybody sees the same.
 - Work given in the office waits until its agent sits at the desk and has signed in on the computer (`hold` in the picture, `/api/office/seated/{run}`), 15 seconds at most. The sign-in screen is a drawing in `js/screens.js`.
+- The electronics lab is a server room (`js/robot/lab.js`): `emptied()` in `js/room.js` leaves the baked benches out, racks stand on the same places. What they show is decoration.
+- Koodh's pattern and logo as frosted film on the glass of the meeting room and the server room (`film()` in `js/robot/lab.js`).
+- At night (`js/hours.js`, 22:00 to 7:00) the office is closed: no chef, no food, no strolls outside, fewer lamps. Agents work on.
+- Nobody starts table tennis when nobody else is free to play.

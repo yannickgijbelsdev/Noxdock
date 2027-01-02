@@ -1,4 +1,4 @@
-// Things for the robots and for three of the roles: charging dock, fleet screen, small kits on desks, cups. The lab is in lab.js.
+// Things for the robots and for three of the roles: charging dock, fleet screen, small kits on desks, cups. The server room is in lab.js.
 // Like everything in fun/things.js they take their light from the probes, so nothing has to be baked again.
 import * as THREE from 'three';
 import { patch, cube6 } from '../core.js';
@@ -78,7 +78,7 @@ export class Gear {
       this.map.t.needsUpdate = true;
     }
     if ((this.labT = (this.labT || 0) - dt) < 0 && (seen(BENCH.x, 1.3, -BENCH.y, 8) || seen(TABLE.x, 1.1, -TABLE.y, 8))) {
-      this.labT = 0.12;
+      this.labT = 0.16;
       this.lab.draw(this.clock, !!this.using);
     }
     if ((this.rackT = (this.rackT || 0) - dt) < 0 && this.rackLed) {
@@ -582,7 +582,7 @@ export class Gear {
     fe.add(sm);
     T.shade(fe, 0.28, 0.28, 0.35);
 
-    // yellow-and-black industrial hazard floor tape around robot charging bay & lab threshold
+    // yellow-and-black industrial hazard floor tape around robot charging bay & the door of the server room
     const strip = picture(256, 64);
     strip.c.fillStyle = '#d49a1a';
     strip.c.fillRect(0, 0, 256, 64);
@@ -622,7 +622,7 @@ export class Gear {
     // robot charging bay perimeter (x=5.48..6.36, y=9.05..10.85)
     tape(0.042, 0.9, 5.93, -9.05, 0, 3);
     tape(0.042, 1.8, 6.36, -9.95, Math.PI / 2, 6);
-    // electronics lab doorway threshold strip (x=18.0, y=1.92..2.92)
+    // server room doorway threshold strip (x=18.0, y=1.92..2.92)
     tape(0.055, 1.0, 18.0, -2.42, Math.PI / 2, 4);
   }
   /** A circuit board with chips, sockets and pins. */
@@ -787,8 +787,6 @@ export class Gear {
       // a fresh coffee steams for about four minutes, less and less
       cups: this.cups.map((c) => ({ p: c.coffee.getWorldPosition((c.top ??= new V())), hot: c.g.visible && c.level > 0.05 && c.since !== undefined ? Math.max(0, 1 - (now - c.since) / 240) : 0 })),
       pour: this.stream.visible ? this.stream.position : null,
-      iron: this.using ? this.lab.tip() : null,
-      pull: MOUTH,
       tap: rinse ? { p: TAP, len: 0.085 } : null,
     };
   }
@@ -830,6 +828,5 @@ export class Gear {
   }
 }
 const P = new V(),
-  MOUTH = new V(20.02, 1.3, -4.245), // the extraction arm above the bench, see pipeline/lab.py
   TAP = new V(9.4, 1.075, -10.7); // the kitchen tap, see pipeline/model.py
 const KITS = new Set(['embedded', 'electronics', 'fleet']);

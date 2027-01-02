@@ -1,62 +1,38 @@
-// Somebody at the electronics bench: the iron in one hand, the other steadying the board. Used by the demo and off duty.
+// Noxdock: somebody at the keyboard of a rack in the server room. Used by who has nothing to do, and by you when you walk around.
 import * as THREE from 'three';
 import { Stance } from '../fun/moves.js';
-import { toward } from './lab.js';
-const V = THREE.Vector3,
-  R = Math.random,
-  UP = new V(0, 1, 0);
+import { BENCH } from './lab.js';
+const V = THREE.Vector3;
 export { SPOT } from './lab.js';
-/** Directions here are written for somebody who faces along x. The bench is along the north wall, a quarter turn from that. */
-function T(x, y, z) {
-  return new V(z, y, -x);
-}
+/** Directions here are written for somebody who faces along x. The rack is in the north, a quarter turn from that. */
+const T = (x, y, z) => new V(z, y, -x);
 /** Works until done() says so. Clean up with stop(), also when somebody is called away. */
-export function* solder(sim, a, done) {
+export function* tend(sim, a, done) {
   const p = a.p,
-    gear = sim.gear,
-    board = toward(-0.05, 0.24, 0.071),
-    tip = board.clone(),
-    to = board.clone(),
-    axis = T(-0.5, 0.72, 0.48).normalize(),
-    st = (a.stance = Object.assign(new Stance(p, { drop: 0.02, wide: 0.12, lean: 0.3 }), { grips: { L: 0.55, R: 0.75 } })),
-    n = (x, y, z) => T(x, y, z).normalize();
-  const iron = gear.lab.iron;
-  sim.scene.add(iron);
-  gear.using = a;
-  st.hands.R = { at: new V(), f: n(0.62, -0.5, -0.6), up: n(0.25, 0.8, 0.55), pole: T(-0.35, -1, 0.6) };
-  st.hands.L = { at: board.clone().add(T(-0.1, 0.02, -0.15)), f: n(0.7, -0.3, 0.65), up: n(-0.2, 0.95, -0.25), pole: T(-0.35, -1, -0.6) };
+    st = (a.stance = Object.assign(new Stance(p, { drop: 0.01, wide: 0.1, lean: 0.14 }), { grips: { L: 0.35, R: 0.35 } })),
+    side = { L: -1, R: 1 },
+    base = {};
+  for (const s of ['L', 'R']) {
+    base[s] = new V(BENCH.x + side[s] * 0.1, BENCH.h + 0.055, -BENCH.y + 0.335);
+    st.hands[s] = { at: base[s].clone(), f: T(0.95, -0.22, -side[s] * 0.22).normalize(), up: T(0.2, 1, side[s] * 0.15).normalize(), pole: T(-0.5, -1, side[s] * 0.45) };
+  }
+  sim.gear.using = a;
   p.play('idle', { fade: 0.4 });
   p.lookT = 0.9;
-  let t = 0,
-    lift = 0,
-    next = 0;
+  p.look.set(BENCH.x, BENCH.h + 0.16, -BENCH.y);
+  let t = 0;
   while (!done()) {
-    const dt = yield;
-    t += dt;
-    if ((next -= dt) < 0) {
-      // the next joint, with a short pause above the board
-      next = 2.2 + R() * 2.6;
-      to.set(board.x + (R() - 0.5) * 0.1, board.y, board.z + (R() - 0.5) * 0.06);
-      lift = 1;
+    t += yield;
+    const busy = Math.sin(t * 0.7) > -0.55; // types, reads, types
+    for (const s of ['L', 'R']) {
+      const q = t * 9 + (s === 'L' ? 0 : 1.9);
+      st.hands[s].at.set(base[s].x + (busy ? 0.018 * Math.sin(q * 0.31) : 0), base[s].y + (busy ? 0.007 * Math.max(0, Math.sin(q)) : 0.002), base[s].z + (busy ? 0.01 * Math.sin(q * 0.43) : 0));
     }
-    lift = Math.max(0, lift - dt * 1.3);
-    const k = 1 - Math.exp(-4 * dt);
-    tip.x += (to.x - tip.x) * k;
-    tip.z += (to.z - tip.z) * k;
-    tip.y = board.y + 0.035 * Math.sin(Math.PI * lift) + 0.0008 * Math.sin(t * 9);
-    iron.position.copy(tip).addScaledVector(axis, 0.1125);
-    iron.quaternion.setFromUnitVectors(UP, axis);
-    st.hands.R.at.copy(tip).addScaledVector(axis, 0.135).add(OFF);
-    p.look.copy(tip);
   }
 }
-const OFF = T(-0.048, 0.04, 0.052); // from the grip to the wrist
-/** Puts the iron back in its holder. */
 export function stop(sim, a) {
   if (a.stance) a.stance.end();
   a.stance = null;
   a.p.lookT = 0;
-  if (sim.gear?.using !== a) return;
-  sim.gear.using = null;
-  sim.gear.lab.rest();
+  if (sim.gear?.using === a) sim.gear.using = null;
 }

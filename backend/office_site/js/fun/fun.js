@@ -4,6 +4,7 @@
 // sessions or the list of agents, and their name tags look different. When a session starts, one of them gets up and
 // becomes its person (see call() in live.js), and goes back to relaxing when the session has gone.
 import { rest, says } from '../orders.js';
+import { closed } from '../hours.js';
 import * as THREE from 'three';
 import { free, nearest } from '../nav.js';
 import { yawOf } from '../sim.js';
@@ -15,7 +16,7 @@ import { BeanDrop } from './arcade.js';
 import { Stance, Untouched, doze, limb } from './moves.js';
 import { TABLE, ARCADE } from './things.js';
 import { TUNES } from './sound.js';
-import { solder, stop as leaveBench, SPOT as BENCHSPOT } from '../robot/bench.js';
+import { tend, stop as leaveBench, SPOT as BENCHSPOT } from '../robot/bench.js';
 const V = THREE.Vector3,
   R = Math.random,
   U = (a, b) => a + R() * (b - a),
@@ -40,7 +41,7 @@ export const SAYS = {
   treat: 'Coffee from the robot',
   snack: 'A snack from the robot',
   eat: 'Getting something to eat',
-  bench: 'Building a little gadget',
+  bench: 'Looking after the servers',
   desk: 'Something of their own at the desk',
   meeting: 'In the meeting room',
   you: 'Talking with you',
@@ -310,7 +311,11 @@ export class Fun {
     p.typing = false;
     p.ikT = 0;
   }
-  can() {
+  /** Noxdock: whether there is anybody else who could play along. Nobody goes to play table tennis alone. */
+  mates(a) {
+    return this.sim.agents.some((x) => x !== a && !x.leaving && !x.going && !x.you && (x.off || x.playing || x.d?.state === 'idle'));
+  }
+  can(a) {
     // what is open right now, and how much it draws people
     const t = this.tennis,
       n = t.who.filter(Boolean).length,
@@ -328,7 +333,7 @@ export class Fun {
         desk: this.desks().length ? [1.5, 1.5, 1.2, 0.5][S.agents.filter((x) => x.kind === 'desk').length] || 0 : 0,
         meeting: this.film || this.seats().length < 2 ? 0 : [0.8, 9, 3, 2, 1, 0.5][this.council.who.length] || 0,
         arcade: this.player ? 0 : 2.6,
-        tennis: n === 0 ? 3.4 : n === 1 ? 60 : 0,
+        tennis: n === 0 ? (this.mates(a) ? 3.4 : 0) : n === 1 ? 60 : 0,
         watch: n === 2 && this.watchers.length < WATCH.length ? 1.6 : 0,
         dance: this.dancers.length < DANCE.length ? 0.25 : 0,
         film: 0,
@@ -347,7 +352,7 @@ export class Fun {
   choose(a, last) {
     // Noxdock: flows that aren't busy discuss the flow in the meeting room
     if (String(a.d?.id).startsWith('flow:') && !this.film && (a.seat?.kind === 'meet' || this.seats().length) && this.council.who.length < 6) return 'meeting';
-    const o = this.can(),
+    const o = this.can(a),
       like = LIKES[a.person] || {};
     let sum = 0;
     for (const k in o) {
@@ -375,7 +380,7 @@ export class Fun {
     while (this.tennis.who[s] === a) {
       const dt = yield;
       alone = this.tennis.full ? 0 : alone + dt;
-      if (alone > 40 && this.my !== 'tennis') break;
+      if (this.my !== 'tennis' && (alone > 40 || (alone > 4 && !this.mates(a)))) break;
       if (a.done) break;
     }
     a.done = false;
@@ -634,7 +639,7 @@ export class Fun {
     p.play('drink', { fade: 0.5, at: R() * 0.5 });
     yield* this.hang(a, U(20, 40));
   }
-  /** A little project of their own at the electronics bench. */
+  /** A look at the servers. */
   *do_bench(a) {
     const S = this.sim;
     if (S.busy.bench0) return void (yield* S.wait(0.5));
@@ -644,7 +649,7 @@ export class Fun {
     yield* S.walk(a, x, -y, yawOf(fx, fy));
     a.there = true;
     const end = Math.min(a.until, this.clock + U(35, 70));
-    yield* solder(S, a, () => this.clock > end);
+    yield* tend(S, a, () => this.clock > end);
   }
   /** The tray robot rolled up with snacks: turn/glance toward it, reach out with real IK, take a snack, and say thanks! */
   snack(a, tray) {
@@ -802,6 +807,7 @@ export class Fun {
   }
   /** Whether it's a moment to go out: no rain, not in the middle of the night, and enough people stay upstairs. */
   airy() {
+    if (closed()) return false;
     const n = this.sim.agents.filter((a) => a.trip).length;
     return !this.sim.R.out.wet && (this.sim.R.view.material.uniforms.day.value > 0.03 || !n) && n < Math.min(3, this.off().length / 3);
   }
@@ -1530,7 +1536,7 @@ export class Fun {
       p = c?.g.pos;
     if (c?.on && c.now && p.x > 5.6)
       L.push({ id: 'coffee', w: 3, e: p.z < -8.8 ? [8.6, 1.7, 7.35] : [p.x > 9 ? p.x - 2.9 : p.x + 2.9, 1.6, Math.min(9.4, Math.max(0.7, -p.z + (p.z < -5 ? -1.6 : 1.6)))], t: [p.x, 1.02, -p.z] });
-    if (this.sim.gear?.using?.off) L.push({ id: 'bench', w: 2, e: [18.85, 1.7, 2.75], t: [20.15, 1.16, 4.5] });
+    if (this.sim.gear?.using?.off) L.push({ id: 'bench', w: 2, e: [18.75, 1.72, 2.35], t: [19.85, 1.2, 4.2] });
     for (const [i, s] of this.sim.sofas.entries())
       if (s.who?.off && s.who.seat === s)
         L.push({

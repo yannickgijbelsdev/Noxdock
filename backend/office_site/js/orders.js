@@ -3,6 +3,7 @@
 // name tag says so. Only play: nothing here ever reaches a session.
 import * as THREE from 'three';
 import { GROUND, DOOR } from './street.js';
+import { closed, OPEN } from './hours.js';
 const R = Math.random,
   U = (a, b) => a + R() * (b - a),
   pick = (a) => a[Math.floor(R() * a.length)];
@@ -102,7 +103,7 @@ function* eat(S, a, goes, secs) {
 /** A break: to the chef downstairs, or to the kitchen when there is no downstairs. secs: how long they stay when nothing is ordered. */
 export function* rest(S, a, goes, secs) {
   const p = a.p,
-    out = () => S.R.country.full;
+    out = () => S.R.country.full && !closed(); // at night there is no chef
   if (!out()) {
     const s = S.spot('island') || S.spot('window');
     if (s) {
@@ -216,7 +217,8 @@ export class Orders {
         why = c ? c.status(a) : { can: false, text: 'The coffee robot is not here' };
       if (why.can) c.order(a, 'you', k);
       else say = `${why.text}.`;
-    } else if (!S.meal(a, k)) say = (a.meal?.length || 0) >= MOST ? `${a.name} has enough to eat.` : a.state === 'need' ? `${a.name} is waiting for your answer first.` : `${a.name} can’t go down just now.`;
+    } else if (closed()) say = `The chef has gone home. You can order food again from ${OPEN}:00.`;
+    else if (!S.meal(a, k)) say = (a.meal?.length || 0) >= MOST ? `${a.name} has enough to eat.` : a.state === 'need' ? `${a.name} is waiting for your answer first.` : `${a.name} can’t go down just now.`;
     $('ordn').textContent = say || `${(kind === 'drink' ? DRINKS : FOOD)[k][0]} ordered for ${a.name}.`;
     this.draw(true);
   }
