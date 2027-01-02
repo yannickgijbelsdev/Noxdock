@@ -301,7 +301,7 @@ async def _safe(run_id: str):
         await advance(run_id)
     except Exception as e:  # noqa: BLE001
         logger.exception("agent run")
-        await _finish(run_id, "failed", f"Noxdock error: {str(e)[:200]}")
+        await _finish(run_id, "failed", *plain(e))
     finally:
         _running.pop(run_id, None)
 
@@ -312,15 +312,43 @@ async def _log(run_id: str, kind: str, **kw):
     await hub.to_all_staff({"t": "agent.run", "run_id": run_id, "kind": kind})
 
 
-async def _finish(run_id: str, status: str, summary: str, by: Optional[str] = None):
-    run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "task_id": 1, "status": 1, "agent_name": 1, "private": 1, "private_to": 1})
+def plain(e: Exception) -> tuple:
+    """(what went wrong and what to do about it, which button helps: key, credit or nothing). The exact words are in the log of the server."""
+    said = str(e)
+    if isinstance(e, httpx.TimeoutException):
+        return "The AI took too long to answer. Try again, or split the work into smaller parts.", None
+    if isinstance(e, httpx.HTTPError):
+        return "The AI can't be reached at the moment. Try again in a few minutes.", None
+    m = re.match(r"(Claude|OpenAI) API (\d{3}): ?(.*)", said, re.S)
+    if not m:
+        return (said if isinstance(e, (RuntimeError, HTTPException)) and said else "Something went wrong in Noxdock itself") + ". Try again.", None
+    name, code, why = {"Claude": "Claude", "OpenAI": "ChatGPT"}[m[1]], int(m[2]), m[3].strip()
+    low = why.lower()
+    if "credit" in low or "quota" in low or "billing" in low or code == 402:
+        return f"The credit of {name} is used up. Top it up on the page of {'Anthropic' if name == 'Claude' else 'OpenAI'}, then try again.", "credit"
+    if code == 401:
+        return f"{name} doesn't accept the API key any more. Connect it again with a new key.", "key"
+    if code == 403:
+        return f"The API key may not use this model of {name}. Choose another model, or connect a key that may.", "key"
+    if code == 404:
+        return f"{name} doesn't know the chosen model. Choose another model for this agent.", "key"
+    if code == 429:
+        return f"{name} gets too many questions at the moment. Wait a minute and try again.", None
+    if code >= 500:
+        return f"{name} has a problem of its own at the moment. Try again in a few minutes.", None
+    return f"{name} refused the question" + (f": {why.rstrip('.')}" if why else "") + ".", None
+
+
+async def _finish(run_id: str, status: str, summary: str, fix: Optional[str] = None, by: Optional[str] = None):
+    run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "task_id": 1, "status": 1, "agent_name": 1, "private": 1, "private_to": 1, "staff_id": 1, "hidden": 1})
     if not run or run["status"] not in ACTIVE:
         return
-    await C.db().agent_runs.update_one({"id": run_id}, {"$set": {"status": status, "ended_at": C.iso(), "summary": summary, "pending": None}})
+    await C.db().agent_runs.update_one({"id": run_id}, {"$set": {"status": status, "ended_at": C.iso(), "summary": summary, "fix": fix, "pending": None}})
     await _log(run_id, "end", status=status, text=summary, by=by)
     t = await C.db().tasks.find_one({"id": run["task_id"]}, {"_id": 0})
     if not t:
         return
+    answer = summary
     if run.get("private"):          # the run has the answer, only for who asked
         summary = f"{status.capitalize()}. Only {run['private_to']} sees the answer, in the Office under History"
     upd = {"agent_last": {"run_id": run_id, "status": status, "summary": summary[:4000], "at": C.iso()}, "updated_at": C.iso()}
@@ -342,7 +370,8 @@ async def _finish(run_id: str, status: str, summary: str, by: Optional[str] = No
                               f"Task “{t['title']}” — {status}:\n{summary[:3000]}", internal=True)
     if t.get("assignee_id"):
         from realtime import hub
-        await hub.to_staff(t["assignee_id"], {"t": "agent.finished", "run_id": run_id, "task": t["title"], "status": status})
+        await hub.to_staff(t["assignee_id"], {"t": "agent.finished", "run_id": run_id, "task": t["title"], "status": status, "agent": run.get("agent_name"),
+                                                **({"text": answer[:200]} if run.get("staff_id") == t["assignee_id"] else {})})
 
 
 async def _toolset(task: dict, who: dict) -> tuple:
@@ -468,7 +497,9 @@ async def advance(run_id: str, decision: Optional[dict] = None):
             await _log(run_id, "text", text=text[:4000])
         calls = [b for b in content if b.get("type") == "tool_use"]
         if not calls:
-            return await _finish(run_id, "done", text or "Done.")
+            if not text:          # without a word of what it did, nobody can tell whether it worked
+                return await _finish(run_id, "failed", "The AI stopped without an answer. Try again, or say it in other words.")
+            return await _finish(run_id, "done", text)
         metas = [index.get(b["name"]) or {"connector_id": "", "connector": "?", "tool": b["name"], "policy": "off"} for b in calls]
         results: list = []
         if not await _process_calls(run_id, calls, metas, results):
@@ -531,7 +562,7 @@ async def _safe_decide(run_id: str, decision: dict):
         await advance(run_id, decision)
     except Exception as e:  # noqa: BLE001
         logger.exception("agent run")
-        await _finish(run_id, "failed", f"Noxdock error: {str(e)[:200]}")
+        await _finish(run_id, "failed", *plain(e))
     finally:
         _running.pop(run_id, None)
 
@@ -565,6 +596,63 @@ def _for(staff: dict, run: dict) -> dict:
     if run.get("private") and run.get("staff_id") != staff["id"]:
         run = {**run, "summary": f"Only {run['private_to']} sees this", "log": [{k: v for k, v in e.items() if k != "text"} for e in run.get("log") or []]}
     return {**run, "mine": run.get("staff_id") == staff["id"]}
+
+
+USUAL = 25                       # seconds, before there is anything to compare with
+
+
+def _secs(a: Optional[str], b: Optional[str]) -> float:
+    from datetime import datetime
+    try:
+        return max(0.0, (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds())
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def worked(run: dict) -> float:
+    """How long the agent was at work, in seconds. Waiting for somebody's OK doesn't count."""
+    log, off = run.get("log") or [], 0.0
+    for was, e in zip(log, log[1:]):
+        if e.get("kind") in ("approved", "denied"):
+            off += _secs(was.get("at"), e.get("at"))
+    until = run.get("ended_at") or ((run.get("pending") or {}).get("asked_at") if run["status"] == "waiting_approval" else None) or C.iso()
+    return max(0.0, _secs(run.get("started_at") or run["created_at"], until) - off)
+
+
+async def usual(run: dict) -> float:
+    """How long this takes as a rule: the same work before, else other work of this agent, else of this AI. An estimate for the bar."""
+    for q in ({"task_id": run["task_id"]}, {"agent_id": run.get("agent_id"), "ai": run.get("ai")}, {"ai": run.get("ai")}):
+        rows = await C.db().agent_runs.find({**q, "status": "done"}, {"_id": 0, "messages": 0}).sort("created_at", -1).to_list(15)
+        took = sorted(worked(r) for r in rows)
+        if took:
+            return max(4.0, took[len(took) // 2])
+    return USUAL
+
+
+@router.get("/agent/mine")
+async def my_work(request: Request):
+    """What you gave the agents by hand, until you put it away: what they're at, and every result, also when it failed."""
+    staff = await C.require_page(request, "agent")
+    q = {"staff_id": staff["id"], "by": staff.get("name", ""), "seen": {"$ne": True},
+         "$or": [{"status": {"$in": list(ACTIVE)}}, {"created_at": {"$gte": C.iso(C.now() - timedelta(hours=24))}}]}
+    rows = await C.db().agent_runs.find(q, {"_id": 0, "messages": 0}).sort("created_at", -1).to_list(5)
+    out = []
+    for r in rows:
+        last = next((e for e in reversed(r.get("log") or []) if e.get("kind") in ("tool_call", "tool_result", "text", "start")), {})
+        x = {k: r.get(k) for k in ("id", "task_id", "task_title", "status", "agent_id", "agent_name", "ai", "created_at", "ended_at", "steps", "summary", "fix")}
+        x["doing"] = last.get("tool") if last.get("kind") == "tool_call" else None
+        if r["status"] in ACTIVE:
+            x["progress"] = {"worked": round(worked(r), 1), "usual": round(await usual(r), 1)}
+            x["asks"] = ((r.get("pending") or {}).get("metas") or [None])[0]
+        out.append(x)
+    return {"runs": out}
+
+
+@router.post("/agent/runs/{run_id}/seen")
+async def put_away(run_id: str, request: Request):
+    staff = await C.require_page(request, "agent")
+    await C.db().agent_runs.update_one({"id": run_id, "staff_id": staff["id"]}, {"$set": {"seen": True}})
+    return {"ok": True}
 
 
 @router.get("/agent/runs/{run_id}")
@@ -631,6 +719,6 @@ async def on_startup():
         logger.exception("agent policies")
     # runs that were busy when Noxdock restarted can't continue safely
     for run in await C.db().agent_runs.find({"status": {"$in": ["queued", "running"]}}, {"_id": 0, "id": 1}).to_list(100):
-        await _finish(run["id"], "failed", "Noxdock restarted during this run")
+        await _finish(run["id"], "failed", "Noxdock was updated while the agent was at work. Try again.")
     if os.environ.get("NOXDOCK_AGENT_LOOP", "1") != "0":
         asyncio.get_event_loop().create_task(loop())

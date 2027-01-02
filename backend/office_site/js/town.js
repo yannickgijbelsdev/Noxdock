@@ -29,9 +29,10 @@ uniform sampler2D cover;
 vec3 lampsAt(vec3 w){ if(lampK<.01) return vec3(0.); vec2 m=(w.xz-vec2(8.,6.))/160.; float h=max(w.y-(${f1(G)}),0.), a=max(abs(m.x),abs(m.y))<.495?texture2D(cover,m+.5).a:0.;
   float x=w.x-(${f1(POLES[0][0])}); x-=floor(x/${f1(POLE_STEP)}+.5)*${f1(POLE_STEP)}; vec3 l=vec3(x,w.y-(${f1(G + 5.7)}),w.z-${f1(ROAD[0] + 0.9)}); float d=dot(l,l);
   float s=a*a*.62*exp(-h*.28)+step(.4,h)*.5*smoothstep(.6,-1.,l.y)/(1.+d*.09)*(1.-smoothstep(90.,300.,d))+.012*exp(-h*.05); return vec3(1.,.73,.45)*lampK*s*2.6; }
+float speck(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 vec3 air(vec3 c, vec3 w){ vec3 r=w-cameraPosition; float d=length(r); vec3 h=hazeC*(1.+.5*pow(max(dot(r/d,S),0.),6.)*step(.05,sunC.r));
   // Noxdock: snow lies on what faces up, thinner where it is steep. thick: how far you can see in fog, rain or snow
-  if(white>0.){ vec3 f=normalize(cross(dFdx(w),dFdy(w))); c=mix(c,vec3(.82,.86,.93)*(ambC*.8+sunC*.25)+lampsAt(w)*.5,white*smoothstep(.45,.8,abs(f.y))*(.72+.28*h1(floor(w.xz*3.)))); }
+  if(white>0.){ vec3 f=normalize(cross(dFdx(w),dFdy(w))); c=mix(c,vec3(.82,.86,.93)*(ambC*.8+sunC*.25)+lampsAt(w)*.5,white*smoothstep(.45,.8,abs(f.y))*(.72+.28*speck(floor(w.xz*3.)))); }
   return mix(c,h,clamp(max(1.-exp(-pow(d/thick,1.5)),smoothstep(225.,292.,length(w.xz-vec2(8.,14.)))),0.,1.)); }`;
 /** Lamps along the paths of the plaza: x, z. */
 const POOL = [13.2, 20.2, 28.6, 32.8];

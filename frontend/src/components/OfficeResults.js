@@ -1,0 +1,87 @@
+import { useCallback, useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import Answer from './Answer';
+import BrandMark from './BrandMark';
+import { primary, softBtn } from './bits';
+import { api, ago, errText } from '../lib/api';
+import { useLive } from '../lib/live';
+import { AlertTriangle, Check, ChevronDown, Copy, Loader2, X } from '../lib/icons';
+
+/* Above the prompt: what you gave the agents, how far they are, and what came out of it. It stays until you put it away (GET /agent/mine). */
+const busy = (r) => ['queued', 'running', 'waiting_approval'].includes(r.status);
+/* An estimate: it gets slower the longer it takes, and never reaches the end before the answer is there. */
+const part = (t, usual) => 0.95 * (1 - Math.exp((-1.9 * t) / usual));
+const words = (r, t) => {
+  if (r.status === 'waiting_approval') return `May I use ${(r.asks?.tool || 'a tool').replace(/_/g, ' ')}${r.asks?.connector ? ` in ${r.asks.connector}` : ''}?`;
+  if (r.doing) return `Working with ${r.doing.replace(/_/g, ' ')}`;
+  const x = t / r.progress.usual;
+  return x > 1.6 ? 'Takes longer than usual, still at work' : x > 0.75 ? 'Almost ready' : r.steps ? 'Working on it' : 'Reading your question';
+};
+
+function Busy({ r, onOpen, reload }) {
+  const [t, setT] = useState(r.progress.worked);
+  const waits = r.status === 'waiting_approval';
+  useEffect(() => {
+    setT(r.progress.worked);
+    if (waits) return undefined;
+    const from = Date.now(), i = setInterval(() => setT(r.progress.worked + (Date.now() - from) / 1000), 500);
+    return () => clearInterval(i);
+  }, [r, waits]);
+  const at = Math.round(part(t, r.progress.usual) * 100);
+  return (
+    <div className="px-4 pb-4">
+      <div className="h-2 rounded-full bg-zinc-200 overflow-hidden" role="progressbar" aria-label="About how far it is" aria-valuemin={0} aria-valuemax={100} aria-valuenow={at} data-testid="result-progress">
+        <div className={`h-full rounded-full transition-[width] duration-500 ease-linear ${waits ? 'bg-amber-500' : 'bg-[#7380b6]'}`} style={{ width: `${Math.max(3, at)}%` }} /></div>
+      <div className="mt-2.5 flex items-center gap-3 text-[13px] text-zinc-600 min-h-[36px]"><span className="flex-1 min-w-0">{words(r, t)}</span>
+        {waits ? <button type="button" className={primary} onClick={() => onOpen(r.id)} data-testid="result-review">Look and decide</button>
+          : <button type="button" className={softBtn} onClick={() => api.post(`/agent/runs/${r.id}/stop`).then(reload).catch((e) => toast.error(errText(e)))} data-testid="result-stop">Stop</button>}</div>
+    </div>
+  );
+}
+
+export default function Results({ refresh, onOpen, onConnect, onUse }) {
+  const [runs, setRuns] = useState([]);
+  const [open, setOpen] = useState(null);       // null: the newest one
+  const [trying, setTrying] = useState(false);
+  const load = useCallback(() => api.get('/agent/mine').then(({ data }) => setRuns(data.runs)).catch(() => {}), []);
+  useEffect(() => { setOpen(null); load(); }, [refresh, load]);
+  useLive(useCallback((m) => { if (['agent.run', 'agent.approval', 'agent.finished'].includes(m.t)) load(); }, [load]));
+  const some = runs.some(busy);
+  useEffect(() => { const i = setInterval(() => !document.hidden && load(), some ? 4000 : 30000); return () => clearInterval(i); }, [some, load]);      // also when the live line is away
+  if (!runs.length) return null;
+  const now = open === '' ? null : runs.find((r) => r.id === open) || runs[0];
+  const away = (r) => { setRuns((l) => l.filter((x) => x.id !== r.id)); return api.post(`/agent/runs/${r.id}/seen`).catch(() => {}); };
+  const again = async (r) => { setTrying(true); try { await api.post(`/tasks/${r.task_id}/run`); await away(r); setOpen(null); await load(); } catch (e) { toast.error(errText(e)); } finally { setTrying(false); } };
+  const copy = (r) => navigator.clipboard.writeText(r.summary || '').then(() => toast.success('Copied')).catch(() => toast.error('Copying isn’t allowed here'));
+  return (
+    <div className="pointer-events-auto w-full max-w-[720px] lg:max-w-[clamp(440px,calc(100vw-800px),720px)] rounded-[24px] bg-white clara-soft shadow-[0_18px_50px_rgba(16,24,40,0.2)] overflow-hidden divide-y divide-zinc-200" aria-live="polite" data-testid="office-results">
+      {runs.slice(0, 3).map((r) => {
+        const on = r === now, bad = ['failed', 'stopped'].includes(r.status);
+        return (
+          <section key={r.id} data-testid={`result-${r.status}`}>
+            <div className="flex items-center pr-1.5">
+              <button type="button" className="flex-1 min-w-0 min-h-[52px] pl-4 pr-2 flex items-center gap-3 text-left" onClick={() => setOpen(on ? '' : r.id)} aria-expanded={on}>
+                <span className="w-6 h-6 rounded-full bg-white ring-1 ring-zinc-200 inline-flex items-center justify-center shrink-0"><BrandMark brand={r.ai} className="w-3.5 h-3.5" /></span>
+                <span className="flex-1 min-w-0 text-[13.5px] font-medium text-zinc-900 truncate">{r.task_title}</span>
+                <span className={`shrink-0 inline-flex items-center gap-1.5 text-[12.5px] ${r.status === 'failed' ? 'text-red-600' : r.status === 'waiting_approval' ? 'text-amber-700' : 'text-zinc-500'}`}>
+                  {r.status === 'done' ? <Check className="w-4 h-4 text-emerald-600" /> : r.status === 'failed' ? <AlertTriangle className="w-4 h-4" /> : !bad && r.status !== 'waiting_approval' ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  {{ done: 'Ready', failed: 'Not done', stopped: 'Stopped', waiting_approval: 'Waits for your OK' }[r.status] || 'At work'}{!busy(r) && <span className="hidden sm:inline text-zinc-400">{ago(r.ended_at)}</span>}</span>
+                <ChevronDown className={`w-4 h-4 shrink-0 text-zinc-400 transition-transform ${on ? '' : '-rotate-90'}`} />
+              </button>
+              {!busy(r) && <button type="button" className="w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" onClick={() => away(r)} title="Put away (it stays in History)" aria-label="Put away" data-testid="result-away"><X className="w-4 h-4" /></button>}
+            </div>
+            {on && busy(r) && <Busy r={r} onOpen={onOpen} reload={load} />}
+            {on && !busy(r) && (<>
+              <div className={`px-4 pb-3 overflow-y-auto max-h-[min(38vh,400px)] text-[14px] leading-relaxed ${r.status === 'failed' ? 'text-red-600' : 'text-zinc-800'}`} tabIndex={0} data-testid="result-text"><Answer text={r.summary} /></div>
+              <div className="px-3 pb-3 flex flex-wrap items-center gap-2">
+                {bad && r.fix === 'key' && <button type="button" className={primary} onClick={onConnect}>Open the agents</button>}
+                {bad && r.fix === 'credit' && <button type="button" className={primary} onClick={onUse}>Show the credit</button>}
+                {bad && <button type="button" className={r.fix ? softBtn : primary} disabled={trying} onClick={() => again(r)} data-testid="result-again">{trying && <Loader2 className="w-4 h-4 animate-spin" />}Try again</button>}
+                {!bad && <button type="button" className={softBtn} onClick={() => copy(r)} data-testid="result-copy"><Copy className="w-4 h-4" />Copy</button>}
+                <button type="button" className={softBtn} onClick={() => onOpen(r.id)} data-testid="result-steps">What it did</button>
+              </div></>)}
+          </section>);
+      })}
+    </div>
+  );
+}

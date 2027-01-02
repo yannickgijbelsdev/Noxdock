@@ -399,3 +399,41 @@ def test_tips_are_only_what_an_agent_can_do():
     assert set(everything) == {"Write a news article", "What is possible in Other?"} and everything["Write a news article"]["asks"]
     assert set(on({"ai": "claude", "connector_ids": ["x"]})) == {"What is possible in Other?"}
     assert all(t["on"] == "Microsoft 365" for t in T.for_agent({"ai": "copilot"}, links)["tips"])
+
+
+def test_results_stay_above_the_prompt_until_put_away(monkeypatch):
+    import httpx
+
+    import agent as A
+    import ai
+    c = setup_owner()
+    asyncio.run(core.db().settings.update_one({"_id": "agent"}, {"$set": {"enabled": True, "api_key": core.encrypt("sk-x")}}, upsert=True))
+    say = {}
+
+    async def ask(*a, **k):
+        if isinstance(say["x"], Exception):
+            raise say["x"]
+        return {"content": [{"type": "text", "text": say["x"]}] if say["x"] else [], "usage": {}}
+    monkeypatch.setattr(ai, "ask", ask)
+
+    def work(x):
+        say["x"] = x
+        rid = c.post("/api/ai/work", json={"prompt": "Count the sites"}).json()["run_id"]
+        return next(r for r in c.get("/api/agent/mine").json()["runs"] if r["id"] == rid)
+    ok = work("There are **three**.")
+    assert ok["status"] == "done" and ok["summary"] == "There are **three**."
+    assert work("")["status"] == "failed"                                     # no answer isn't done
+    for e, fix, word in ((RuntimeError("Claude API 400: Your credit balance is too low"), "credit", "Top it up"), (RuntimeError("OpenAI API 401: bad"), "key", "ChatGPT"),
+                         (RuntimeError("Claude API 529: Overloaded"), None, "few minutes"), (httpx.ReadTimeout(""), None, "too long")):
+        r = work(e)
+        assert r["status"] == "failed" and r["fix"] == fix and word in r["summary"], r
+    left = c.get("/api/agent/mine").json()["runs"]
+    c.post(f"/api/agent/runs/{left[0]['id']}/seen")
+    assert left[0]["id"] not in [r["id"] for r in c.get("/api/agent/mine").json()["runs"]]
+    # the bar: the same work before says how long it takes, and waiting for an OK isn't work
+    at = lambda s: core.iso(core.now() - timedelta(seconds=s))      # noqa: E731
+    was = {"id": "w", "task_id": "t", "status": "done", "created_at": at(100), "started_at": at(100), "ended_at": at(0),
+           "log": [{"kind": "tool_call", "at": at(90)}, {"kind": "approved", "at": at(30)}]}
+    assert abs(A.worked(was) - 40) < 1
+    asyncio.run(core.db().agent_runs.insert_one(dict(was)))
+    assert abs(asyncio.run(A.usual({"task_id": "t", "ai": "claude"})) - 40) < 1

@@ -6,6 +6,7 @@ import { sunTimes, useTheme } from '../lib/theme';
 import { useAuth } from '../contexts/AuthContext';
 import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, Users, Volume2, VolumeX, Walk, X } from '../lib/icons';
 import { softBtn } from '../components/bits';
+import Results from '../components/OfficeResults';
 import { RunsDialog, RunView } from './AgentPage';
 import FlowsPage, { RunsPanel } from './FlowsPage';
 import { AgentsDialog, PlacePicker, PromptBar, UseDialog, WorkDialog } from '../components/OfficeWork';
@@ -59,6 +60,7 @@ export default function OfficePage() {
   const [work, setWork] = useState(null);             // { agent, prompt }
   const [team, setTeam] = useState(null);             // 'list' | 'new' | 'connect'
   const [history, setHistory] = useState(false);
+  const [started, setStarted] = useState(0);          // more work given: shown above the prompt
   const [use, setUse] = useState(false);              // what the API keys use
   const [waits, setWaits] = useState({ runs: 0, flows: 0 });      // what waits for an OK
   const [sky, setSky] = useState(null);               // { place, weather }; null: not known yet
@@ -148,7 +150,8 @@ export default function OfficePage() {
         {menu && <div className="absolute inset-0" onClick={() => setMenu('')} />}
         {now.ready && (
           <div className="absolute flex flex-col items-center gap-2 pointer-events-none" style={{ left: edges.left + 12, right: edges.right + 12, bottom: edges.bottom - PROMPT + 14 }}>
-            {mayWork && <PromptBar refresh={`${!!work}${!!team}${use}`} onMore={(w) => setWork(w)} onAgents={setTeam} onUse={() => setUse(true)} onStarted={(id) => { look(); if (id) toast.success('At work', { action: { label: 'Follow', onClick: () => setOpen({ kind: 'agent', id }) } }); }} />}
+            {mayWork && <Results refresh={started} onOpen={(id) => setOpen({ kind: 'agent', id })} onConnect={() => setTeam('connect')} onUse={() => setUse(true)} />}
+            {mayWork && <PromptBar refresh={`${!!work}${!!team}${use}`} onMore={(w) => setWork(w)} onAgents={setTeam} onUse={() => setUse(true)} onStarted={() => { look(); setStarted((n) => n + 1); }} />}
             <nav className="relative pointer-events-auto h-[58px] px-1.5 rounded-full bg-white clara-soft shadow-[0_18px_50px_rgba(16,24,40,0.2)] flex items-center gap-1" aria-label="Office" data-testid="office-bar">
               {mayWork && <Tool icon={Users} label="Agents" onClick={() => setTeam('list')} />}
               {mayWork && <Tool icon={History} label="History" onClick={() => setHistory(true)} waits={waits.runs} />}
@@ -184,7 +187,7 @@ export default function OfficePage() {
           </section>
         )}
       </div>
-      <WorkDialog open={!!work} hide={work?.hide} agentId={work?.agent} text={work?.prompt} onClose={() => setWork(null)} onAgents={(s) => { setWork(null); setTeam(s); }} onStarted={(id) => { setWork(null); look(); if (id) setOpen({ kind: 'agent', id }); }} />
+      <WorkDialog open={!!work} hide={work?.hide} agentId={work?.agent} text={work?.prompt} onClose={() => setWork(null)} onAgents={(s) => { setWork(null); setTeam(s); }} onStarted={() => { setWork(null); look(); setStarted((n) => n + 1); }} />
       <AgentsDialog open={!!team} start={team} onClose={() => setTeam(null)} onWork={(id) => { setTeam(null); setWork({ agent: id || null }); }} />
       <UseDialog open={use} onClose={() => setUse(false)} />
       <RunsDialog open={history} onClose={() => setHistory(false)} onRun={(id) => { setHistory(false); setOpen({ kind: 'agent', id }); }} />
