@@ -6,6 +6,7 @@ import { route, free, blockDisc, on } from './nav.js';
 import { moreDesks, CHAIRS, shown, view } from './plan.js';
 import { GROUND, BENCHES, DOOR as ENTRY } from './street.js';
 import { bite } from './orders.js';
+import { STAIRS, steps } from './lift.js';
 import { SPOT as BENCHSPOT } from './robot/bench.js';
 import { PROBE } from './robot/lab.js';
 
@@ -388,6 +389,7 @@ export class Office {
       const s = Math.min(d, a.spd * dt);
       p.pos.x += (Math.sin(p.yaw) * 0.4 + (dx / d) * 0.6) * s;
       p.pos.z += (Math.cos(p.yaw) * 0.4 + (dz / d) * 0.6) * s;
+      if (a.climb) p.pos.y = a.climb(p.pos.z);
       p.play('walk', { rate: Math.max(0.55, a.spd / ref) });
       dt = yield;
     }
@@ -395,7 +397,7 @@ export class Office {
   // ---- between the office and the street
   /** Whether somebody is downstairs, on the terrace or on the ground floor. */
   below(a) {
-    return a.p.pos.y < -1;
+    return !a.climb && a.p.pos.y < -1;
   }
   /** Whether two people are on the same storey. */
   level(a, o) {
@@ -405,7 +407,7 @@ export class Office {
     return { IN, OUT, HALL };
   }
   /** Noxdock: with the lift to another storey of the office. */
-  *storey(a, f) {
+  *storey(a, f, how) {
     f ||= 1;
     if (this.below(a)) {
       a.floor = f;
@@ -418,6 +420,13 @@ export class Office {
       yield* this.walk(a, ...IN);
       yield* this.go(a, ...OUT);
     }
+    if (how === 'stairs' || (!how && !a.you && Math.abs(f - a.floor) === 1 && Math.random() < 0.45)) {
+      while (a.floor !== f) yield* this.stairs(a, Math.sign(f - a.floor));
+      yield* this.go(a, ...OUT);
+      yield* this.go(a, ...IN);
+      a.trip = false;
+      return;
+    }
     yield* this.ride(a);
     yield* this.wait(1.4 + 0.5 * Math.abs(f - a.floor));
     a.floor = f;
@@ -426,6 +435,39 @@ export class Office {
     yield* this.go(a, ...OUT);
     yield* this.go(a, ...IN);
     a.trip = false;
+  }
+  /** Noxdock: one storey up (1) or down (-1) on the stairs of lift.js. Somebody you look at stays in sight the whole way. */
+  *stairs(a, way) {
+    const p = a.p,
+      from = a.floor,
+      watched = shown() === from,
+      up = way > 0,
+      first = up ? 1 : -1, // the flight on this storey, and then the one that the next storey has on its other side
+      swap = () => {
+        a.floor = from + way;
+        p.pos.y = 0;
+        on(a.floor);
+      };
+    if (p.pos.z > -8.1) yield* this.go(a, ...STAIRS.door);
+    yield* this.go(a, ...STAIRS.in);
+    a.climb = (z) => steps(first, z);
+    yield* this.go(a, ...(up ? STAIRS.up : STAIRS.down));
+    yield* this.go(a, ...(up ? STAIRS.upEnd : STAIRS.downEnd));
+    if (!watched) {
+      a.floor = from + way;
+      on(a.floor);
+      a.climb = (z) => steps(-first, z);
+      p.pos.y = steps(-first, p.pos.z);
+    } else {
+      const half = steps(first, -99);
+      a.climb = (z) => 2 * half - steps(first, z);
+    }
+    yield* this.go(a, ...(up ? STAIRS.downEnd : STAIRS.upEnd));
+    yield* this.go(a, ...(up ? STAIRS.down : STAIRS.up));
+    a.climb = null;
+    watched ? swap() : (p.pos.y = 0);
+    yield* this.go(a, ...STAIRS.in);
+    yield* this.go(a, ...STAIRS.door);
   }
   /** Down with the lift and out through the entrance. */
   *down(a) {
@@ -488,17 +530,20 @@ export class Office {
       o = this.R.out,
       up = this.all.filter((a) => !a.seat && !this.below(a) && a.floor === shown()),
       down = [...this.all, ...(this.visitors?.() || [])].filter((a) => !a.seat && this.below(a)),
-      moves = (a) => a.p.pos.x > 18.1 && a.p.pos.z < -6.6 && a.spd > 0.05,
+      L = this.R.lift,
+      inWell = (a) => a.p.pos.x > 19.72 && a.p.pos.z < -7.2,
+      moves = (a) => a.p.pos.x > 18.1 && a.p.pos.z < -6.6 && a.spd > 0.05 && !inWell(a),
       go = (k, on, a, b) => damp(k || 0, on ? 1 : 0, on ? a : b, dt);
     if (d) {
       d.k = go(d.k, up.some((a) => Math.hypot(a.p.pos.x - 18.1, a.p.pos.z - DOOR.z) < 1.55 && Math.abs(a.p.pos.z - DOOR.z) < 1.5), 5, 2.2);
       d.badge?.(d.k);
       d.leaf.rotation.y = d.k * 1.45;
       // the lift opens for whoever walks out of it or up to it
-      d.open(go(d.lift, up.some(moves), 7, 3.2));
+      d.open(go(d.lift, L?.want(this.watchAt === 'lift') ?? up.some(moves), 7, 3.2));
+      if (L) L.k = go(L.k, up.some((a) => inWell(a) && a.p.pos.z > -8.9 && Math.abs(a.p.pos.y) < 0.4 && a.spd > 0.05), 5, 2.4);
     }
     if (o) {
-      o.open(go(o.lift, down.some(moves), 7, 3.2));
+      o.open(go(o.lift, this.watchAt === 'hall' || down.some(moves), 7, 3.2));
       o.door(go(o.k, down.some((a) => Math.abs(a.p.pos.x - ENTRY.x) < 1.6 && Math.abs(a.p.pos.z - ENTRY.z) < 2.1), 6, 2));
     }
   }

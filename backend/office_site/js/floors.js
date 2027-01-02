@@ -28,6 +28,8 @@ export class Floors {
     room.floors = this;
     // the floor of the model has the shadows of the furniture in it that isn't here
     this.second.add(this.ground([0.03, 0.06, 5.94, 5.6], 'l__arch__floor'), this.ground([18.02, 0.03, 22.88, 4.74], 'l__arch__epoxy'), ...this.walls('#eef0f3', true));
+    this.stairs = this.ground([19.56, 7.04, 21.29, 7.985], 'l__arch__floor'); // the shadows of two plants were there
+    scene.add(this.stairs);
     this.show();
   }
   /** The group for what stands on one storey. */
@@ -45,6 +47,7 @@ export class Floors {
       const g = m.geometry,
         p = g.attributes.position,
         ix = g.index.array,
+        one = [],
         two = [],
         three = [],
         copy = COPIES.map(() => []);
@@ -54,6 +57,8 @@ export class Floors {
           Y = t.map((v) => -p.getZ(v)),
           box = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)],
           lounge = inside(LOUNGE, ...box);
+        if (/(leaf|soil|paint)$/.test(m.name) && inside([19.4, 7.05, 21.29, 8.2], ...box)) continue; // plants where the door to the stairs is now
+        one.push(...t);
         if (!lounge) two.push(...t);
         if (!lounge && !inside(DESKS, ...box)) three.push(...t);
         COPIES.forEach((c, k) => inside(c.from, ...box) && copy[k].push(...t));
@@ -64,7 +69,7 @@ export class Floors {
         o.setIndex(list);
         return o;
       };
-      this.sets.push({ m, g: [null, g, two.length < ix.length ? other(two) : g, three.length < ix.length ? other(three) : g] });
+      this.sets.push({ m, g: [null, one.length < ix.length ? other(one) : g, two.length < ix.length ? other(two) : g, three.length < ix.length ? other(three) : g] });
       copy.forEach((list, k) => {
         if (!list.length) return;
         // only the corners that are used, moved to the new place. They keep the light the model was given
@@ -200,6 +205,7 @@ export class Floors {
     if (out.yard) out.yard.position.y = -up;
     out.between(n - 1);
     door?.floor(n + 1);
+    this.room.lift?.show();
     if (n !== 3 && this.cook) this.cook.p.root.visible = false;
   }
   /** With Surroundings switched on again the terrace is a new one. */

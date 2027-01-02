@@ -16,6 +16,8 @@ import { Presentation as PhPresentationN } from '@phosphor-icons/react/dist/csr/
 import { SecurityCamera as PhSecurityCameraN } from '@phosphor-icons/react/dist/csr/SecurityCamera';
 import { Door as PhDoorN } from '@phosphor-icons/react/dist/csr/Door';
 import { Desk as PhDeskN } from '@phosphor-icons/react/dist/csr/Desk';
+import { Elevator as PhElevatorN } from '@phosphor-icons/react/dist/csr/Elevator';
+import { Stairs as PhStairsN } from '@phosphor-icons/react/dist/csr/Stairs';
 import { Coffee as PhCoffeeX } from '@phosphor-icons/react/dist/csr/Coffee';
 import { ForkKnife as PhForkKnifeX } from '@phosphor-icons/react/dist/csr/ForkKnife';
 import { SignIn as PhSignInX } from '@phosphor-icons/react/dist/csr/SignIn';
@@ -348,6 +350,8 @@ export const Presentation = wrap(PhPresentationN, 'Presentation');
 export const SecurityCamera = wrap(PhSecurityCameraN, 'SecurityCamera');
 export const Door = wrap(PhDoorN, 'Door');
 export const Desk = wrap(PhDeskN, 'Desk');
+export const Elevator = wrap(PhElevatorN, 'Elevator');
+export const Stairs = wrap(PhStairsN, 'Stairs');
 export const Lightbulb = wrap(PhLightbulbN, 'Lightbulb');
 export const SpeakerHifi = wrap(PhSpeakerHifiN, 'SpeakerHifi');
 export const Stop = wrap(PhStopN, 'Stop');

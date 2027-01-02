@@ -456,6 +456,7 @@ export class Probes {
   }
   sample(x, y, z, out, up) {
     // three.js coordinates; out = array of 6 Vector3: +x -x +y -y +z -z
+    if (x > 19.72 && z < -8.05 && y > -2.5) (x = 20.2), (z = -7.2), (y = Math.min(1.8, Math.max(1, y))); // Noxdock: in the stairwell, which the model doesn't have, the light of the lobby
     if (OUT.day && (z > 0.1 || y < -0.5)) {
       // out in the street, or on the ground floor on the way there (outside.js)
       const t = Math.min(1, Math.max(0, (z + 1.2) / 1.6));

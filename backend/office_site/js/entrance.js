@@ -63,7 +63,7 @@ export function entrance(scene, probes) {
   pane.rotation.y = Math.PI / 2;
   pane.position.set(0, H / 2 + 0.02, -lw / 2);
   leaf.add(pane);
-  // the lift: two steel leaves behind the wall, the floor it is on, the button
+  // the lift: two steel leaves behind the wall and the floor it is on. Its buttons and cabin are in lift.js
   const brushed = mat({ color: 0x9da2a3, metalness: 0.75, roughness: 0.42 }, LIFT.x, 1.3, LIFT.z + 0.5, 'lift'),
     halves = [-1, 1].map((s) => {
       const o = box(LIFT.w / 2 - 0.002, LIFT.h, 0.03, LIFT.x + (s * LIFT.w) / 4, LIFT.h / 2 + 0.006, LIFT.z, g, brushed);
@@ -98,13 +98,6 @@ export function entrance(scene, probes) {
     c.fillText(String(level), 96, 60);
   };
   const number = face(0.24, 0.1, 192, 80, digit, LIFT.x, LIFT.h + 0.2, -7.975, 0);
-  face(0.036, 0.036, 64, 64, (c) => {
-    c.strokeStyle = '#ffd9a6';
-    c.lineWidth = 7;
-    c.beginPath();
-    c.arc(32, 32, 26, 0, 7);
-    c.stroke();
-  }, 19.67, 1.14, -7.984, 0);
   // the name on the slats, seen through the door (editable via Picture -> Office name)
   const nameCv = document.createElement('canvas');
   nameCv.width = 1360;
@@ -167,6 +160,7 @@ export function entrance(scene, probes) {
   }
   return {
     leaf,
+    steel: brushed,
     name: nameTex,
     k: 0,
     lift: 0,

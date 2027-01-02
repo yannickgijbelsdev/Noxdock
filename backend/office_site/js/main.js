@@ -17,6 +17,7 @@ import { STATE } from './sim.js';
 import { Live } from './live.js';
 import { GROUND } from './street.js';
 import { Floors } from './floors.js';
+import { Lift, STOPS } from './lift.js';
 import { on as mapOf } from './nav.js';
 import { view as level, shown } from './plan.js';
 import { officeFeed, hasFeed } from './feed.js';
@@ -275,6 +276,10 @@ const VIEWS = {
   // Noxdock: the storeys above, see floors.js
   second: { e: [16.5, 1.8, 5.75], t: [9.6, 0.95, 3.5], f: 2 },
   restaurant: { e: [16.6, 1.85, 6.1], t: [9.2, 0.95, 4.3], f: 3 },
+  // on the storey you are on (f: 0). box: where the camera may be there
+  lift: { e: [18.42, 1.68, 9.28], t: [19.42, 1.32, 8.42], f: 0, box: [[18.38, 0.3, -9.32], [19.52, 2.25, -8.0]] },
+  stairs: { e: [20.05, 2.05, 8.2], t: [21.0, 1.25, 9.65], f: 0, box: [[19.84, 0.3, -11.4], [22.1, 3.3, -8.18]] },
+  hall: { e: [18.7, -2.55, 4.3], t: [19.25, -2.95, 7.7] },
 };
 /** Noxdock: looks at another storey. A short dark moment, like going down to the street. */
 function toFloor(n) {
@@ -291,8 +296,19 @@ function relevel() {
   envDirty = 1;
   reflect.ready = false;
   renderer.shadowMap.needsUpdate = true;
-  blink();
+  if (!quiet) blink();
 }
+/** Noxdock: a button in the lift was pressed. The doors are closed when this storey makes way for the other. */
+function press(n) {
+  room.lift.call(n, (to) => {
+    if (sim.watchAt !== 'lift') return;
+    if (to === 1) return view('hall');
+    quiet = true;
+    toFloor(to - 1);
+    quiet = false;
+  }, sim.sound);
+}
+let quiet = false;
 function blink() {
   if (T.manual || !document.body.classList.contains('ready')) return;
   document.body.classList.add('cut');
@@ -305,16 +321,20 @@ function look(e, t, k = 2.4) {
   goal.po = Math.acos(d.y / goal.d);
   goal.az = cam.az + wrap(Math.atan2(d.x, d.z) - cam.az);
   cam.k = k;
+  if (sim) sim.watchAt = null;
+  cam.box = null;
 }
 function view(n) {
   ui.setFollow(false);
   follow = null;
   tour = 0;
   const v = VIEWS[n];
-  if (!['overview', 'outside', 'ground'].includes(n)) toFloor(v.f || 1);
+  if (!['overview', 'outside', 'ground', 'hall'].includes(n)) toFloor(v.f === 0 ? level.n : v.f || 1);
   let e = v.e;
   if (n === 'overview' && innerWidth < innerHeight) e = [11.4, 26, -15];
   look(e, v.t);
+  sim.watchAt = n;
+  cam.box = v.box;
   mark(n);
 }
 const mark = (n) => {
@@ -508,6 +528,7 @@ function moveCamera(dt) {
     follow = null;
     tour = 0;
     cam.k = 8;
+    sim.watchAt = cam.box = null;
     const s = 3.2 * dt,
       a = cam.az;
     goal.t.x += (-Math.sin(a) * f + Math.cos(a) * r) * s;
@@ -541,11 +562,13 @@ function moveCamera(dt) {
     lobby = cam.t.z < -4.82,
     hall = cam.out && cam.t.z < 0.4,
     low = hall && cam.t.x < 17.3,
-    lo = cam.out ? (low ? GROUND0 : hall ? HALL0 : OUT0) : east ? (lobby ? LOB0 : LAB0) : LO,
-    hi = cam.out ? (low ? GROUND1 : hall ? HALL1 : OUT1) : east ? (lobby ? LOB1 : LAB1) : HI;
+    L0 = cam.out ? (low ? GROUND0 : hall ? HALL0 : OUT0) : east ? (lobby ? LOB0 : LAB0) : LO,
+    L1 = cam.out ? (low ? GROUND1 : hall ? HALL1 : OUT1) : east ? (lobby ? LOB1 : LAB1) : HI;
   if (goal.d < 8.2 || cam.out)
-    for (const a of ['x', 'y', 'z']) {
-      const v = eye[a];
+    for (const [i, a] of ['x', 'y', 'z'].entries()) {
+      const v = eye[a],
+        lo = { [a]: cam.box ? cam.box[0][i] : L0[a] },
+        hi = { [a]: cam.box ? cam.box[1][i] : L1[a] };
       if (v > 1e-4) d = Math.min(d, Math.max(0.4, (hi[a] - cam.t[a]) / v));
       else if (v < -1e-4) d = Math.min(d, Math.max(0.4, (lo[a] - cam.t[a]) / v));
     }
@@ -889,6 +912,7 @@ function captureEnv() {
 let ceilHidden = false;
 function showCeil(on) {
   ceilHidden = !on;
+  room.lift?.lid(!on);
   for (const m of room.ceil) {
     m.material.colorWrite = on;
     m.material.depthWrite = on;
@@ -903,7 +927,10 @@ let sel = null;
 const WORK = new Set(['music', 'coffee', 'robot', 'fleet', 'bench', 'hood', 'probe']); // what can be clicked on a working day too
 function hit(x, y) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera);
-  const h = ray.intersectObjects([...caps.filter((o) => sim.seen(o.userData.a)), ...things.picks.filter((o) => !cam.out && (level.n === 1 || (o.userData.thing === 'coffee' && sim.coffee?.there)) && (sim.fun || WORK.has(o.userData.thing)))], false)[0];
+  let h = ray.intersectObjects([...caps.filter((o) => sim.seen(o.userData.a)), ...things.picks.filter((o) => !cam.out && (level.n === 1 || (o.userData.thing === 'coffee' && sim.coffee?.there)) && (sim.fun || WORK.has(o.userData.thing)))], false)[0];
+  const near = sim.watchAt === 'lift' || cam.out || (camera.position.x > 18.1 && camera.position.z < -4.8) || !indoors(camera.position);
+  hover.lift = !you.on && near ? room.lift.hit(ray, sim.watchAt === 'lift', h?.distance) : null;
+  if (hover.lift) h = null;
   const g = cam.out ? ray.intersectObjects(staff.guests.filter((o) => o.cap).map((o) => o.cap), false)[0] : null;
   hover.guest = (g && (!h || g.distance < h.distance) && g.object.userData.guest) || null;
   if (hover.guest) return (hover.thing = null);
@@ -916,6 +943,7 @@ function pickAt(x, y) {
   if (you.on) return you.click(a, hover.thing, ray.ray, x, y);
   if (hover.guest) return window.noxdock.tell({ t: 'guest', kind: hover.guest.ticket.kind, id: hover.guest.ticket.id });
   if (a) return select(a);
+  if (hover.lift) return hover.lift > 0 ? press(hover.lift) : view(hover.lift);
   if (hover.thing) return ui.thing(hover.thing, x, y);
   // two quick clicks on the floor call the robot there
   const now = performance.now(),
@@ -1343,6 +1371,7 @@ async function start() {
   lib = l;
   await intro.step(2);
   floors = new Floors(scene, room);
+  room.lift = new Lift(scene, room, room.door.steel);
   things = new Things(room, floors.office);
   gear = new Gear(things);
   Object.assign(floors, { things, lib });
@@ -1963,6 +1992,7 @@ function frame(ms, first, dry) {
     staff.come();
   }
   staff.update(first ? 1 / 60 : Math.min(dt, 0.1), seen && shown() === 1, camera.position);
+  room.lift.update(Math.min(dt, 0.1));
   floors.update(first ? 1 / 60 : Math.min(dt, 0.1), camera.position, sim);
   dresser.update(dt);
   ui.update(dt);
@@ -2083,14 +2113,15 @@ function frame(ms, first, dry) {
     if (hover.x >= 0 && !drag.on) {
       hover.a = hit(hover.x, hover.y);
       if (sim.fun?.my) hover.a = hover.thing = null;
-      canvas.style.cursor = hover.a || hover.thing || hover.guest ? 'pointer' : 'grab';
+      canvas.style.cursor = hover.a || hover.thing || hover.guest || hover.lift ? 'pointer' : 'grab';
       const h = $('hint'),
         o = you.on && !hover.a && !hover.thing && !sim.fun?.my ? you.hover(ray.ray) : null;
       if (you.on && !hover.a && !hover.thing) canvas.style.cursor = o ? 'pointer' : 'default';
-      h.hidden = (!hover.thing && !o?.name) || !$('thing').hidden;
+      room.lift.lightUp(hover.lift > 0 ? hover.lift : null);
+      h.hidden = (!hover.thing && !hover.lift && !o?.name) || !$('thing').hidden;
       $('aim').classList.toggle('on', !!(hover.a || hover.thing || o?.name));
       if (!h.hidden) {
-        h.textContent = hover.thing ? ui.label(hover.thing) : o.name;
+        h.textContent = hover.thing ? ui.label(hover.thing) : hover.lift ? (hover.lift > 0 ? STOPS.find((s) => s[0] === hover.lift)[1] : hover.lift === 'lift' ? 'Lift' : 'Stairs') : o.name;
         h.style.transform = `translate(${hover.x + 14}px,${hover.y + 16}px)`;
       }
     }

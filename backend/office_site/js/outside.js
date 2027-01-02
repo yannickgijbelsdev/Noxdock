@@ -70,19 +70,26 @@ export function outside(scene, T, facade, panes, name, makeChair) {
 
   // ---- the ground floor, seen through its windows
   flat(g, M.floor, W0, BACK + 0.2, W1, 0, G + 0.012, 3);
-  flat(g, M.wall, W0, BACK + 0.2, W1, 0, UNDER, 3, true);
-  flat(g, M.inner, W0, BACK, W1, 0, -0.07, 3); // closes the space under the office for whoever looks from above
+  // the stairs go through both (lift.js)
+  const WELL = [19.74, -11.58, 22.22, -8.1],
+    around = (m, z0, y, down) => {
+      for (const [a, b, c, d] of [[W0, z0, WELL[0], 0], [WELL[2], z0, W1, 0], [WELL[0], WELL[3], WELL[2], 0], [WELL[0], z0, WELL[2], WELL[1]]]) if (d > b) flat(g, m, a, b, c, d, y, 3, down);
+    };
+  around(M.wall, BACK + 0.2, UNDER, true);
+  around(M.inner, BACK, -0.07); // closes the space under the office for whoever looks from above
   box(g, M.wall, W0, G, -7.2, 17.4, UNDER, -7.0);
   box(g, M.oak, 6.2, G, -7.0, 12.6, UNDER, -6.92, 1.6, true);
   box(g, M.oak, 17.4, G, BACK + 0.2, 17.55, UNDER, -1.6, 1.6, true);
-  box(g, M.wall, 20.35, G, BACK + 0.2, 20.5, UNDER, -1.6);
+  box(g, M.wall, 20.35, G, -8.2, 20.5, UNDER, -7.84);
+  box(g, M.wall, 20.35, G + 2.14, -7.84, 20.5, UNDER, -6.92); // over the door to the stairs
+  box(g, M.wall, 20.35, G, -6.92, 20.5, UNDER, -1.6);
   // the lift stands under the one upstairs
   box(g, M.oak, 17.55, G, -8.2, LIFT.x - LIFT.w / 2, UNDER, -8.06, 1.6, true);
   box(g, M.oak, LIFT.x + LIFT.w / 2, G, -8.2, 20.35, UNDER, -8.06, 1.6, true);
   box(g, M.oak, LIFT.x - LIFT.w / 2, G + LIFT.h, -8.2, LIFT.x + LIFT.w / 2, UNDER, -8.06, 1.6, true);
   box(g, M.wall, 18.2, G, -9.6, 19.7, UNDER, -9.5);
   const leaves = [-1, 1].map((s) => {
-      const o = box(g, M.steel, LIFT.x + (s * LIFT.w) / 4 - LIFT.w / 4, G + 0.014, LIFT.z - 0.03, LIFT.x + (s * LIFT.w) / 4 + LIFT.w / 4, G + LIFT.h, LIFT.z);
+      const o = box(g, M.steel, LIFT.x + (s * LIFT.w) / 4 - LIFT.w / 4, G + 0.014, -8.245, LIFT.x + (s * LIFT.w) / 4 + LIFT.w / 4, G + LIFT.h, -8.215);
       o.userData = { s, x: o.position.x };
       return o;
     }),

@@ -460,15 +460,16 @@ export class You {
   /** Noxdock: with the lift to the other storeys. */
   lifts() {
     const a = this.a;
-    return [1, 2, 3].filter((f) => f !== a.floor || this.sim.below(a)).map((f) => [f === 3 ? 'Go to the restaurant' : f === 2 ? 'Go to the second office' : 'Go to the office', () => this.run(this.ride(f))]);
+    const stairs = this.sim.below(a) ? [] : [[1, 'Take the stairs up'], [-1, 'Take the stairs down']].filter(([d]) => a.floor + d > 0 && a.floor + d < 4).map(([d, t]) => [t, () => this.run(this.ride(a.floor + d, 'stairs'))]);
+    return [1, 2, 3].filter((f) => f !== a.floor || this.sim.below(a)).map((f) => [f === 3 ? 'Go to the restaurant' : f === 2 ? 'Go to the second office' : 'Go to the office', () => this.run(this.ride(f, 'lift'))]).concat(stairs);
   }
-  *ride(way) {
+  *ride(way, how) {
     const S = this.sim,
       a = this.a;
     if (a.seat) yield* S.stand(a);
     if (way > 0) {
       this.to = null;
-      yield* S.storey(a, way);
+      yield* S.storey(a, way, how);
       if (this.first) this.yaw = a.p.yaw;
       return;
     }
