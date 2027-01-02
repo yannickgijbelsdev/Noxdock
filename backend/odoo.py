@@ -293,6 +293,8 @@ async def sync_invoices(s: dict) -> int:
         await C.db().invoices.update_one({"odoo_id": m["id"]}, {"$set": doc}, upsert=True)
         if m["id"] in before and before[m["id"]] not in ("paid", "in_payment") and doc["payment_state"] in ("paid", "in_payment") and doc["customer_id"]:
             paid_now.append(doc)
+    if 0 < len(rows) < 5000:          # cancelled, deleted or back to draft in Odoo: no longer an invoice here, so it can't stay "late" for ever
+        await C.db().invoices.update_many({"odoo_id": {"$nin": [m["id"] for m in rows]}, "open": {"$gt": 0}}, {"$set": {"open": 0, "payment_state": "cancelled"}})
     if paid_now:
         import flows
         for inv in paid_now:

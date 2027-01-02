@@ -201,7 +201,7 @@ async def refresh_dates(cid: str | None = None) -> dict:
         services, changed = c.get("services") or [], False
         for x in services:
             p = found.get(x.get("product_id"))
-            if x.get("status") not in ("active", "paused") or not p:
+            if x.get("status") not in ("active", "paused") or not p or x.get("noxdock_sub"):   # a subscription of Noxdock knows its own date
                 continue
             fresh = {"next_invoice": p["next_invoice"], "next_source": p["next_source"], "subscription": p["subscription"], "plan": p["plan"],
                      "last_invoice": p["last_invoice"], "last_invoice_date": p["last_invoice_date"]}

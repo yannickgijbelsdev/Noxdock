@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import ai as AI
+import billing
 import usage as U
 import core as C
 import flow_tools as FT
@@ -349,6 +350,7 @@ async def start_run(task_id: str, by: str, starter: Optional[dict] = None, seat:
     who = await AI.get_agent((t.get("agent") or {}).get("agent_id"))
     boss = starter or await R.person((t.get("agent") or {}).get("as_id") or t.get("created_by_id"))
     R.check(boss, ai=who["ai"])
+    await billing.guard_task(t)          # an overdue invoice: nothing starts for that customer until it's paid
     await ready(who, t.get("created_by_id"))
     talk, old = [], (t.get("agent") or {}).get("reply_to")
     if old and (old := await C.db().agent_runs.find_one({"id": old, "staff_id": t.get("created_by_id")}, {"_id": 0, "messages": 0, "log": 0})):

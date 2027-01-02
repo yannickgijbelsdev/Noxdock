@@ -217,7 +217,9 @@ async def nav_counts(request: Request):
                         "tone": "danger" if (C.is_manager(staff) or C.is_admin(staff)) and await C.db().orders.count_documents({"status": "new"}) else None},
             "/customers": {"count": await C.db().customer_messages.count_documents({"unread": True})
                            + (await C.db().quotes.count_documents({"approval.state": "pending", "state": {"$in": ["draft", "sent"]}}) if C.is_manager(staff) else 0),
-                           "tone": "warn"}}
+                           "tone": "warn"},
+            "/billing": {"count": await C.db().subscription_invoices.count_documents({"status": {"$in": ["waiting", "failed", "check"]}}) if (C.is_manager(staff) or C.is_admin(staff)) else 0,
+                         "tone": "warn"}}
     return {k: v for k, v in out.items() if C.can(staff, k.strip("/"))}
 
 
