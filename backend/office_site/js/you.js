@@ -645,7 +645,7 @@ export class You {
     return {
       tennis: () => [go('Play', () => ui.tennis())],
       arcade: () => [go('Play', () => ui.arcade())],
-      music: () => [go('Next record', () => ui.next()), [ui.sound.on ? 'Sound off' : 'Sound on', () => ui.setSound(!ui.sound.on)]],
+      music: () => [go('Choose a station', () => window.noxdock?.sonos())],
       bench: () => (this.sim.busy.bench0 ? [] : [go('Solder', this.work())]),
       fleet: () => [go('Go there', this.look(4))],
       hood: () => [go('Go there', this.look(4))],
@@ -685,7 +685,7 @@ export class You {
     }
     for (const s of [...S.seats, ...S.sofas, ...S.benches]) if ((s.y === GROUND) === below && !this.taken(s)) add(s.x, s.z, 1.15, 'Sit down', () => this.run(this.sit(s)));
     for (const [id, [x, yy, fx, fy]] of Object.entries(GO)) {
-      const c = (!S.fun && ['tennis', 'arcade', 'music'].includes(id)) || ['fleet', 'hood', 'probe'].includes(id) ? null : this.acts(id)[0];
+      const c = (!S.fun && ['tennis', 'arcade'].includes(id)) || ['fleet', 'hood', 'probe'].includes(id) ? null : this.acts(id)[0];
       if (c && !below) add(x + fx * 0.6, -(yy + fy * 0.6), 1.35, { tennis: 'Play table tennis', arcade: 'Play Bean Drop' }[id] || c[0], c[1]);
     }
     return L.sort((a, b) => a.c - b.c)[0] || null;

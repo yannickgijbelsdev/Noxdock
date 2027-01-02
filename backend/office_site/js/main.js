@@ -864,7 +864,7 @@ const hover = { x: -1, y: -1, a: null },
   ray = new THREE.Raycaster(),
   caps = [];
 let sel = null;
-const WORK = new Set(['coffee', 'robot', 'fleet', 'bench', 'hood', 'probe']); // what can be clicked on a working day too
+const WORK = new Set(['music', 'coffee', 'robot', 'fleet', 'bench', 'hood', 'probe']); // what can be clicked on a working day too
 function hit(x, y) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera);
   const h = ray.intersectObjects([...caps.filter((o) => sim.below(o.userData.a) === !!cam.out), ...things.picks.filter((o) => !cam.out && (sim.fun || WORK.has(o.userData.thing)))], false)[0];
@@ -2069,6 +2069,7 @@ const orders = new Orders({ sim: () => sim });
 $('pcofb').onclick = () => orders.open(true, sel);
 $('ordb').onclick = () => orders.open($('order').hidden, sel);
 ui.onOrder = () => orders.open(true);
+$('spk').onclick = () => window.noxdock?.sonos();
 $('plook').onclick = () => sel && who.open(sel.off ? null : sel);
 $('people').onclick = () => who.open(null);
 $('ptt').onclick = () => sel?.off && ui.tennis(sel);

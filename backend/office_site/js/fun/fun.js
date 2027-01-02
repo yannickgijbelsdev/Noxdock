@@ -1322,11 +1322,8 @@ export class Fun {
     this.things.update(dt, this.clock);
     const T = this.things,
       tn = this.tune;
-    if (tn) T.record.rotation.y -= dt * 3.49;
-    T.arm.rotation.y = damp(T.arm.rotation.y, tn ? -0.62 - 0.12 * Math.sin(this.clock * 0.02) : 0.05, 2, dt);
     const beat = tn ? Math.max(0, Math.cos(((this.clock * TUNES[tn].bpm) / 60) * 2 * Math.PI)) ** 4 : 0;
-    for (const c of T.cones) c.position.z = 0.092 + beat * 0.006;
-    T.meter.emissiveIntensity = tn ? 0.7 + beat * 0.9 : 0.2;
+    T.meter.emissiveIntensity = damp(T.meter.emissiveIntensity, window.noxdock?.radio() ? 3 : 0.1, 4, dt);
   }
   staff(dt) {
     // people come and go through the door until the number is right
@@ -1391,7 +1388,7 @@ export class Fun {
             : this.program === 'dance'
               ? 'groove'
               : 'slow';
-    this.sound.play(this.tune);
+    this.sound.play(null); // Noxdock: music comes from a real station, see OfficeSonos.js. The tune only gives dancers their rhythm
     if (!quiet || this.calm) return;
     if ((this.event -= dt) < 0) {
       this.event = U(45, 100);

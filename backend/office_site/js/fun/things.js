@@ -402,114 +402,56 @@ export class Things {
     const g = this.group(HIFI.x, HIFI.z, 0.6),
       wt = this.R.tex.walnut_c,
       wood = this.mat(g, { map: wt, color: 0xb98a62, roughness: 0.5 }),
-      dark = this.mat(g, { color: 0x101214, roughness: 0.38 }),
-      cone = this.mat(g, { color: 0x1b1d1f, roughness: 0.75 }),
-      metal = this.mat(g, { color: 0xc8cac8, metalness: 1, roughness: 0.28 }),
-      rug = this.mat(g, { color: 0xd8d2c4, roughness: 0.9 });
+      dark = this.mat(g, { color: 0x101214, roughness: 0.38 });
     this.add(g, soft(1.7, 0.4, 0.4, 0.012), wood, 0, 0.36, 0);
     for (let i = -1; i <= 1; i++) this.add(g, box(0.006, 0.34, 0.004), dark, i * 0.42, 0.36, 0.2);
     for (const s of [1, -1])
       for (const k of [1, -1]) this.add(g, new THREE.CylinderGeometry(0.013, 0.009, 0.17, 12), dark, s * 0.72, 0.085, k * 0.13);
     const y = 0.56;
-    // record player
-    this.add(g, soft(0.44, 0.06, 0.35, 0.01), wood, 0.12, y + 0.04, 0);
-    this.add(g, new THREE.CylinderGeometry(0.152, 0.152, 0.014, 48), metal, 0.07, y + 0.078, 0);
-    const vinyl = canvas(256, 256, (c) => {
-      c.fillStyle = '#0c0d0e';
-      c.fillRect(0, 0, 256, 256);
-      for (let r = 50; r < 124; r += 2) {
-        c.strokeStyle = `rgba(255,255,255,${0.03 + 0.05 * (r % 6 === 0)})`;
-        c.beginPath();
-        c.arc(128, 128, r, 0, 7);
-        c.stroke();
-      }
-      const s = c.createConicGradient(0, 128, 128);
-      for (const [k, a] of [
-        [0, 0],
-        [0.08, 0.22],
-        [0.16, 0],
-        [0.5, 0],
-        [0.58, 0.22],
-        [0.66, 0],
-        [1, 0],
-      ])
-        s.addColorStop(k, `rgba(255,255,255,${a})`);
-      c.fillStyle = s;
-      c.fillRect(0, 0, 256, 256);
-      c.fillStyle = '#e2673a';
-      c.beginPath();
-      c.arc(128, 128, 42, 0, 7);
-      c.fill();
-      c.fillStyle = '#f3e3bf';
-      c.fillRect(104, 108, 48, 5);
-      c.fillRect(112, 140, 32, 4);
-      c.beginPath();
-      c.arc(128, 128, 4, 0, 7);
-      c.fill();
-    });
-    this.record = this.add(
-      g,
-      new THREE.CylinderGeometry(0.148, 0.148, 0.004, 48),
-      [dark, this.mat(g, { map: vinyl, roughness: 0.32 }), dark],
-      0.07,
-      y + 0.088,
-      0,
-    );
-    this.arm = new THREE.Group();
-    this.arm.position.set(0.28, y + 0.11, -0.11);
-    g.add(this.arm);
-    this.add(this.arm, new THREE.CylinderGeometry(0.02, 0.02, 0.05, 18), metal, 0, -0.02, 0);
-    this.add(this.arm, new THREE.CylinderGeometry(0.004, 0.004, 0.23, 8), metal, 0, 0, 0.115, Math.PI / 2);
-    this.add(this.arm, box(0.016, 0.012, 0.034), dark, 0, -0.008, 0.23);
-    // amplifier with a soft light
-    this.add(g, soft(0.3, 0.09, 0.26, 0.008), dark, -0.34, y + 0.055, 0);
-    this.meter = this.mat(g, { color: 0x101010, emissive: 0xf0a63a, emissiveIntensity: 0.25, roughness: 0.3 });
-    this.add(g, box(0.09, 0.034, 0.003), this.meter, -0.4, y + 0.06, 0.131);
-    for (let i = 0; i < 3; i++)
-      this.add(g, new THREE.CylinderGeometry(0.013, 0.013, 0.014, 20), metal, -0.32 + i * 0.042, y + 0.055, 0.136, Math.PI / 2);
-    // speakers
-    this.cones = [];
-    for (const s of [1, -1]) {
-      this.add(g, soft(0.2, 0.36, 0.24, 0.01), wood, s * 0.71, y + 0.19, 0);
-      this.add(g, box(0.18, 0.33, 0.004), dark, s * 0.71, y + 0.19, 0.121);
-      this.cones.push(
-        this.add(
-          g,
-          new THREE.SphereGeometry(0.066, 24, 12, 0, 6.3, 0, 1.1).rotateX(Math.PI / 2),
-          cone,
-          s * 0.71,
-          y + 0.13,
-          0.092,
-        ),
-      );
-      this.add(g, new THREE.TorusGeometry(0.068, 0.006, 8, 32), metal, s * 0.71, y + 0.13, 0.124);
-      this.add(g, new THREE.SphereGeometry(0.02, 16, 10), metal, s * 0.71, y + 0.28, 0.112);
-    }
-    // a record sleeve leaning on the wall side
-    const sl = canvas(256, 256, (c) => {
-      c.fillStyle = '#16474a';
-      c.fillRect(0, 0, 256, 256);
-      ['#e2673a', '#f0a63a', '#ecd9a5'].forEach((k, i) => {
-        c.fillStyle = k;
-        c.beginPath();
-        c.arc(128, 170, 96 - i * 28, Math.PI, 0);
-        c.fill();
-      });
-      c.fillStyle = '#ecd9a5';
-      c.font = '700 26px "Instrument Sans", system-ui, sans-serif';
-      c.fillText('AFTER HOURS', 26, 46);
-    });
-    this.add(
-      g,
-      box(0.3, 0.3, 0.006),
-      [rug, rug, rug, rug, this.mat(g, { map: sl, roughness: 0.7 }), rug],
-      0.44,
-      y + 0.145,
-      -0.1,
-      -0.2,
-    );
-    this.fuse(g, [this.record, ...this.cones]);
-    this.fuse(this.arm);
+    // Noxdock: Sonos speakers instead of a record player. A wide one in the middle and two round-cornered ones beside it
+    const grille = (w, h) => {
+        const t = canvas(64, 64, (c) => {
+          c.fillStyle = '#2b2d2f';
+          c.fillRect(0, 0, 64, 64);
+          c.fillStyle = '#08090a';
+          for (let a = 0; a < 8; a++)
+            for (let b = 0; b < 8; b++) {
+              c.beginPath();
+              c.arc(4 + a * 8 + (b % 2) * 4, 4 + b * 8, 2.3, 0, 7);
+              c.fill();
+            }
+        });
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.repeat.set(w / 0.024, h / 0.024);
+        return this.mat(g, { map: t, roughness: 0.62, metalness: 0.25 });
+      },
+      /** A speaker with round corners seen from above, standing on y. */
+      speaker = (x, w, h, d, r) => {
+        const form = (a, b, q) => {
+          const o = new THREE.Shape(),
+            p = a / 2 - q,
+            k = b / 2 - q;
+          o.absarc(p, k, q, 0, Math.PI / 2);
+          o.absarc(-p, k, q, Math.PI / 2, Math.PI);
+          o.absarc(-p, -k, q, Math.PI, Math.PI * 1.5);
+          o.absarc(p, -k, q, Math.PI * 1.5, Math.PI * 2);
+          return o;
+        };
+        const up = (o, h, bevel) =>
+          new THREE.ExtrudeGeometry(o, { depth: h - bevel * 2, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3, curveSegments: 14 }).translate(0, 0, bevel).rotateX(-Math.PI / 2);
+        this.add(g, up(form(w, d, r), 0.014, 0.002), dark, x, y, 0);
+        this.add(g, up(form(w - 0.003, d - 0.003, r), h - 0.03, 0), grille(1, 1), x, y + 0.014, 0);
+        this.add(g, up(form(w, d, r), 0.017, 0.004), dark, x, y + h - 0.017, 0);
+        // the light on top: on while a station plays
+        this.add(g, new THREE.CylinderGeometry(0.0028, 0.0028, 0.002, 10), this.meter, x, y + h + 0.0005, d * 0.28);
+      };
+    this.meter = this.mat(g, { color: 0x101010, emissive: 0xe8fff2, emissiveIntensity: 0.1, roughness: 0.3 });
+    speaker(0, 0.364, 0.203, 0.154, 0.035);
+    for (const k of [1, -1]) speaker(k * 0.62, 0.12, 0.183, 0.13, 0.045);
+    // a few books and a bowl, so that the cabinet looks used
+    [0x7a4a2c, 0x2f4a5a, 0xd8d0bf].forEach((c, i) => this.add(g, box(0.2 - i * 0.012, 0.024, 0.145), this.mat(g, { color: c, roughness: 0.8 }), -0.34, y + 0.0135 + i * 0.0245, 0.01, 0, 0.1 - i * 0.16));
+    this.add(g, new THREE.LatheGeometry([[0, 0], [0.04, 0], [0.085, 0.05], [0.081, 0.052], [0.038, 0.008], [0, 0.008]].map((p) => new THREE.Vector2(...p)), 32), this.mat(g, { color: 0xb5623c, roughness: 0.55, side: THREE.DoubleSide }), 0.36, y + 0.002, 0);
+    this.fuse(g);
     this.shade(g, 1.95, 0.7, 0.6);
     this.pick('music', HIFI.x, 0.55, HIFI.z, 1.75, 1.0, 0.45);
   }

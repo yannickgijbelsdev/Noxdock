@@ -4,9 +4,10 @@ import { api, API } from '../lib/api';
 import { useLive } from '../lib/live';
 import { sunTimes, useTheme } from '../lib/theme';
 import { useAuth } from '../contexts/AuthContext';
-import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, Users, Volume2, VolumeX, Walk } from '../lib/icons';
+import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, SpeakerHifi, Stop, Users, Volume2, VolumeX, Walk } from '../lib/icons';
 import { softBtn } from '../components/bits';
 import Results from '../components/OfficeResults';
+import SonosDialog, { useRadio } from '../components/OfficeSonos';
 import { RunsDialog, RunView } from './AgentPage';
 import FlowsDialog, { RunsPanel } from './FlowsPage';
 import { AgentsDialog, PlacePicker, PromptBar, UseDialog, WorkDialog } from '../components/OfficeWork';
@@ -64,6 +65,8 @@ export default function OfficePage() {
   const [use, setUse] = useState(false);              // what the API keys use
   const [waits, setWaits] = useState({ runs: 0, flows: 0 });      // what waits for an OK
   const [sky, setSky] = useState(null);               // { place, weather }; null: not known yet
+  const [speakers, setSpeakers] = useState(false);    // the Sonos window
+  const radio = useRadio();
   const [moving, setMoving] = useState(false);        // choosing another town
   const at = useRef(null);
   at.current = sky?.place ? [sky.place.lat, sky.place.lon] : null;
@@ -85,6 +88,12 @@ export default function OfficePage() {
   const skyNow = useRef(null);
   skyNow.current = sky;
   useEffect(() => { tellSky(sky); }, [sky, tellSky]);
+  const quiet = useRef(radio.stop);
+  quiet.current = radio.stop;
+  const plays = radio.state === 'playing' ? radio.on.name : '';
+  const playsNow = useRef('');
+  playsNow.current = plays;
+  useEffect(() => { tell({ t: 'radio', name: plays }); }, [plays, tell]);
   useEffect(() => {
     const f = () => !document.hidden && api.get('/office/sky').then(({ data }) => setSky(data)).catch(() => {});
     f();
@@ -97,9 +106,11 @@ export default function OfficePage() {
     const hear = (e) => {
       if (!frame.current || e.source !== frame.current.contentWindow || e.data?.noxdock !== 'office') return;
       const m = e.data;
-      if (m.t === 'ready') { ready.current = true; tell({ t: 'edges', edges: room() }); tellSky(skyNow.current); look(); }
+      if (m.t === 'ready') { ready.current = true; tell({ t: 'edges', edges: room() }); tellSky(skyNow.current); tell({ t: 'radio', name: playsNow.current }); look(); }
       if (m.t === 'work' && mayWork && isId(m.agent)) setWork({ agent: m.agent });
       if (m.t === 'place') setMoving(true);
+      if (m.t === 'sonos') setSpeakers(true);
+      if (m.t === 'silence') quiet.current();
       if (m.t === 'state' && m.state && typeof m.state === 'object') setNow({ view: String(m.state.view || ''), walk: !!m.state.walk, sound: !!m.state.sound, ready: !!m.state.ready });
       if (m.t === 'open' && ['agent', 'flow'].includes(m.what?.kind) && isId(m.what.id)) setOpen({ kind: m.what.kind, id: m.what.id });
       if (m.t === 'keep' && m.choices && typeof m.choices === 'object') {
@@ -132,10 +143,15 @@ export default function OfficePage() {
     const q = new URLSearchParams(window.location.search);
     if (!q.get('state') || !(q.get('code') || q.get('error'))) return;
     window.history.replaceState(null, '', '/office');
+    if (q.get('state').startsWith('sonos-')) {       // or from Sonos, after linking the speakers
+      if (q.get('error')) { toast.error(`Sonos: ${q.get('error').slice(0, 200)}`); return; }
+      api.post('/sonos/finish', { code: q.get('code'), state: q.get('state') }).then(() => { toast.success('The Sonos speakers are linked'); setSpeakers(true); }).catch((e) => toast.error(errText(e)));
+      return;
+    }
     if (q.get('error')) { toast.error(`Microsoft: ${(q.get('error_description') || q.get('error')).split('\n')[0].slice(0, 200)}`); return; }
     api.post('/ai/copilot/finish', { code: q.get('code'), state: q.get('state') }).then(() => { toast.success('Copilot is connected to your account'); setTeam('list'); }).catch((e) => toast.error(errText(e)));
   }, []);
-  useEffect(() => { if ((open?.kind === 'agent' || work || team || history || use || pathname !== '/office') && document.fullscreenElement) document.exitFullscreen(); }, [open, work, team, history, use, pathname]);   // its window can't show over a full screen
+  useEffect(() => { if ((open?.kind === 'agent' || work || team || history || use || speakers || pathname !== '/office') && document.fullscreenElement) document.exitFullscreen(); }, [open, work, team, history, use, speakers, pathname]);   // its window can't show over a full screen
 
   const full = !!document.fullscreenElement;
   return (
@@ -162,6 +178,7 @@ export default function OfficePage() {
               <Tool icon={MapPin} label="Go to" on={menu === 'go'} onClick={() => setMenu(menu === 'go' ? '' : 'go')} />
               <Tool icon={Walk} label={now.walk ? 'Stop walking' : 'Walk'} on={now.walk} onClick={() => act('walk')} wide />
               <Tool icon={Settings} label="View" on={menu === 'look'} onClick={() => setMenu(menu === 'look' ? '' : 'look')} />
+              {radio.on && <Tool icon={Stop} label={`Stop ${radio.on.name}`} onClick={radio.stop} on iconOnly />}
               {document.fullscreenEnabled && <Tool icon={full ? ArrowsIn : ArrowsOut} label={full ? 'Leave full screen' : 'Full screen'} onClick={toggle} wide iconOnly />}
               {menu && (
                 <div className="absolute bottom-[68px] right-0 w-[250px] max-h-[calc(100vh-170px)] overflow-y-auto rounded-[22px] bg-white clara-soft shadow-[0_24px_60px_rgba(15,23,42,0.22)] p-2" role="menu" data-testid={`office-menu-${menu}`}>
@@ -172,6 +189,7 @@ export default function OfficePage() {
                   {menu === 'look' && (<>
                     <button type="button" role="menuitem" className={item} onClick={() => { setMenu(''); setMoving(true); }} data-testid="look-place"><MapPin className="w-[18px] h-[18px] text-zinc-500" /><span className="flex-1">My location</span><span className="text-[11.5px] text-zinc-500 text-right truncate max-w-[130px]">{sky?.place?.name}{sky?.weather && <span className="block">{sky.weather.temp !== null && `${sky.weather.temp}° `}{WEATHER[sky.weather.kind]}</span>}</span></button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('activity')}><Pulse className="w-[18px] h-[18px] text-zinc-500" />Live feed</button>
+                    <button type="button" role="menuitem" className={item} onClick={() => { setMenu(''); setSpeakers(true); }} data-testid="look-sonos"><SpeakerHifi className="w-[18px] h-[18px] text-zinc-500" /><span className="flex-1">Sonos speakers</span>{radio.on && <span className="text-[11.5px] text-zinc-500">{radio.on.name}</span>}</button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('sound')}>{now.sound ? <Volume2 className="w-[18px] h-[18px] text-zinc-500" /> : <VolumeX className="w-[18px] h-[18px] text-zinc-500" />}{now.sound ? 'Sound off' : 'Sound on'}</button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('offduty')}><Coffee className="w-[18px] h-[18px] text-zinc-500" />Off duty and games</button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('people')}><Users className="w-[18px] h-[18px] text-zinc-500" />How everyone looks</button>
@@ -188,6 +206,7 @@ export default function OfficePage() {
       {mayFlows && <FlowsDialog open={!!flowPath} id={flowPath?.[1]} />}
       <AgentsDialog open={!!team} start={team} onClose={() => setTeam(null)} onWork={(id) => { setTeam(null); setWork({ agent: id || null }); }} />
       <UseDialog open={use} onClose={() => setUse(false)} />
+      <SonosDialog open={speakers} onClose={() => setSpeakers(false)} radio={radio} />
       <RunsDialog open={history} onClose={() => setHistory(false)} onRun={(id) => { setHistory(false); setOpen({ kind: 'agent', id }); }} />
       <RunView runId={open?.kind === 'agent' ? open.id : null} onClose={() => setOpen(null)} />
     </div>

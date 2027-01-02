@@ -590,3 +590,55 @@ def test_credit_of_a_subscription_goes_first_and_starts_again(monkeypatch):
     assert now()["left"] == 10 and now()["level"] == "near"
     assert put(plan="team", standard=3, premium=2, renews="2027-04-20").json()["credit"]["claude"]["per"] == 260
     assert U.included(U.plan_of("openai", "business"), 100, 0, True) == 6000 and U.included(U.plan_of("claude", "pro")) == 0
+
+
+def test_sonos(monkeypatch):
+    import sonos as S
+    c = setup_owner()
+    d = c.get("/api/sonos").json()
+    assert [s["name"] for s in d["stations"]] == ["Topradio", "GRK", "538", "Qmusic België", "Qmusic Nederland"] and not d["linked"] and d["manager"]
+    assert c.post("/api/sonos/login").status_code == 409 and c.get("/api/sonos/groups").status_code == 409
+    assert c.put("/api/sonos/key", json={"key": "1234-abcd-5678", "secret": "very-secret"}).status_code == 200
+    assert "very-secret" not in c.get("/api/sonos").text
+    st = re.search(r"state=([^&]+)", c.post("/api/sonos/login").json()["url"]).group(1)
+    sent = []
+
+    class R:
+        def __init__(self, d, code=200):
+            self.status_code, self.d, self.content = code, d, b"x"
+
+        def json(self):
+            return self.d
+
+    class Web:
+        def __init__(self, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+
+        async def post(self, url, data=None, auth=None):
+            assert auth == ("1234-abcd-5678", "very-secret")
+            sent.append(data["grant_type"])
+            return R({"access_token": f"at{len(sent)}", "refresh_token": "rt", "expires_in": 86400})
+
+        async def request(self, method, url, json=None, headers=None):
+            path = url.removeprefix(S.API)
+            sent.append((method, path, json))
+            if headers["Authorization"] == "Bearer at1" and "playbackSession" in path:
+                return R({"error": "token"}, 401)          # ended early: renewed and tried once more
+            return R({"/households": {"households": [{"id": "H.1"}]}, "/households/H.1/groups": {"groups": [{"id": "G:1", "name": "Kantoor", "playbackState": "PLAYBACK_STATE_PLAYING", "playerIds": ["a", "b"]}]},
+                      "/groups/G%3A1/groupVolume": {"volume": 20}, "/groups/G%3A1/playbackSession": {"sessionId": "s1"}}.get(path, {}))
+    monkeypatch.setattr(S.httpx, "AsyncClient", Web)
+    assert c.post("/api/sonos/finish", json={"code": "c", "state": "sonos-x"}).status_code == 400
+    st = re.search(r"state=([^&]+)", c.post("/api/sonos/login").json()["url"]).group(1)
+    assert c.post("/api/sonos/finish", json={"code": "c", "state": st}).status_code == 200
+    assert c.post("/api/sonos/finish", json={"code": "c", "state": st}).status_code == 400
+    assert c.get("/api/sonos").json()["linked"]
+    assert c.get("/api/sonos/groups").json()["groups"] == [{"id": "G:1", "name": "Kantoor", "playing": True, "speakers": 2, "volume": 20, "station": None}]
+    assert c.post("/api/sonos/play", json={"group": "G:1", "station": "http://evil"}).status_code == 404
+    assert c.post("/api/sonos/play", json={"group": "G:other", "station": "grk"}).status_code == 404
+    assert c.post("/api/sonos/play", json={"group": "G:1", "station": "grk"}).status_code == 200
+    assert sent[-1][1] == "/playbackSessions/s1/playbackSession/loadStreamUrl" and sent[-1][2]["streamUrl"] == S.STATIONS["grk"][1] and "refresh_token" in sent
+    assert c.get("/api/sonos/groups").json()["groups"][0]["station"] == "grk"
+    assert c.post("/api/sonos/volume", json={"group": "G:1", "volume": 101}).status_code == 422
+    assert c.post("/api/sonos/stop", json={"group": "G:1"}).status_code == 200 and sent[-1][1].endswith("/playback/pause")
+    assert c.delete("/api/sonos").status_code == 200 and not c.get("/api/sonos").json()["has_key"]

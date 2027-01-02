@@ -284,7 +284,7 @@ export class FunUI {
   }
   // ---- things in the room
   label(id) {
-    return { tennis: 'Table tennis', arcade: 'Bean Drop', music: 'Record player', robot: 'Tray robot', coffee: 'Coffee robot', fleet: 'Weather', bench: 'Electronics bench', hood: 'Fume hood', probe: 'Test table' }[id];
+    return { tennis: 'Table tennis', arcade: 'Bean Drop', music: 'Sonos speakers', robot: 'Tray robot', coffee: 'Coffee robot', fleet: 'Weather', bench: 'Electronics bench', hood: 'Fume hood', probe: 'Test table' }[id];
   }
   thing(id, x, y) {
     const e = $('thing');
@@ -311,7 +311,7 @@ export class FunUI {
       line = this.robotLine(id) || {
         tennis: t?.full ? `${t.names[0]} ${t.score[0]} : ${t.score[1]} ${t.names[1]}` : 'Nobody is playing.',
         arcade: top ? `Best today: ${top.n}, ${top.s} points.` : 'Catch the beans, let the bugs fall.',
-        music: f?.tune ? `Playing: ${TUNES[f.tune].name}` : 'No music.',
+        music: window.noxdock?.radio() ? `${window.noxdock.radio()} is playing, only for you.` : 'Nothing is playing.',
       }[id],
       acts = {
         coffee: [
@@ -335,8 +335,8 @@ export class FunUI {
           ['Watch', () => this.goto('arcade')],
         ],
         music: [
-          ['Next record', () => this.next()],
-          [this.sound.on ? 'Sound off' : 'Sound on', () => this.setSound(!this.sound.on)],
+          ['Choose a station', () => window.noxdock?.sonos()],
+          ...(window.noxdock?.radio() ? [['Stop', () => window.noxdock.silence()]] : []),
         ],
       }[id];
     this.card(this.label(id), line, (this.page.you()?.on && this.page.you().acts(id)) || acts, x, y);

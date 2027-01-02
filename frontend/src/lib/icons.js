@@ -3,6 +3,8 @@
 // unchanged; each one renders the Phosphor equivalent.
 import React from 'react';
 import { ChatCircleDots as PhChatCircleDots } from '@phosphor-icons/react/dist/csr/ChatCircleDots';
+import { SpeakerHifi as PhSpeakerHifiN } from '@phosphor-icons/react/dist/csr/SpeakerHifi';
+import { Stop as PhStopN } from '@phosphor-icons/react/dist/csr/Stop';
 import { Lightbulb as PhLightbulbN } from '@phosphor-icons/react/dist/csr/Lightbulb';
 import { PushPin as PhPushPinN } from '@phosphor-icons/react/dist/csr/PushPin';
 import { PersonSimpleWalk as PhPersonSimpleWalkN } from '@phosphor-icons/react/dist/csr/PersonSimpleWalk';
@@ -345,3 +347,5 @@ export const SecurityCamera = wrap(PhSecurityCameraN, 'SecurityCamera');
 export const Door = wrap(PhDoorN, 'Door');
 export const Desk = wrap(PhDeskN, 'Desk');
 export const Lightbulb = wrap(PhLightbulbN, 'Lightbulb');
+export const SpeakerHifi = wrap(PhSpeakerHifiN, 'SpeakerHifi');
+export const Stop = wrap(PhStopN, 'Stop');

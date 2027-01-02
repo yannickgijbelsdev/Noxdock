@@ -53,11 +53,13 @@
     new MutationObserver(look).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     look();
   });
+  var plays = '';   // the station that plays in your browser
   var last = null, lost = false, ears = [];
   window.addEventListener('message', function (e) {
     if (!up || e.source !== up || !e.data || e.data.noxdock !== 'office') return;
     if (e.data.t === 'theme') return theme(e.data.theme);
     if (e.data.t === 'do') return act(e.data);
+    if (e.data.t === 'radio') { plays = String(e.data.name || '').slice(0, 40); return; }
     if (e.data.t === 'edges') return edges(e.data.edges);
     if (e.data.t === 'picture' && e.data.sun) sun = e.data.sun;
     if (e.data.t === 'sky') { sun = e.data.sun || sun; weather = e.data.weather || null; town = String(e.data.town || '').slice(0, 60); asked = !!e.data.known; return; }
@@ -71,6 +73,9 @@
     weather: function () { return weather; },
     town: function () { return { name: town, known: asked }; },
     place: function () { tell({ t: 'place' }); },
+    radio: function () { return plays; },
+    sonos: function () { tell({ t: 'sonos' }); },
+    silence: function () { tell({ t: 'silence' }); },
     hear: function (f) { ears.push(f); if (last) f(last, lost); },
     first: function () { return new Promise(function (ok) { window.noxdock.hear(function (p) { if (p) ok(p); }); }); },
     work: function (d) { if (d && d.work) tell({ t: 'work', agent: d.work }); },
