@@ -44,3 +44,4 @@ The page runs sandboxed (see `backend/office.py`). Don't serve it from `frontend
 - Koodh's pattern and logo as frosted film on the glass of the meeting room and the server room (`film()` in `js/robot/lab.js`).
 - At night (`js/hours.js`, 22:00 to 7:00) the office is closed: no chef, no food, no strolls outside, fewer lamps. Agents work on.
 - Nobody starts table tennis when nobody else is free to play.
+- The street: `js/stops.js` (bus shelters, and one picture with number plates, bus signs and the poster), `js/traffic.js` (the crossing with lights, buses that stop, people who get on and off, umbrellas and wipers in the rain, less traffic at night: `crowd()` in `js/hours.js`).

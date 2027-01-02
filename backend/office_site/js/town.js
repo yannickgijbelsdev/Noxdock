@@ -8,7 +8,7 @@
 //  - with Surroundings switched off, nothing of it is made
 import * as THREE from 'three';
 import { traffic } from './traffic.js';
-import { GROUND as G, ROAD, CROSS, ZEBRA, POLES, STREET_TREES, POLE_STEP, TERRACE } from './street.js';
+import { GROUND as G, ROAD, CROSS, ZEBRA, POLES, STREET_TREES, POLE_STEP, TERRACE, SHELTERS } from './street.js';
 
 const TAU = Math.PI * 2,
   ease = (a, b, x) => ((x = Math.min(1, Math.max(0, (x - a) / (b - a)))), x * x * (3 - 2 * x)),
@@ -59,6 +59,7 @@ export function town(scene, SUN, full = true) {
       lampK: { value: 0 },
       thick: { value: 420 },
       white: { value: 0 },
+      rainK: { value: 0 },
       cover: { value: null },
       hole: { value: new THREE.Vector4() },
     },
@@ -199,12 +200,15 @@ export function town(scene, SUN, full = true) {
           }
       }
     }
-  if (full)
-    for (const [x, z, d] of [[ZEBRA[0] - 0.75, ROAD[0] - 0.45, 1], [ZEBRA[1] + 0.75, ROAD[1] + 0.45, -1]]) {
-      block(x - 0.05, x + 0.05, z - 0.05, z + 0.05, G, G + 3.1, 3, 1, 0, [0.05, 0.055, 0.06]);
-      block(x - 0.15, x + 0.15, z - 0.13, z + 0.13, G + 2.35, G + 3.2, 3, 1, 0, [0.025, 0.025, 0.028]);
-      [[0.09, 0.008, 0.006], [0.09, 0.05, 0.006], [0.02, 0.62, 0.3]].forEach((c, i) => block(x - d * 0.155 - 0.008, x - d * 0.155 + 0.008, z - 0.08, z + 0.08, G + 2.93 - i * 0.26, G + 3.09 - i * 0.26, i === 2 ? 5 : 3, 1, 0, c));
-    }
+  // Noxdock: street lamps: a straight post with a flat head over the road, lit from below after dark
+  for (const [x, z] of POLES) {
+    const c = [0.17, 0.18, 0.19];
+    block(x - 0.11, x + 0.11, z - 0.11, z + 0.11, G, G + 0.9, 3, 1, 0, c);
+    block(x - 0.055, x + 0.055, z - 0.055, z + 0.055, G + 0.9, G + 6, 3, 1, 0, c);
+    block(x - 0.035, x + 0.035, z, z + 1.0, G + 5.9, G + 5.97, 3, 1, 0, c);
+    block(x - 0.15, x + 0.15, z + 0.85, z + 1.65, G + 5.9, G + 5.98, 3, 1, 0, c);
+    block(x - 0.11, x + 0.11, z + 0.92, z + 1.58, G + 5.885, G + 5.9, 5, 1, 0, [0.9, 0.76, 0.54]);
+  }
   if (full)
   for (const [x, z] of STREET_TREES) trees.push({ x, z, h: U(6.8, 8), kind: 0, near: Math.abs(x - 11) < 22, street: true });
   {
@@ -499,6 +503,7 @@ export function town(scene, SUN, full = true) {
     });
   if (full) {
     for (const [x] of POLES) shine(x, ROAD[0] + 1, 20, 0.85);
+    for (const q of SHELTERS) shine(q.x, q.back + q.face * 0.8, 2.6, 0.9);
     for (const [x, z] of PATH_LAMPS) shine(x, z, 5, 0.8);
     // from the glass fronts of ground floors
     for (const [x0, x1, z0, z1] of [...houses, [-0.4, 23.3, -11.7, 0]])
@@ -557,6 +562,10 @@ export function town(scene, SUN, full = true) {
             float bays=bar(p.y,${f1(ROAD[1] - 2.34)},${f1(ROAD[1] - 2.24)},s); paint=max(paint,bays);
             float z=bar(p.x,${f1(ZEBRA[0] - 0.5)},${f1(ZEBRA[1] + 0.5)},s); paint=mix(paint,bar(fract((p.y-${f1(ROAD[0])})/1.)*1.,.25,.75,s)*bar(p.x,${f1(ZEBRA[0])},${f1(ZEBRA[1])},s),z);
             c=mix(c,vec3(.55,.54,.5),paint*free*(.55+.45*smoothstep(.25,.5,n1(p*6.)*.6+n1(p*23.)*.4)));
+            // where to wait for a red light
+            float lines=${[...CROSS, ZEBRA].map(([a, b]) => `bar(p.x,${f1(a - 1.35)},${f1(a - 0.95)},s)*bar(p.y,${f1((ROAD[0] + ROAD[1] - 2.3) / 2 + 0.1)},${f1(ROAD[1] - 2.4)},s)+bar(p.x,${f1(b + 0.95)},${f1(b + 1.35)},s)*bar(p.y,${f1(ROAD[0] + 0.15)},${f1((ROAD[0] + ROAD[1] - 2.3) / 2 - 0.1)},s)`).join('+')};
+            lines+=${CROSS.map(([a, b]) => `bar(p.y,${f1(ROAD[0] - 1.4)},${f1(ROAD[0] - 1)},s)*bar(p.x,${f1(a + 0.15)},${f1((a + b) / 2)},s)+bar(p.y,${f1(ROAD[1] + 1)},${f1(ROAD[1] + 1.4)},s)*bar(p.x,${f1((a + b) / 2)},${f1(b - 0.15)},s)`).join('+')};
+            c=mix(c,vec3(.55,.54,.5),min(1.,lines)*.85);
             c*=mix(.62,1.,smoothstep(0.,.5,min(abs(p.y-${f1(ROAD[0])}),abs(p.y-${f1(ROAD[1])})))); }
           else { vec2 lo=p-k.xz, hi=k.yw-p; float edge=min(min(lo.x,lo.y),min(hi.x,hi.y));
             // slabs in a running bond, a kerb of granite at the edge, and grass in the yard behind the houses
@@ -584,14 +593,6 @@ export function town(scene, SUN, full = true) {
       stem([V(x, G, z), V(x, G + 1.8, z), V(x, G + 3.5, z)], 0.045, 0.04, 8, [0.045, 0.05, 0.052]);
       stem([V(x, G + 3.5, z), V(x, G + 3.53, z), V(x, G + 3.56, z)], 0.24, 0.22, 14, [0.045, 0.05, 0.052]);
     }
-  if (full) for (const [x, z] of POLES) {
-    const arm = ROAD[0] + 0.95,
-      dark = [0.045, 0.05, 0.052],
-      p = [V(x, G, z), V(x, G + 3, z), V(x, G + 5.6, z), V(x, G + 5.95, z + 0.18), V(x, G + 6, arm - 0.25)];
-    stem(p, 0.062, 0.034, 10, dark);
-    stem([V(x, G, z), V(x, G + 0.5, z), V(x, G + 1.05, z)], 0.09, 0.085, 10, dark);
-    stem([V(x, G + 5.97, arm - 0.3), V(x, G + 5.97, arm + 0.05), V(x, G + 5.96, arm + 0.4)], 0.09, 0.09, 8, dark);
-  }
   // ---- wood
   {
     const b = new THREE.BufferGeometry();
@@ -662,7 +663,7 @@ export function town(scene, SUN, full = true) {
   // what shines after dark, under the arm
   {
     // four numbers each: where, and how large. Red ones have a size below 0
-    const P = full ? [...POLES.map(([x]) => [x, G + 5.86, ROAD[0] + 1.0, 0.3]), ...PATH_LAMPS.map(([x, z]) => [x, G + 3.46, z, 0.36]), ...beacons.map(([x, y, z]) => [x, y + 0.2, z, -0.9])] : [],
+    const P = full ? [...POLES.map(([x]) => [x, G + 5.86, ROAD[0] + 0.75, 0.3]), ...PATH_LAMPS.map(([x, z]) => [x, G + 3.46, z, 0.36]), ...beacons.map(([x, y, z]) => [x, y + 0.2, z, -0.9])] : [],
       b = new THREE.BufferGeometry();
     b.setAttribute('position', new THREE.Float32BufferAttribute(P.flatMap((q) => q.slice(0, 3)), 3));
     b.setAttribute('wide', new THREE.Float32BufferAttribute(P.map((q) => q[3]), 1));
@@ -749,7 +750,8 @@ export function town(scene, SUN, full = true) {
       share.ambC.value.set(mix(0.06, 1.05 * c, d), mix(0.072, 1.08 * c, d), mix(0.115, 1.14 * c, d));
       share.sunC.value.set(2.9 * sun, 2.45 * sun, 1.75 * sun).multiplyScalar(0.4 + 0.6 * v);
       share.hazeC.value.set(mix(0.17, mix(0.95, 0.95, cloud), d), mix(0.17, mix(1.2, 1.02, cloud), d), mix(0.25, mix(1.42, 1.1, cloud), d));
-      share.lampK.value = 1 - ease(0.25, 0.62, v);
+      share.lampK.value = 1 - ease(0.2, 0.44, v); // the lamps go on a quarter of an hour before the sun sets
+      share.rainK.value = sky.rain;
     },
   };
 }

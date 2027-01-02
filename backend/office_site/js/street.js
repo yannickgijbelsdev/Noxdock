@@ -9,6 +9,14 @@ export const TERRACE = [-3.6, 0, 26.5, 7.2];
 export const ROAD = [10.2, 18.6];
 export const CROSS = [[-33, -24], [40, 49]];
 export const ZEBRA = [21.6, 24.8];
+/**
+ * Noxdock: bus stops. x: the middle of the shelter, back: its back wall, face: which way it opens, along z. bus: where the middle of the
+ * bus stands, dir: which way it drives. Its front door is 4.7 m ahead of the middle.
+ */
+export const SHELTERS = [
+  { x: -9.6, back: 8.0, face: 1, bus: -6.2, dir: -1 },
+  { x: 0, back: 20.9, face: -1, bus: -3.2, dir: 1 },
+];
 /** Benches: places to sit like the sofas indoors, two to a bench. Then where each bench stands. */
 export const SEAT = 0.43;
 export const STANDS = [[4.85, 3.35], [12.35, 3.35]];
@@ -17,7 +25,7 @@ export const BENCHES = STANDS.flatMap(([x, z]) => [-0.5, 0.5].map((d) => ({ x: x
 export const POLE_STEP = 22;
 export const POLES = [-5.5, 16.5, 38.5, -49.5, -71.5, -93.5, 60.5, 82.5, 104.5].map((x) => [x, ROAD[0] - 0.5]);
 export const STREET_TREES = [
-  ...[-14, -2.2, 27.2, 34.5, -44, -56, -80, 55, 70, 92].map((x) => [x, ROAD[0] - 1.15]),
+  ...[-15, 0.8, 27.2, 32.8, -44, -56, -80, 55, 70, 92].map((x) => [x, ROAD[0] - 1.15]),
   ...[-17, -5.5, 6.5, 13.6, 29.5, -42, -60, -84, 54, 72, 90].map((x) => [x, ROAD[1] + 1.15]),
 ];
 /** Planters with tall grass: middle x, z, length, depth. Low lamps: x, z. */

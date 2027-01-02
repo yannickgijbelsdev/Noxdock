@@ -4,7 +4,9 @@
 //  - all vehicles of one kind are one drawing (instances), and so are all limbs and tubes of people and bicycles
 //  - every driver keeps a distance to who is in front, and stops for a red light. They drive on the right
 import * as THREE from 'three';
-import { GROUND as G, ROAD, CROSS } from './street.js';
+import { GROUND as G, ROAD, CROSS, ZEBRA, SHELTERS } from './street.js';
+import { crowd } from './hours.js';
+import { prints, shelters, cut, PLATE, PLATES, SIGN } from './stops.js';
 
 const LOW = G - 0.13,
   MIDDLE = (ROAD[0] + ROAD[1] - 2.3) / 2,
@@ -88,7 +90,7 @@ function body(K) {
         P.push(ax + Math.cos(a) * K.r, K.r + Math.sin(a) * K.r, out);
         PART.push(1, ax, s);
       }
-      P.push(ax, K.r, out - s * 0.02);
+      P.push(ax, K.r, out + s * 0.004);
       PART.push(1, ax, s);
       const tread = P.length / 3;
       for (const z of [out, out - s * 0.2])
@@ -133,9 +135,14 @@ function shader(K, name) {
   return {
     vertexShader: `attribute vec3 part; attribute vec4 at,st; attribute vec3 tint; varying vec3 w,n,o,on,pt,c; varying vec4 s;
       void main(){ o=position; on=normal; pt=part; s=st; c=tint; mat3 m=mat3(at.z,0.,at.w, 0.,1.,0., -at.w,0.,at.z); w=m*position+vec3(at.x,${f2(LOW)},at.y); n=m*normal; gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`,
-    fragmentShader: `varying vec3 w,n,o,on,pt,c; varying vec4 s; AIR ${MIRROR}
+    fragmentShader: `varying vec3 w,n,o,on,pt,c; varying vec4 s; uniform sampler2D words; uniform float time,rainK; AIR ${MIRROR}
+      float seg(vec2 p, vec2 b, float e){ float h=clamp(dot(p,b)/dot(b,b),0.,1.); return 1.-smoothstep(.007,.016+e,length(p-b*h)); }
       float line(float x, float at, float px){ return 1.-smoothstep(.006,.012+px,abs(x-at)); }
+      float sign1(float x){ return x<0.?-1.:1.; }
       float in2(float x, float a, float b, float e){ return smoothstep(a-e,a+e,x)*(1.-smoothstep(b-e,b+e,x)); }
+      vec3 cabin(vec3 q, float id){ // in the bus: a lit ceiling, seats, and somebody in some of them
+        float a=q.x/.86, i=floor(a), who=step(.45,fract(sin(i*12.9+id*3.7)*437.5)); vec2 h=vec2((fract(a)-.5)*.86,q.y-1.56); float p=max(1.-smoothstep(.1,.125,length(h)),(1.-smoothstep(.17,.2,abs(h.x)))*(1.-smoothstep(-.16,-.13,h.y)))*who;
+        vec3 o1=vec3(1.,.87,.66)*(.28+.5*smoothstep(1.3,2.5,q.y)); o1=mix(o1,vec3(.03,.04,.07),step(q.y,1.36)*step(.12,fract(a+.5))); return mix(o1,vec3(.03,.024,.022),p); }
       void main(){ vec3 N=normalize(n), e=normalize(w-cameraPosition), q=o, k=c, glow=vec3(0.); float px=length(fwidth(o))*.7, gl=0., shine=1., az=abs(o.z)/${f2(K.W / 2)};
         if(dot(N,e)>0.) N=-N;
         vec3 M=abs(normalize(on));
@@ -148,8 +155,11 @@ function shader(K, name) {
           ${bus
             ? `float win=in2(q.y,1.12,2.52,px)*in2(q.x,-5.45,5.5,px)*side; win*=1.-${sum([-4.2, -2.8, -1.4, 0, 1.4, 2.8, 4.1], (x) => `line(q.x,${f2(x)},px+.03)`)};
                gl=max(clamp(win,0.,1.),step(.55,M.x)*in2(q.y,1.05,2.5,px)*step(az,.93)); float sign=step(.55,M.x)*step(0.,q.x)*in2(q.y,2.56,2.84,px)*step(az,.62); k=mix(k,vec3(.01),sign);
-               float dots=step(.5,fract(q.z*17.))*step(.5,fract(q.y*17.))*step(.45,fract(sin(floor(q.z*9.)*12.9+s.z*40.)*437.)); glow+=vec3(1.5,.62,.08)*dots*sign*in2(q.y,2.6,2.8,px);
-               if(q.y<1.02) k=mix(k,vec3(.5,.34,.02),in2(q.y,.78,.9,px)*side); gl=max(gl,step(0.,-q.z)*0.);`
+               float flank=side*in2(q.y,2.58,2.84,px)*in2(abs(q.x-2.2),-1.,.72,px); sign=max(sign,step(.55,M.x)*step(q.x,0.)*in2(q.y,2.6,2.86,px)*step(az,.58)); sign=max(sign,flank); k=mix(k,vec3(.006),sign);
+               vec2 U=flank>.5?vec2(.5+(q.x-2.2)*sign1(q.z)/1.44,(q.y-2.58)/.26):q.x>0.?vec2(.5-q.z/1.55,(q.y-2.56)/.28):vec2(.5+q.z/1.45,(q.y-2.6)/.26);
+               glow+=texture2D(words,${cut(SIGN, 's.z')}).rgb*sign*(.9+.9*lampK);
+               if(q.y<1.02) k=mix(k,vec3(.5,.34,.02),in2(q.y,.78,.9,px)*side); 
+               float door=side*step(0.,q.z)*in2(q.y,.36,2.5,px)*max(in2(q.x,-.66,.66,px),in2(q.x,4.14,5.2,px)); gl=max(gl,door*in2(q.y,.5,2.42,px)*(1.-line(q.x,0.,px+.02))*(1.-line(q.x,4.67,px+.02))); float ajar=door*s.w*(1.-step(.55,abs(fract(q.x/.65+.05)-.5)*0.)); gl*=1.-ajar; k=mix(k,vec3(.25,.22,.17)*(.3+.7*lampK),ajar); glow+=ajar*vec3(1.,.86,.62)*(.05+.35*lampK)*smoothstep(.3,2.4,q.y);`
             : `float win=side*in2(t,.05,.86,px)*in2(q.x,${van ? f2(0.68) : 'back+.13'},front-.12,px); win*=1.-clamp(${sum(K.posts, (x) => `line(q.x,${f2(x)},px+.045)`)},0.,1.);
                float shield=(1.-side)*step(.12,M.x)*in2(t,.03,.95,px)*step(az,${van ? '.9' : '.76'});
                gl=max(win,shield*max(step(${f2(c - 0.03)},q.x),${van ? '0.' : `step(q.x,${f2(b + 0.03)})`}));`}
@@ -163,11 +173,15 @@ function shader(K, name) {
           float hl=f*in2(q.y,ly-.075,ly+.06,px)*in2(az,.56,1.1,px); k=mix(k,vec3(.5),hl); glow+=hl*vec3(1.,.95,.86)*(.35+5.*lampK+2.*step(thick,120.));
           float tl=r*in2(q.y,ly-.02,ly+${van || bus ? '.3' : '.13'},px)*in2(az,${van || bus ? '.86' : '.6'},1.1,px); k=mix(k,vec3(.25,.008,.006),tl); glow+=tl*vec3(1.,.03,.015)*(.06+1.1*lampK+1.7*s.y);
           float gr=f*step(.5,M.x)*in2(q.y,ly-.2,ly+.03,px)*step(az,.5); k=mix(k,vec3(.014),gr*.95);
-          float pl=step(.5,M.x)*in2(q.y,.4,.52,px)*step(abs(q.z),.27)*max(f,r); k=mix(k,mix(vec3(.62),vec3(.25,.01,.01),step(.5,fract(q.z*9.))*step(abs(q.y-.46),.03)),pl); glow+=pl*r*lampK*.12;
+          float pl=step(.5,M.x)*in2(q.y,.4,.53,px*.5)*step(abs(q.z),.295)*max(f,r);
+          if(pl>.01){ vec2 U=vec2(.5-q.z*sign1(q.x)/.59,(q.y-.4)/.13); vec3 t1=texture2D(words,${cut(PLATE, `floor(fract(s.z*7.31)*${PLATES}.)`)}).rgb; k=mix(k,t1*.62,pl); glow+=pl*t1*lampK*(.1+.22*r); shine*=1.-.8*pl; }
+          // wipers, when it rains
+          if(rainK>.02&&q.x>0.){ float up=${bus ? 'q.y-1.1' : van ? 't*1.2' : 't*.78'}, sw=.15+1.5*(.5-.5*cos(time*(3.+2.5*rainK)+s.z*6.)); vec2 arm=vec2(cos(sw),sin(sw))*${bus ? '.95' : van ? '.68' : '.52'};
+            float wp=step(.12,M.x)*max(seg(vec2(q.z+${bus ? '1.0' : van ? '.72' : '.6'},up),arm,px),seg(vec2(q.z${bus ? '-.02' : van ? '-.04' : '-.02'},up),arm,px))*step(0.,up); gl*=1.-wp; k=mix(k,vec3(.008),wp); }
         }
         float l=max(dot(N,S),0.)*1.2*sunny(w), low=mix(.45,1.,smoothstep(.0,.9,o.y)); vec3 R=reflect(e,N); float F=.04+.96*pow(1.-max(-dot(e,N),0.),5.);
         vec3 col=lit(k*low,l); vec3 m=mirrored(R);
-        if(gl>.01){ vec3 g=vec3(.012,.015,.017)*ambC+${bus ? 'vec3(1.,.86,.62)*lampK*.5*(.6+.4*sin(o.x*4.))' : 'vec3(0.)'}; col=mix(col,g+m*(F*.75+.025),gl); }
+        if(gl>.01){ vec3 g=vec3(.012,.015,.017)*ambC+${bus ? 'cabin(o,s.z)*(.05+.36*lampK)' : 'vec3(0.)'}; col=mix(col,g+m*(F*.75+.025),gl); }
         col+=m*F*shine*(1.-gl)*.9+sunC*pow(max(dot(R,S),0.),240.)*3.*sunny(w)*max(shine,gl);
         col+=(k+.05*shine)*lampsAt(w)*(.55+.45*N.y)*(1.-gl*.8)+glow;
         gl_FragColor=vec4(air(col,w),1.); }`,
@@ -180,10 +194,10 @@ export function traffic(group, make, air, share) {
   const lanes = [],
     lane = (o) => (lanes.push({ cars: [], ...o }), lanes[lanes.length - 1]),
     along = (dir, z, stops, v) => lane({ x: 0, z, dx: dir, dz: 0, from: -168, to: 178, stops: stops.map(([s, k]) => [dir * s, k, 0]), v });
-  const E = along(1, MIDDLE + 1.6, [[CROSS[0][0] - 1.6, 0], [CROSS[1][0] - 1.6, 1]], [9, 12.5]),
-    W = along(-1, MIDDLE - 1.55, [[CROSS[1][1] + 1.6, 1], [CROSS[0][1] + 1.6, 0]], [9, 12.5]),
-    bikeE = along(1, ROAD[1] - 0.72, [[CROSS[0][0] - 1, 0], [CROSS[1][0] - 1, 1]], [4.2, 6]),
-    bikeW = along(-1, ROAD[1] - 1.72, [[CROSS[1][1] + 1, 1], [CROSS[0][1] + 1, 0]], [4.2, 6]);
+  const E = along(1, MIDDLE + 1.6, [[CROSS[0][0] - 1.6, 0], [ZEBRA[0] - 1.6, 2], [CROSS[1][0] - 1.6, 1]], [9, 12.5]),
+    W = along(-1, MIDDLE - 1.55, [[CROSS[1][1] + 1.6, 1], [ZEBRA[1] + 1.6, 2], [CROSS[0][1] + 1.6, 0]], [9, 12.5]),
+    bikeE = along(1, ROAD[1] - 0.72, [[CROSS[0][0] - 1, 0], [ZEBRA[0] - 1, 2], [CROSS[1][0] - 1, 1]], [4.2, 6]),
+    bikeW = along(-1, ROAD[1] - 1.72, [[CROSS[1][1] + 1, 1], [ZEBRA[1] + 1, 2], [CROSS[0][1] + 1, 0]], [4.2, 6]);
   const over = CROSS.flatMap(([a, b], k) => [1, -1].map((d) => lane({ x: (a + b) / 2 - d * 2.1, z: 0, dx: 0, dz: d, from: -130, to: 165, stops: [[d * (d > 0 ? ROAD[0] - 1.6 : ROAD[1] + 1.6), k, 1]], v: [8, 11] })));
   const fleet = Object.fromEntries(Object.keys(KINDS).map((k) => [k, []])),
     fill = (l, n, kinds) => {
@@ -207,25 +221,89 @@ export function traffic(group, make, air, share) {
 
   /** Green for the street 24 seconds, amber 3, then the side street. k: which crossing. 0 green, 1 amber, 2 red. */
   const lamp = (t, k, side) => {
+    if (k === 2) return ((t % 46) + 46) % 46 < 25 ? 0 : ((t % 46) + 46) % 46 < 28 ? 1 : 2; // the crossing on foot
     const q = (t + k * 17) % 46,
       p = side ? (q - 29 + 46) % 46 : q,
       green = side ? 12 : 24;
     return p < green ? 0 : p < green + 3 ? 1 : 2;
   };
+  /** Whether people may start to cross: the street at the zebra, and the side streets for who walks along the street. */
+  const walk = (t) => ((q) => q > 30 && q < 37)(t % 46),
+    sideFree = (t, k) => ((q) => q < 20 || q > 45)((t + k * 17) % 46);
+  // ---- at night there is less traffic: who leaves the street doesn't come back until it gets busier
+  const parked = new Map(lanes.map((l) => [l, []])),
+    want = (l) => Math.max(1, Math.round(l.all * crowd())),
+    park = (l, i) => {
+      const [c] = l.cars.splice(i, 1);
+      c.off = true;
+      c.s = 1e5;
+      c.v = 0;
+      parked.get(l).push(c);
+    };
+  for (const l of lanes) l.all = l.cars.length;
+  const thin = () => {
+    for (const l of lanes) for (let i = l.cars.length - 1; i >= 0 && l.cars.length > want(l); i--) if (l.cars[i].kind !== 'bus') park(l, i);
+  };
+  // ---- bus stops. Where a bus stands still, its doors are open
+  const stands = SHELTERS.map((q) => ({ ...q, lane: q.dir > 0 ? E : W, bus: null, at: q.dir * q.bus }));
+  const halt = (c, dt, t) => {
+    const q = stands.find((x) => x.lane === c.lane),
+      d = q.at - c.s;
+    if (c.dwell > 0) {
+      c.dwell -= dt;
+      c.v = 0;
+      c.brake = 1;
+      c.doors += ((c.dwell > 1.4 ? 1 : 0) - c.doors) * Math.min(1, dt * 3);
+      if (c.dwell <= 0) {
+        c.served = true;
+        c.doors = 0;
+        q.here = null;
+      }
+      return -1;
+    }
+    if (c.served) {
+      if (d > 30) c.served = false;
+      return 1e9;
+    }
+    if (d < 0.5 && d > -1.5 && c.v < 0.5) {
+      c.dwell = 11;
+      c.doors = 0;
+      q.here = c;
+      arrive?.(q, c);
+      return -1;
+    }
+    return d > -1.5 ? Math.max(0.5, d + 2.1) : 1e9;
+  };
+  let arrive = null;
   const drive = (t, dt) => {
     for (const l of lanes) {
       const C = l.cars;
       for (let i = 0; i < C.length; i++) {
         const c = C[i],
           a = C[(i + 1) % C.length],
-          bike = c.kind === 'bike';
+          bike = c.kind === 'bike',
+          stop = c.kind === 'bus' ? halt(c, dt, t) : 1e9;
+        if (stop < 0) continue;
         let gap = a.s - c.s - (a.l + c.l) / 2,
           dv = c.v - a.v;
         if (a.s < c.s || a === c) gap += l.len; // the one in front is already back at the start
         for (const [s, k, side] of l.stops) {
           const d = s - c.s - c.l / 2,
-            m = lamp(t, k, side);
+            full = k === 2 && d > -0.2 && a.s > c.s && a.v < 3 && a.s - a.l / 2 < s + ZEBRA[1] - ZEBRA[0] + 3.2 + c.l, // nobody stands still on the crossing
+            m = full ? 2 : lamp(t, k, side);
           if (m && d > -0.4 && d < gap && (m === 2 ? d > 0 || c.v < 1 : (c.v * c.v) / 5 < d)) {
+            gap = d + 0.6;
+            dv = c.v;
+          }
+        }
+        if (stop < gap) {
+          gap = stop;
+          dv = c.v;
+        }
+        if (bike && stands[1].here) {
+          // people get on and off across the cycle path
+          const d = (l.dx > 0 ? stands[1].bus - 2 : -(stands[1].bus + 7)) - c.s - c.l / 2;
+          if (d > -0.5 && d < gap) {
             gap = d + 0.6;
             dv = c.v;
           }
@@ -237,7 +315,21 @@ export function traffic(group, make, air, share) {
         c.brake += ((go < -0.7 || (c.v < 0.3 && go < 0.2) ? 1 : 0) - c.brake) * Math.min(1, dt * 9);
         c.s += c.v * dt;
         c.spin += (c.v * dt) / (bike ? 0.34 : KINDS[c.kind].r);
-        if (c.s > l.lo + l.len) c.s -= l.len;
+        if (c.s > l.lo + l.len) {
+          if (c.kind !== 'bus' && C.length > want(l)) park(l, i--);
+          else c.s -= l.len;
+        }
+      }
+      const P = parked.get(l);
+      if (P.length && C.length < want(l)) {
+        // back on the street where the road begins, when there is room
+        let i = 0;
+        C.forEach((c, j) => c.s < C[i].s && (i = j));
+        if (!C.length || C[i].s > l.lo + 16) {
+          const c = P.shift();
+          Object.assign(c, { off: false, s: l.lo, v: c.v0 * 0.7 });
+          C.splice(i, 0, c);
+        }
       }
     }
   };
@@ -256,6 +348,7 @@ export function traffic(group, make, air, share) {
       return o;
     },
     glsl = (o) => ({ ...o, fragmentShader: o.fragmentShader.replace('AIR', air) });
+  const words = prints();
   const drawn = Object.entries(fleet).map(([k, cars]) => {
     const g = body(KINDS[k]),
       at = attr(g, 'at', cars.length, 4),
@@ -263,9 +356,10 @@ export function traffic(group, make, air, share) {
       tint = attr(g, 'tint', cars.length, 3);
     cars.forEach((c, i) => tint.setXYZ(i, ...c.paint));
     g.instanceCount = cars.length;
-    mesh(g, make({ ...glsl(shader(KINDS[k], k)), side: THREE.DoubleSide }));
+    mesh(g, make({ ...glsl(shader(KINDS[k], k)), side: THREE.DoubleSide, uniforms: { words: { value: words } } }));
     return { cars, at, st };
   });
+  shelters(mesh, make, air, words);
   // the shade under each, and after dark the light of its lamps on the road
   const everyone = lanes.flatMap((l) => l.cars),
     flat = new THREE.InstancedBufferGeometry();
@@ -279,6 +373,9 @@ export function traffic(group, make, air, share) {
     make({
       transparent: true,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -8,
       side: THREE.DoubleSide,
       blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor,
@@ -328,14 +425,35 @@ export function traffic(group, make, air, share) {
     }),
   );
 
+  // umbrellas: eight panels, a little round
+  const SHADES = 48,
+    dome = new THREE.InstancedBufferGeometry(),
+    cone = new THREE.SphereGeometry(0.72, 8, 3, 0, Math.PI * 2, 0, 0.82).toNonIndexed();
+  cone.translate(0, -0.72, 0);
+  cone.computeVertexNormals();
+  dome.setAttribute('position', cone.attributes.position);
+  dome.setAttribute('normal', cone.attributes.normal);
+  const uat = attr(dome, 'at', SHADES, 4),
+    utint = attr(dome, 'tint', SHADES, 3);
+  let u = 0;
+  mesh(
+    dome,
+    make({
+      side: THREE.DoubleSide,
+      vertexShader: `attribute vec4 at; attribute vec3 tint; varying vec3 w,n,c; void main(){ c=tint; float a=cos(at.w), b=sin(at.w); mat3 m=mat3(a,0.,b, 0.,1.,0., -b,0.,a); w=m*position+at.xyz; n=m*normal; gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`,
+      fragmentShader: `varying vec3 w,n,c; ${air} ${MIRROR} void main(){ vec3 N=normalize(n); vec3 e=normalize(w-cameraPosition); float in1=step(0.,dot(N,e)); vec3 o=lit(c*mix(1.,.5,in1),max(dot(N,S),0.)*(1.-in1))+c*lampsAt(w)*1.3+hazeC*.05*(1.-in1)*pow(1.-abs(dot(N,e)),3.); gl_FragColor=vec4(air(o,w),1.); }`,
+    }),
+  );
+
   const SKIN = [[0.5, 0.33, 0.24], [0.58, 0.4, 0.3], [0.22, 0.125, 0.08], [0.4, 0.25, 0.165]],
     HAIR = [[0.03, 0.022, 0.016], [0.1, 0.055, 0.028], [0.28, 0.19, 0.1], [0.24, 0.235, 0.23]],
     COAT = [[0.04, 0.05, 0.075], [0.16, 0.17, 0.18], [0.28, 0.075, 0.05], [0.07, 0.11, 0.085], [0.4, 0.34, 0.25], [0.025, 0.026, 0.03], [0.5, 0.36, 0.06]],
     LEGS = [[0.03, 0.04, 0.07], [0.022, 0.022, 0.025], [0.11, 0.1, 0.085], [0.06, 0.08, 0.125]],
-    look = () => ({ skin: pick(SKIN), hair: pick(HAIR), coat: pick(COAT), legs: pick(LEGS), tall: U(0.92, 1.05), frame: pick(PAINT), long: rnd() < 0.45, bag: rnd() < 0.4, helmet: rnd() < 0.35 });
+    SHADE = [[0.02, 0.022, 0.026], [0.02, 0.022, 0.026], [0.03, 0.07, 0.2], [0.3, 0.03, 0.025], [0.25, 0.36, 0.55], [0.45, 0.3, 0.03]],
+    look = () => ({ skin: pick(SKIN), hair: pick(HAIR), coat: pick(COAT), legs: pick(LEGS), tall: U(0.92, 1.05), frame: pick(PAINT), long: rnd() < 0.45, bag: rnd() < 0.4, helmet: rnd() < 0.35, shade: rnd() < 0.85, shadeC: pick(SHADE) });
   for (const c of cyclists) c.look = look();
   // people on the pavement across the road, both ways
-  const walkers = Array.from({ length: 16 }, (_, i) => ({ look: look(), dir: i % 2 ? 1 : -1, x: -62 + i * 8.6 + U(-2, 2), z: 21.3 + U(-0.45, 0.45) + (i % 2 ? 0.6 : -0.6), v: U(1.15, 1.6), step: U(0, 6) }));
+  const walkers = Array.from({ length: 16 }, (_, i) => ({ look: look(), dir: i % 2 ? 1 : -1, x: -62 + i * 8.6 + U(-2, 2), z: 22 + U(-0.3, 0.3) + (i % 2 ? 0.42 : -0.42), v: U(1.15, 1.6), step: U(0, 6) }));
   // lights at both crossings: where the pole stands, which way it looks, and for whom
   const poles = CROSS.flatMap(([a, b], k) => [
     [a - 1, ROAD[1] + 0.45, -1, 0, k, 0],
@@ -343,6 +461,8 @@ export function traffic(group, make, air, share) {
     [a - 0.45, ROAD[0] - 1.1, 0, -1, k, 1],
     [b + 0.45, ROAD[1] + 1.1, 0, 1, k, 1],
   ]);
+  // the crossing on foot: on the right of who drives up to it, and with a light for people on the other side of each
+  poles.push([ZEBRA[0] - 0.8, ROAD[1] + 0.45, -1, 0, 2, 0, -1], [ZEBRA[1] + 0.8, ROAD[0] - 0.45, 1, 0, 2, 0, 1]);
   let n = 0;
   const put = (ax, ay, az, ar, bx, by, bz, br, c, fx = 1, fz = 0, wide = 1, glow = 0) => {
       if (n >= MOST) return;
@@ -354,7 +474,8 @@ export function traffic(group, make, air, share) {
     DARK = [0.03, 0.032, 0.035],
     LIGHTS = [[0.05, 1, 0.45], [1, 0.45, 0.04], [1, 0.05, 0.03]];
   /** Somebody at x, z who faces h (1 or -1 along the street). p(f, y, s): f ahead, y up, s to the right. */
-  const person = (x, z, h, y0) => (f, y, s) => [x + f * h, y0 + y, z + s * h];
+  const person = (x, z, h, y0, hz = 0) => (f, y, s) => [x + f * h - s * hz, y0 + y, z + s * h + f * hz];
+  let faceZ = 0; // the other half of the way somebody faces, for who doesn't walk along the street
   const knee = (hip, foot, up, low, fwd) => {
     // where the knee is, when hip, foot and the length of both bones are known. In the plane of walking
     const dx = foot[0] - hip[0],
@@ -364,7 +485,7 @@ export function traffic(group, make, air, share) {
       h = Math.sqrt(Math.max(0, up * up - a * a));
     return [hip[0] + (dx / d) * a - (dy / d) * h * fwd, hip[1] + (dy / d) * a + (dx / d) * h * fwd];
   };
-  const bone = (P, a, ra, b, rb, c, h, wide = 1, glow = 0) => put(...P(...a), ra, ...P(...b), rb, c, h, 0, wide, glow);
+  const bone = (P, a, ra, b, rb, c, h, wide = 1, glow = 0) => put(...P(...a), ra, ...P(...b), rb, c, h, faceZ, wide, glow);
   const head = (P, L, f, y, h) => {
     bone(P, [f, y, 0], 0.055, [f + 0.01, y + 0.08, 0], 0.052, L.skin, h);
     bone(P, [f + 0.03, y + 0.15, 0], 0.085, [f + 0.02, y + 0.215, 0], 0.095, L.skin, h);
@@ -375,20 +496,23 @@ export function traffic(group, make, air, share) {
     const L = q.look,
       k = L.tall,
       h = q.dir,
-      bob = Math.abs(Math.sin(q.step)) * 0.025,
-      P = person(q.x, q.z, h, G),
-      hip = 0.9 * k + bob;
+      amp = q.amp ?? 1,
+      bob = Math.abs(Math.sin(q.step)) * 0.025 * amp,
+      wet = L.shade && share.rainK.value > 0.05,
+      P = person(q.x, q.z, h, q.y ?? G, (faceZ = q.hz || 0)),
+      hip = 0.9 * k + bob + 0.035 * (1 - amp);
     for (const s of [1, -1]) {
-      const a = Math.sin(q.step + (s > 0 ? 0 : Math.PI)),
-        lift = Math.max(0, Math.cos(q.step + (s > 0 ? 0 : Math.PI))) * 0.13,
+      const a = Math.sin(q.step + (s > 0 ? 0 : Math.PI)) * amp,
+        lift = Math.max(0, Math.cos(q.step + (s > 0 ? 0 : Math.PI))) * 0.13 * amp,
         foot = [a * 0.34, 0.09 + lift],
         kn = knee([0, hip], foot, 0.43 * k, 0.43 * k, 1);
       bone(P, [0, hip, s * 0.085], 0.085, [kn[0], kn[1], s * 0.085], 0.06, L.legs, h);
       bone(P, [kn[0], kn[1], s * 0.085], 0.058, [foot[0], foot[1], s * 0.085], 0.045, L.legs, h);
       bone(P, [foot[0] - 0.03, foot[1] - 0.045, s * 0.085], 0.042, [foot[0] + 0.13, foot[1] - 0.05, s * 0.09], 0.035, DARK, h);
       const sh = 1.4 * k + bob,
-        el = [-a * 0.13 - 0.03, sh - 0.27],
-        ha = [-a * 0.25 + 0.06, sh - 0.48];
+        hold = wet && s > 0,
+        el = hold ? [0.05, sh - 0.27] : [-a * 0.13 - 0.03, sh - 0.27],
+        ha = hold ? [0.24, sh - 0.2] : [-a * 0.25 + 0.06, sh - 0.48];
       bone(P, [0, sh, s * 0.19], 0.055, [el[0], el[1], s * 0.225], 0.045, L.coat, h);
       bone(P, [el[0], el[1], s * 0.225], 0.043, [ha[0], ha[1], s * 0.215], 0.034, L.coat, h);
       bone(P, [ha[0], ha[1] - 0.03, s * 0.215], 0.034, [ha[0] + 0.01, ha[1] - 0.07, s * 0.212], 0.028, L.skin, h);
@@ -396,6 +520,15 @@ export function traffic(group, make, air, share) {
     bone(P, [0, hip + 0.02, 0], 0.108, [0.01, 1.37 * k + bob, 0], 0.118, L.coat, h, 1.5);
     if (L.bag) bone(P, [-0.17, 1.08 * k, 0], 0.085, [-0.16, 1.3 * k, 0], 0.085, L.frame, h, 1.5);
     head(P, L, 0.02, 1.45 * k + bob, h);
+    if (wet) {
+      const top = P(0.16, 2.1 * k + bob, 0.1);
+      bone(P, [0.25, 1.15 * k + bob, 0.212], 0.011, [0.16, 2.12 * k + bob, 0.1], 0.009, DARK, h);
+      if (u < SHADES) {
+        uat.setXYZW(u, ...top, q.step * 0.1 + L.tall * 50);
+        utint.setXYZ(u++, ...L.shadeC);
+      }
+    }
+    faceZ = 0;
   };
   const rider = (c, h) => {
     const L = c.look,
@@ -431,6 +564,111 @@ export function traffic(group, make, air, share) {
     if (L.bag) bone(P, [-0.34, 1.18, 0], 0.085, [-0.22, 1.42, 0], 0.085, L.frame, h, 1.4);
     head(P, L, 0.05, 1.5, h);
   };
+  // ---- who crosses the street, and who takes the bus. Each has a list of places to go to; wait: may they go on from where they are?
+  const ENDS = { near: [[[38.2, -38], [38.2, 7.6]], [[-22.2, -38], [-22.2, 7.3]]], far: [[[38.2, 76], [38.2, 21.9]], [[-22.2, 76], [-22.2, 21.9]]] },
+    off = (v, d) => [v[0] + d, v[1] + d * 0.5],
+    folk = [],
+    /** From out of sight, around a corner, to the crossing and away on the other side. */
+    cross = (q) => {
+      const up = rnd() < 0.5,
+        d = U(-0.4, 0.4),
+        [a, b] = up ? ['near', 'far'] : ['far', 'near'],
+        x = U(ZEBRA[0] + 0.7, ZEBRA[1] - 0.7),
+        from = pick(ENDS[a]).map((v) => off(v, d)),
+        to = pick(ENDS[b]).map((v) => off(v, d)),
+        kerb = [ROAD[0] - 0.45, ROAD[1] + 0.5],
+        side = (k) => (k === 'near' ? 7.6 : 21.9) + d * 0.5;
+      if (!up) kerb.reverse();
+      q.path = [from[1], [x, side(a)], [x, kerb[0]], [x, kerb[1], walk], [x, side(b)], to[1], to[0]];
+      [q.x, q.z] = from[0];
+      q.end = cross;
+      q.rest = U(0, 14);
+    },
+    /** To the bus stop, where they wait until the bus is there. */
+    wait = (q) => {
+      const s = q.stop,
+        near = s.face > 0,
+        from = pick(ENDS[near ? 'near' : 'far']);
+      q.x = from[0][0];
+      q.z = from[0][1];
+      const X = s.x + [-1.2, 0.1, 1.15][q.n] + U(-0.15, 0.15),
+        end = s.x + (from[1][0] > s.x ? 3.1 : -3.1);
+      q.path = [from[1], [end, from[1][1]], [end, s.back + s.face * 1.75], [X, s.back + s.face * (q.n === 1 ? 1.7 : 1.05)]];
+      q.rest = U(1, 25);
+      q.ready = false;
+      q.end = () => (q.ready = true);
+      q.look.shade &&= q.n === 1;
+    };
+  const kerbOf = (s) => (s.face > 0 ? MIDDLE - 1.55 - 1.25 : MIDDLE + 1.6 + 1.25); // the side of a bus at the stop
+  for (let i = 0; i < 8; i++) folk.push({ look: look(), cross: true });
+  for (const s of stands) for (let n = 0; n < 3; n++) folk.push({ look: look(), stop: s, n });
+  for (const q of folk) {
+    Object.assign(q, { v: U(1.15, 1.5), step: U(0, 6), amp: 0, yaw: 0, i: folk.indexOf(q) });
+    (q.cross === true ? cross : wait)(q);
+  }
+  arrive = (s, c) => {
+    const door = [s.bus + s.dir * 4.7, s.bus],
+      z = kerbOf(s);
+    let k = 0;
+    for (const q of folk)
+      if (q.stop === s && q.ready) {
+        q.ready = false;
+        q.rest = 1.6 + k++ * 1.3;
+        q.path = [[door[0] + U(-0.2, 0.2), z - s.face * 1.0], [door[0], z + s.face * 0.25]];
+        q.end = (o) => {
+          // gone with the bus, and somebody gets off in the middle: they walk away and come back later for the next one
+          o.x = door[1] + U(-0.3, 0.3);
+          o.z = z + s.face * 0.2;
+          o.look = look();
+          const to = pick(ENDS[s.face > 0 ? 'near' : 'far']);
+          o.rest = 0;
+          o.path = [[o.x, s.back + s.face * 1.95], [o.x + 2.6 * Math.sign(to[1][0] - o.x), s.back + s.face * 1.95], [s.x + (to[1][0] > s.x ? 3.1 : -3.1), to[1][1]], ...to.slice().reverse()];
+          o.end = wait;
+        };
+      }
+  };
+  const roam = (t, dt) => {
+    const few = Math.max(1, Math.round(8 * crowd()));
+    for (const q of folk) {
+      if (q.cross ? q.i >= few && q.path.length === 7 : q.n >= 3 * crowd() && q.path.length === 4 && q.end !== wait && !q.ready) {
+        q.hide = true;
+        continue;
+      }
+      q.hide = false;
+      let on = false;
+      if (q.rest > 0) q.rest -= dt;
+      else if (q.path.length) {
+        const [x, z, may] = q.path[0];
+        if (may && !q.may && !may(t)) on = false;
+        else {
+          q.may = true;
+          const dx = x - q.x,
+            dz = z - q.z,
+            d = Math.hypot(dx, dz),
+            s = q.v * dt;
+          on = true;
+          q.aim = Math.atan2(dz, dx);
+          if (d <= s + 0.02) {
+            q.x = x;
+            q.z = z;
+            q.path.shift();
+            q.may = false;
+            if (!q.path.length) q.end(q);
+          } else {
+            q.x += (dx / d) * s;
+            q.z += (dz / d) * s;
+          }
+        }
+      } else if (q.stop) q.aim = Math.atan2(q.stop.face, -q.stop.dir * 0.5); // look where the bus comes from
+      const e = ((((q.aim ?? 0) - q.yaw + Math.PI * 3) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      q.yaw += e * Math.min(1, dt * 7);
+      q.dir = Math.cos(q.yaw);
+      q.hz = Math.sin(q.yaw);
+      q.amp += ((on ? 1 : 0) - q.amp) * Math.min(1, dt * 7);
+      if (on) q.step += q.v * dt * 4.4;
+      q.y = q.z > ROAD[0] && q.z < ROAD[1] ? LOW : G;
+    }
+  };
   const draw = (t) => {
     for (const c of everyone) {
       const l = c.lane,
@@ -441,7 +679,7 @@ export function traffic(group, make, air, share) {
     for (const { cars, at, st } of drawn) {
       cars.forEach((c, i) => {
         at.setXYZW(i, c.x, c.z, c.lane.dx, c.lane.dz);
-        st.setXYZW(i, c.spin % 62.8318, c.brake, c.seed, 0);
+        st.setXYZW(i, c.spin % 62.8318, c.brake, c.kind === 'bus' ? (c.lane === E ? 1 : 0) : c.seed, c.doors || 0);
       });
       at.needsUpdate = st.needsUpdate = true;
     }
@@ -452,15 +690,26 @@ export function traffic(group, make, air, share) {
     });
     fat.needsUpdate = fst.needsUpdate = true;
     n = 0;
+    u = 0;
     cyclists.forEach((c, i) => {
       const h = c.lane.dx;
-      rider(c, h);
+      if (!c.off) rider(c, h);
       rat.setXYZW(i * 2, c.x + 0.52 * h, c.z, h, 0);
       rat.setXYZW(i * 2 + 1, c.x - 0.52 * h, c.z, h, 0);
     });
     rat.needsUpdate = true;
-    for (const q of walkers) walker(q);
-    for (const [x, z, fx, fz, k, side] of poles) {
+    const few = Math.ceil(walkers.length * crowd());
+    walkers.forEach((q, i) => i < few && walker(q));
+    for (const q of folk) if (!q.hide) walker(q);
+    dome.instanceCount = u;
+    uat.needsUpdate = utint.needsUpdate = true;
+    for (const [x, z, fx, fz, k, side, foot] of poles) {
+      if (foot) {
+        // for who walks: red above, green below
+        put(x, G + 2.0, z + foot * 0.16, 0.1, x, G + 2.24, z + foot * 0.16, 0.1, [0.02, 0.02, 0.022]);
+        const go = t % 46 > 30 && t % 46 < 38;
+        for (const i of [0, 1]) put(x, G + 2.02 + i * 0.2, z + foot * 0.225, 0.065, x, G + 2.02 + i * 0.2, z + foot * 0.227, 0.065, (i ? !go : go) ? LIGHTS[i * 2] : LIGHTS[i * 2].map((v) => v * 0.05), 0, foot, 1, (i ? !go : go) ? 2 : 0);
+      }
       put(x, G, z, 0.06, x, G + 3.25, z, 0.05, DARK);
       put(x + fx * 0.06, G + 2.55, z + fz * 0.06, 0.13, x + fx * 0.06, G + 3.1, z + fz * 0.06, 0.13, [0.02, 0.02, 0.022]);
       const m = lamp(t, k, side);
@@ -475,12 +724,15 @@ export function traffic(group, make, air, share) {
   // let it run for a while, so that the street looks used from the first picture
   let clock = 0,
     last = null;
-  for (let i = 0; i < 400; i++) drive((clock += 0.1), 0.1);
+  thin();
+  for (let i = 0; i < 900; i++) drive((clock += 0.1), 0.1), roam(clock, 0.1);
   draw(clock);
   group.add(all);
   return {
     group: all,
     everyone,
+    folk,
+    stands,
     /** time: the clock of the office. It stands still for who doesn't want movement. */
     update(time) {
       const dt = last === null ? 0 : clamp(time - last, 0, 0.1);
@@ -488,7 +740,14 @@ export function traffic(group, make, air, share) {
       if (!dt) return;
       clock += dt;
       drive(clock, dt);
+      roam(clock, dt);
       for (const q of walkers) {
+        // they wait at a side street until its cars have to stop
+        const k = CROSS.findIndex(([a, b]) => (q.dir > 0 ? q.x < a - 0.6 && q.x > a - 0.6 - q.v * dt * 1.5 : q.x > b + 0.6 && q.x < b + 0.6 + q.v * dt * 1.5)),
+          go = k < 0 || sideFree(clock, k);
+        q.amp = (q.amp ?? 1) + ((go ? 1 : 0) - (q.amp ?? 1)) * Math.min(1, dt * 7);
+        if (!go) continue;
+        q.y = CROSS.some(([a, b]) => q.x > a && q.x < b) ? LOW : G;
         q.x += q.dir * q.v * dt;
         q.step += q.v * dt * 4.4;
         if (Math.abs(q.x - 6) > 70) q.x = 6 - q.dir * 69.9;
