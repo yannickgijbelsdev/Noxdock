@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 import copilot as P
 import core as C
+import own_tools as OT
 import rights as R
 import tips as T
 import usage as U
@@ -165,7 +166,7 @@ async def overview(request: Request):
     staff = await C.require_page(request, "agent")
     import programs
     s, d, r = await agent_settings(), C.db(), R.of(staff)
-    links = [{**c, "tools": [{**t, "policy": R.policy(r, c["id"], t["name"], t.get("policy"))} for t in c.get("tools") or []]} for c in await T.connectors()
+    links = [{**c, "tools": [{**t, "policy": R.policy(r, c["id"], t["name"], t.get("policy"))} for t in c.get("tools") or [] if c.get("program") != "noxdock" or OT.may(staff, t["name"])]} for c in await T.connectors()
              if R.has(r, "programs", c["id"]) and (not c.get("program") or programs.account(staff, c["program"]))]
     chief = {**await get_agent(CHIEF, s), "name": first_name(staff), "chief": True, "can_change": C.is_manager(staff)}
     own = [{**a, "can_change": r["make"] and _may_change(staff, a)} for a in await d.agents.find({}, {"_id": 0}).sort("created_at", 1).to_list(MAX_AGENTS)]

@@ -138,6 +138,11 @@ async def indexes():
         await printing_mod.indexes()
     except Exception as e:  # noqa: BLE001
         logging.getLogger("noxdock").warning(f"indexes: {e}")
+    try:
+        import own_tools
+        await own_tools.ensure()
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger("noxdock").warning(f"own tools: {e}")
     # chats/calls that were ringing when the server restarted: nobody can answer them anymore
     await d.chats.update_many({"status": "waiting"}, {"$set": {"status": "missed", "ended_at": C.iso()}})
     await d.calls.update_many({"status": {"$in": ["ringing", "active"]}}, {"$set": {"status": "ended", "ended_at": C.iso()}})

@@ -731,3 +731,65 @@ def test_song_of_each_station(monkeypatch):
         raise X.httpx.ConnectError("no")
     monkeypatch.setattr(X, "_get", down)
     assert song("grk") is None
+
+
+def test_agent_reads_noxdock_itself_with_your_rights(monkeypatch):
+    import json
+    import odoo as O
+    import own_tools as OT
+    c = setup_owner()
+    mia = colleague(c)
+    ids = {s["name"]: s["id"] for s in c.get("/api/staff").json()["staff"]}
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    asyncio.run(OT.ensure())
+    asyncio.run(OT.ensure())
+    inv = lambda n, who, open_, due, **kw: {"odoo_id": n, "number": f"INV/{n}", "partner_name": who, "customer_id": None, "date": f"2026-12-{n:02d}", "due": due, "total": 100.0, "open": open_,       # noqa: E731
+                                            "payment_state": "not_paid" if open_ else "paid", "kind": "invoice", "currency": "EUR", "synced_at": core.iso(), **kw}
+    put("invoices", inv(1, "Radio GRK", 0, "2026-12-15"), inv(2, "Bakker", 0, "2026-12-16"), inv(3, "Bakker", 40.0, "2026-12-17"), inv(4, "Radio GRK", 100.0, "2999-01-01"),
+        inv(5, "Bakker", 0, "2026-12-20", kind="refund"))
+    put("customers", {"id": "k1", "name": "Bakker", "email": "b@b.be", "services": [{"product_name": "Hosting", "status": "active", "price": 10}], "password": "SECRET"})
+    put("tickets", {"id": "t1", "number": 7, "subject": "Mail", "status": "open", "customer_name": "Bakker", "updated_at": core.iso(), "messages": [{"by_kind": "customer", "by_name": "B", "text": "Help", "at": core.iso()}]})
+    put("tasks", {"id": "p1", "title": "Hidden", "status": "todo", "created_by_id": "x", "agent": {"hidden": True}}, {"id": "p2", "title": "Call", "status": "todo", "created_by_id": "x"})
+    asked = []
+
+    async def call(s, model, method, args, kw=None):
+        asked.append((model, method))
+        if model == "account.partial.reconcile":
+            part = lambda i, d, k, a: {"id": i, "debit_move_id": [d, ""], "credit_move_id": [k, ""], "amount": a, "max_date": "2027-01-01"}       # noqa: E731
+            return [part(1, 11, 91, 60.0), part(2, 11, 92, 40.0), part(3, 12, 93, 100.0), part(4, 13, 95, 60.0)]
+        return [{"id": i, "move_id": [m, f"M{m}"], "date": d} for i, m, d in ((11, 1, "2026-12-01"), (12, 2, "2026-12-02"), (13, 3, "2026-12-03"), (91, 91, "2026-12-30"), (92, 92, "2026-12-30"), (93, 93, "2027-01-01"), (95, 5, "2027-01-02"))]
+    monkeypatch.setattr(O, "call", call)
+    monkeypatch.setattr(O, "ready", lambda s: True)
+    me = asyncio.run(core.db().staff.find_one({"id": ids["Yannick Gijbels"]}))
+
+    def ask(name, who=me, **a):
+        return json.loads(asyncio.run(OT.Session(who).call(name, a))["content"][0]["text"])
+    p = ask("latest_payments")["payments"]
+    assert [(x["invoice"]["number"], x["paid_on"], x["paid"]) for x in p] == [("INV/2", "2027-01-01", 100.0), ("INV/1", "2026-12-30", 100.0)]      # in two parts on one day; the credit note isn't a payment
+    d = ask("find_invoices", state="overdue")
+    assert [x["number"] for x in d["invoices"]] == ["INV/3"] and d["overdue"] == 40
+    assert ask("find_invoices", state="open", customer="grk")["open"] == 100 and ask("find_invoices", **{"from": "2026-12-02", "to": "2026-12-03"})["found"] == 2
+    assert "SECRET" not in json.dumps(ask("find_customers", text="bak")) and ask("find_customers")["customers"][0]["services"][0]["product_name"] == "Hosting"
+    assert ask("get_ticket", number=7)["messages"][0]["text"] == "Help" and ask("find_tickets", text="#7")["found"] == 1
+    assert [t["title"] for t in ask("find_tasks")["tasks"]] == ["Call"] and ask("find_quotes")["found"] == ask("find_orders")["found"] == 0
+    # only what you may open yourself; offered like that too
+    asyncio.run(core.db().staff.update_one({"id": ids["Mia"]}, {"$set": {"pages": ["tasks", "agent"]}}))
+    offered = says(monkeypatch, "noxdock__find_invoices", "noxdock__find_tasks")
+    r = mia.post("/api/ai/work", json={"prompt": "Open invoices?"}).json()["run_id"]
+    assert offered[0][0] == ["noxdock__find_tasks"]
+    log = [e for e in mia.get(f"/api/agent/runs/{r}").json()["log"] if e["kind"] == "tool_result"]
+    assert "INV/" not in json.dumps(log) and "Call" in log[-1]["text"]
+    them = asyncio.run(core.db().staff.find_one({"id": ids["Mia"]}))
+    for who in (them, None):
+        try:
+            ask("find_invoices", who)
+            raise AssertionError("must be refused")
+        except OT.M.MCPError:
+            pass
+    assert mia.get("/api/ai").json()["programs"][0]["id"] == "noxdock"
+    assert {t["title"] for t in c.get("/api/ai").json()["agents"][0]["can"]["tips"]} >= {"The last paid invoice", "Who still has to pay?"}
+    # the Manager can switch it off
+    c.put("/api/connectors/noxdock/tools/find_tasks", json={"policy": "off"})
+    asyncio.run(OT.ensure())
+    mia.post("/api/ai/work", json={"prompt": "Tasks?"})
+    assert offered[-1][0] == []

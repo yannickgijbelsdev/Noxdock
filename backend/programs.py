@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 import core as C
 import integrations as I
 import mcp_client as M
+import own_tools as OT
 
 router = APIRouter(prefix="/api", tags=["agent"])
 NAMES = I.APP_LOGIN        # clara, campaigns, frames, vdc
@@ -21,6 +22,8 @@ VDC_URL = C.env("VDC_MCP_URL", "https://vdc-hooks.koodh.com/api/mcp")       # VD
 
 
 def account(staff: Optional[dict], pid: str) -> str:
+    if pid == OT.NAME:                # Noxdock itself: everybody who works here
+        return "" if not staff or staff.get("disabled") else staff.get("email") or staff["id"]
     return "" if not staff or staff.get("disabled") else ((staff.get("links") or {}).get(pid) or "").strip().lower()
 
 
@@ -29,6 +32,8 @@ def address(p: dict) -> str:
 
 
 async def session(pid: str, staff: Optional[dict]) -> M.Session:
+    if pid == OT.NAME:
+        return OT.Session(staff)
     p = await I.platform(pid)
     url = address(p) if p else ""
     if not url.startswith("https://"):
@@ -83,4 +88,5 @@ async def link(pid: str, request: Request):
 async def state(staff: dict) -> list:
     """For the Agents window: each program, whether it is linked, and with which account your agents work there."""
     rows = {c["program"]: c for c in await C.db().connectors.find({"program": {"$ne": None}}, {"_id": 0, "id": 1, "program": 1, "enabled": 1, "error": 1}).to_list(20)}
-    return [{"id": k, "name": n, "linked": bool(rows.get(k, {}).get("enabled")), "connector_id": rows.get(k, {}).get("id"), "account": account(staff, k)} for k, n in NAMES.items()]
+    own = [{"id": OT.NAME, "name": "Noxdock", "linked": True, "connector_id": OT.ID, "account": account(staff, OT.NAME)}] if rows.get(OT.NAME, {}).get("enabled") else []
+    return own + [{"id": k, "name": n, "linked": bool(rows.get(k, {}).get("enabled")), "connector_id": rows.get(k, {}).get("id"), "account": account(staff, k)} for k, n in NAMES.items()]

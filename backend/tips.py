@@ -4,6 +4,10 @@ import core as C
 
 # title, prompt, the tools it needs
 WITH_TOOLS = [
+    ("The last paid invoice", "Which invoice was paid last, by whom, and when?", ("latest_payments",)),
+    ("Who still has to pay?", "Which invoices are past their due date? Longest overdue first, with the total.", ("find_invoices",)),
+    ("Everything about a customer", "Tell me about [customer]: services, open invoices, quotes and the last tickets.", ("find_customers", "find_invoices", "find_tickets")),
+    ("Tickets that wait", "Which tickets are not solved yet, and which one has been waiting longest?", ("find_tickets",)),
     ("Gaps in tonight's schedule", "Check every site in Clara and list which ones have no show planned tonight.", ("list_sites", "get_schedule")),
     ("Drafts that were forgotten", "List per site in Clara which articles are still a draft, with the title and the date.", ("list_sites", "search_content")),
     ("Write a news article", "Write a short news article in Dutch for [site] about [subject] and save it as a draft in Clara.", ("list_sites", "create_draft")),

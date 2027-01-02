@@ -91,7 +91,7 @@ async def get_rights(staff_id: str, request: Request):
     rows = await C.db().connectors.find({}, {"_id": 0, "id": 1, "name": 1, "program": 1}).sort("name", 1).to_list(50)
     links = s.get("links") or {}
     return {"rights": of(s), "ais": [{"id": k, "name": a["name"]} for k, a in AI.AIS.items()],
-            "programs": [{"id": c["id"], "name": c["name"], "account": links.get(c["program"]) or "" if c.get("program") else None} for c in rows]}
+            "programs": [{"id": c["id"], "name": c["name"], "account": links.get(c["program"]) or "" if c.get("program") and c["program"] != "noxdock" else None} for c in rows]}
 
 
 @router.put("/staff/{staff_id}/agent-rights")
