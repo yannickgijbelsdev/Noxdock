@@ -52,6 +52,13 @@ Every customer is a private (`private`) or a business (`business`) customer — 
 In Odoo this is a contact tag, **Particulier** or **Zakelijk**; Noxdock makes both tags when they are missing, puts
 exactly one on the customer's contact (and on people made under it), and reads it back when it syncs from Odoo.
 
+## Domains and DNS
+
+On a customer's page: their domains, DNS records and the link of their websites with the VDC (`backend/customer_dns.py`,
+`frontend/src/components/CustomerDomains.js`). The domains are in Koodh's Cloudflare. Noxdock has no Cloudflare token: VDC does
+the work (signed `POST /api/noxdock/dns`), checks it, keeps the history and keeps linked websites right. Changing needs a Noxdock
+admin with a linked VDC admin account.
+
 ## Time clock
 
 `/clock`: clock in and out, breaks, hours (CSV) and corrections; every colleague can use it and sees their own hours, admins see everyone's.

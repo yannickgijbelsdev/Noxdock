@@ -17,6 +17,7 @@ import ProductPicker from '../components/ProductPicker';
 import ProductSearch from '../components/ProductSearch';
 import EnvironmentPicker from '../components/EnvironmentPicker';
 import TemplatePicker from '../components/TemplatePicker';
+import CustomerDomains from '../components/CustomerDomains';
 import PrintButton, { FilePrint } from '../components/PrintButton';
 import LateNotice from '../components/LateInvoices';
 import CustomerSubscriptions from '../components/CustomerSubscriptions';
@@ -461,7 +462,7 @@ function People({ customer, onLinked }) {
 }
 
 /* The tabs of a customer; the open one is in the address (?tab=invoices), so a link can go straight to it. */
-const TABS = [['overview', 'Overview'], ['invoices', 'Invoices'], ['quotes', 'Quotes'], ['subscriptions', 'Subscriptions'], ['conversation', 'Conversation']];
+const TABS = [['overview', 'Overview'], ['invoices', 'Invoices'], ['quotes', 'Quotes'], ['subscriptions', 'Subscriptions'], ['domains', 'Domains & DNS'], ['conversation', 'Conversation']];
 const chip = (on) => `h-8 px-3 rounded-full text-[12.5px] whitespace-nowrap ${on ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`;
 
 function SearchBox({ value, onChange, placeholder, testid }) {
@@ -565,6 +566,7 @@ function Detail({ id }) {
       {tab === 'invoices' && <Invoices rows={c.invoices} />}
       {tab === 'quotes' && <Quotes customerId={c.id} customer={c} />}
       {tab === 'subscriptions' && <CustomerSubscriptions customer={c} onChanged={load} />}
+      {tab === 'domains' && <CustomerDomains customer={c} />}
       {tab === 'conversation' && <Conversation customer={c} />}
       {tab === 'overview' && <>
       <div className={card}>
@@ -1235,7 +1237,7 @@ export default function CustomersPage() {
   useLive(useCallback((m) => { if (m.t === 'odoo.synced') load(); }, [load]));
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   const [params] = useSearchParams();
-  const keep = ['invoices', 'quotes', 'subscriptions'].includes(params.get('tab')) ? `?tab=${params.get('tab')}` : '';   // next customer, same tab
+  const keep = ['invoices', 'quotes', 'subscriptions', 'domains'].includes(params.get('tab')) ? `?tab=${params.get('tab')}` : '';   // next customer, same tab
   const [only, setOnly] = useState('');
   const shown = (rows || []).filter((c) => !only || (only === 'sub' ? (c.services || []).some((s) => s.noxdock_sub) : c.payment?.state === only));
   return (

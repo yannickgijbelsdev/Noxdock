@@ -38,6 +38,7 @@ import quotes as quotes_mod
 import conversations as conv_mod
 import accounts as accounts_mod
 import contacts as contacts_mod
+import customer_dns as dns_mod
 import detect as detect_mod
 import billing as billing_mod
 import subscriptions as subs_mod
@@ -87,7 +88,7 @@ async def gate(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_credentials=False,
                    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
-for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, programs_mod.router, rights_mod.router, ai_mod.router, usage_mod.router, copilot_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, accounts_mod.router, contacts_mod.router, detect_mod.router, billing_mod.router, subs_mod.router, orders_mod.router, templates_mod.router, xink_mod.router, flows_mod.router, clock_mod.router, printing_mod.router, office_mod.router, places_mod.router, sonos_mod.router, tickets_router, integrations_router, widget_router, extras_router):
+for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, programs_mod.router, rights_mod.router, ai_mod.router, usage_mod.router, copilot_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, accounts_mod.router, contacts_mod.router, dns_mod.router, detect_mod.router, billing_mod.router, subs_mod.router, orders_mod.router, templates_mod.router, xink_mod.router, flows_mod.router, clock_mod.router, printing_mod.router, office_mod.router, places_mod.router, sonos_mod.router, tickets_router, integrations_router, widget_router, extras_router):
     app.include_router(r)
 app.mount("/api/office/app", office_mod.site)
 
@@ -156,5 +157,6 @@ async def indexes():
     await agent_mod.on_startup()
     odoo_mod.start_loop()
     await subs_mod.on_startup()
+    dns_mod.start_loop()
     await flows_mod.on_startup()
     await d.mail_seen.create_index("at")
