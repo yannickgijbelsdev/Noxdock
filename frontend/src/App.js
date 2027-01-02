@@ -7,7 +7,6 @@ import Layout from './components/Layout';
 import LoginPage, { InvitePage } from './pages/LoginPage';
 import TasksPage from './pages/TasksPage';
 import VaultPage from './pages/VaultPage';
-import AgentPage from './pages/AgentPage';
 import CustomersPage from './pages/CustomersPage';
 import BillingPage from './pages/BillingPage';
 import FlowsPage from './pages/FlowsPage';
@@ -49,6 +48,12 @@ function ManagerOnly({ children }) {
   return staff?.manager ? children : <Navigate to="/" replace />;
 }
 
+/* The page Agent is now in the office; old links keep working. */
+function ToOffice() {
+  const { search } = useLocation();
+  return <Navigate to={`/office${search || '?runs=1'}`} replace />;
+}
+
 function PageOnly({ page, children }) {
   const { staff } = useAuth();
   return !staff?.pages || [page].flat().some((p) => staff.pages.includes(p)) ? children : <Navigate to="/" replace />;
@@ -80,7 +85,7 @@ export default function App() {
               <Route path="/clock" element={<ClockPage />} />
               <Route path="/printers" element={<PrintersPage />} />
               <Route path="/vault" element={<PageOnly page="vault"><VaultPage /></PageOnly>} />
-              <Route path="/agent" element={<PageOnly page="agent"><AgentPage /></PageOnly>} />
+              <Route path="/agent" element={<ToOffice />} />
               <Route path="/office" element={<PageOnly page={['agent', 'flows']}><OfficePage /></PageOnly>} />
               <Route path="/customers" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
               <Route path="/customers/:id" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />

@@ -37,10 +37,10 @@ export default function LiveLayer() {
       new Notification(`Call from ${m.call.customer_name || 'a customer'}`, { body: m.call.tenant_name || '' });
     }
     if (m.t === 'agent.approval') {
-      toast(`The agent asks your OK`, { description: `${m.task} — ${m.tool}`, duration: 20000, action: { label: 'Review', onClick: () => navigate(`/agent?run=${m.run_id}`) } });
+      toast(`The agent asks your OK`, { description: `${m.task} — ${m.tool}`, duration: 20000, action: { label: 'Review', onClick: () => navigate(`/office?run=${m.run_id}`) } });
     }
     if (m.t === 'agent.finished') {
-      toast(`Agent: ${m.task}`, { description: m.status, action: { label: 'Open', onClick: () => navigate(`/agent?run=${m.run_id}`) } });
+      toast(`Agent: ${m.task}`, { description: m.status, action: { label: 'Open', onClick: () => navigate(`/office?run=${m.run_id}`) } });
     }
     if (m.t === 'flow.notice') toast(`Flow · ${m.flow}`, { description: m.text, duration: 12000 });
     if (m.t === 'flow.approval') toast('A flow asks an admin’s OK', { description: `${m.flow} — ${m.tool}`, duration: 20000 });

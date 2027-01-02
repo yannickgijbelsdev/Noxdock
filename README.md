@@ -84,7 +84,14 @@ printer, so a Windows PC in the office does: an admin adds the PC (*Computer*), 
 
 ## Office
 
-`/office`: a 3D office where everyone at a desk is the Noxdock agent, a planned task or a flow. Someone who waves needs approval; clicking
-them opens the run in Noxdock's own window. For everyone with the Agent or Flows page, each seeing only their part. `backend/office.py`
-makes the picture (names, steps, states; no tool input or results). The page itself is the open project Agent office (MIT), changed for
-Noxdock, in `backend/office_site` (see `NOXDOCK.md` there). It is served under `/api/office/app` with a sandbox, so it can't reach the session.
+`/office`: a 3D office where everyone at a desk is an agent, a planned task or a flow. Someone who waves needs approval; clicking them
+opens the run in Noxdock's own window. Type what has to be done, choose which agent does it, or pin it / plan it daily or weekly. *History*
+has every run (this was the page Agent; `/agent` still leads there). For everyone with the Agent or Flows page, each seeing only their part.
+It fills the window and is as light as it is outside (sunrise and sunset). `backend/office.py` makes the picture (names, steps, states; no
+tool input or results). The page itself is the open project Agent office (MIT), changed for Noxdock, in `backend/office_site` (see
+`NOXDOCK.md` there). It is served under `/api/office/app` with a sandbox, so it can't reach the session.
+
+Agents and their AI are in `backend/ai.py`: Claude and ChatGPT with one API key for everyone (the Manager connects them under *Agents*), with
+the same connectors, tool policies and approvals. Microsoft 365 Copilot (`backend/copilot.py`) is personal: everyone signs in with their own
+Microsoft account and licence, it only answers with text, and only the person who asked sees the answer. It needs an Entra app; the steps are
+in the office under *Agents*.

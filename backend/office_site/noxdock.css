@@ -13,7 +13,6 @@
 #toast,#lockwarn{margin-top:var(--nx-mid)}
 #dock{left:var(--nx-left);right:var(--nx-right);max-width:calc(100% - 24px - var(--nx-left) - var(--nx-right));margin-bottom:var(--nx-bottom)}
 #youbar{margin-bottom:var(--nx-bottom)}
-@media(max-width:1400px){#dock label,#dock label+.cut{display:none}}
 @media(min-width:821px){
 #side,#panel,#fun,#brief{max-height:calc(100% - 114px - var(--nx-y))}
 .me #panel{max-height:calc(100% - 178px - var(--nx-y))}
@@ -27,3 +26,27 @@
 #panel,#fun,#brief{margin-top:0;margin-bottom:var(--nx-bottom)}
 #dock{max-width:calc(100% - 16px - var(--nx-left) - var(--nx-right))}
 }
+
+/* The same look as Noxdock: its letters, white round cards, pills and its blue. The bar at the bottom is Noxdock's own (OfficePage.js). */
+@font-face{font-family:Geist;src:url(brand/geist-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:Outfit;src:url(brand/outfit-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
+#dock,#sum{display:none!important}
+:root{--r:28px;--sheen:none;--blur:none;--glass:light-dark(#fff,#171b24);--thick:light-dark(#fff,#171b24);--plain:light-dark(#fff,#171b24);--box:light-dark(#f4f4f5,#1f2430);
+--ink:light-dark(#18181b,#f4f4f5);--soft:light-dark(#71717a,#a1a1aa);--faint:light-dark(#a1a1aa,#71717a);--well:light-dark(#f4f4f5,#232936);--press:light-dark(#e4e4e7,#2c3342);
+--line:light-dark(#f4f4f5,#262c39);--rim:transparent;--edge:transparent;--solid:#7380b6;--onsolid:#fff;--lift:0 1px 2px rgb(15 23 42/.06),0 12px 32px rgb(15 23 42/.14)}
+body,button,input,select,textarea{font-family:Geist,system-ui,sans-serif}
+h1,h2,h3,#hi,#side h2{font-family:Outfit,Geist,sans-serif}
+.card,dialog{border:0}
+.btn,.acts button,#askb button,#follow{border-radius:999px;box-shadow:none;font-weight:500;font-size:13px}
+:is(.btn,.acts button).main,.acts button[aria-pressed=true],#follow[aria-pressed=true]{background-image:none;box-shadow:none}
+:is(.btn,.acts button).main:hover{background-color:#5f6ca3}
+#side li button,#need,#need.on{border-radius:18px}
+#need.on{background:#f59e0b;box-shadow:none}
+#panel h2,#fun h2{font-weight:600}
+#pwork{grid-column:1/-1}
+.brandh .logo{box-shadow:0 0 0 1px var(--line)}
+/* the AI somebody works with, in front of the name */
+.nxai{width:1.15em;height:1.15em;object-fit:contain;vertical-align:-.2em;margin-right:.4em;padding:1px;border-radius:5px;background:#fff}
+#pname .nxai{width:1em;height:1em;vertical-align:-.1em}
+.opt:has([name=realtime]){display:none!important}
+#moods,h3:has(+#moods),p:has(+#moods){display:none!important}

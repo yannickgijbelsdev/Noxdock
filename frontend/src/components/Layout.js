@@ -20,7 +20,7 @@ import KoodhQueueBar from './shell/KoodhQueueBar';
 import TeamCallLayer from './TeamCallLayer';
 import LiveLayer from './LiveLayer';
 import PasswordDialog from './PasswordDialog';
-import { ClaudeIcon, withBrandBadge } from './BrandMark';
+import { withBrandBadge } from './BrandMark';
 import { connect, disconnect, useQueue, useLive } from '../lib/live';
 import { useTheme, setMode, nextChange, formatTime } from '../lib/theme';
 import OrderBubble from './OrderBubble';
@@ -39,7 +39,6 @@ const mainNav = [
   { to: '/live', page: 'live', label: 'Live chats & calls', icon: MessageCircle },
   { to: '/tasks', page: 'tasks', label: 'Tasks', icon: ListChecks },
   { to: '/clock', label: 'Time clock', icon: Clock },
-  { to: '/agent', page: 'agent', label: 'Agent', icon: ClaudeIcon },
   { to: '/flows', page: 'flows', label: 'Flows', icon: FlowIcon },
   { to: '/office', page: ['agent', 'flows'], label: 'Office', icon: Office },
   { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },

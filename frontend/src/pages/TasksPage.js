@@ -116,7 +116,7 @@ export function AgentDialog({ task, onClose, onChanged }) {
           <div>
             <p className="text-[12px] font-medium text-zinc-500 mb-1.5 px-1">Connectors (none chosen: all)</p>
             <div className="flex flex-wrap gap-1.5">
-              {cons.length === 0 && <p className="text-[12px] text-zinc-400 px-1">No connectors yet (Agent page).</p>}
+              {cons.length === 0 && <p className="text-[12px] text-zinc-400 px-1">No connectors yet (Manager settings).</p>}
               {cons.map((c) => { const on = a.connector_ids.includes(c.id); return (
                 <button key={c.id} type="button" onClick={() => setA({ ...a, connector_ids: on ? a.connector_ids.filter((x) => x !== c.id) : [...a.connector_ids, c.id] })}
                   className={`h-8 px-3 rounded-full text-[12px] ${on ? 'bg-[#7380b6] text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}>{c.name}</button>); })}

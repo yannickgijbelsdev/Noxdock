@@ -202,7 +202,7 @@ try {
 } catch {
   // private windows may refuse storage
 }
-LOOK.realtime = true; // Noxdock: every visit starts as light as it is outside; the slider changes it for this visit only
+Object.defineProperty(LOOK, 'realtime', { get: () => true, set() {}, enumerable: true }); // Noxdock: always as light as it is outside, nobody chooses
 const mir = new THREE.WebGLRenderTarget(8, 8, {
   type: THREE.HalfFloatType,
   generateMipmaps: true,
@@ -665,6 +665,18 @@ const needRing = new THREE.Mesh(
 needRing.renderOrder = 2;
 needRing.visible = false;
 scene.add(needRing);
+/** Noxdock: the icon of the AI somebody works with, in front of the name. */
+const AIS = { claude: 'claude.png', openai: 'openai.svg', copilot: 'copilot.svg' };
+function named(e, a) {
+  const d = a.d || a,
+    f = Object.hasOwn(AIS, d.ai || '') ? AIS[d.ai] : '';
+  e.textContent = a.name;
+  if (!f) return;
+  const im = el('img', 'nxai');
+  im.src = `brand/${f}`;
+  im.alt = d.provider || '';
+  e.prepend(im);
+}
 const clockTod = () => {
   // Noxdock: as light as it is outside. Dark until 35 minutes before sunrise and from 35 minutes after sunset, full daylight 90 minutes inside.
   const sun = window.noxdock?.sun();
@@ -954,6 +966,7 @@ function panel(force) {
 }
 /** Someone off duty: a name, what they're enjoying, and what you can ask for. Nothing here comes from a session. */
 function offPanel(a) {
+  delete $('pname').dataset.k;
   $('pname').textContent = a.name;
   $('prole').textContent = 'Off duty, not a session';
   $('pstate').textContent = a.says || 'Relaxing';
@@ -1100,11 +1113,11 @@ function people(L, order) {
     const b = a.btn,
       s = STATE[a.state],
       turn = !a.off && !!a.d?.id && isNew(a.d),
-      key = a.state + a.doing + a.name + a.says + turn;
+      key = a.state + a.doing + a.name + a.says + turn + (a.d?.ai || '');
     if (L && L.children[i] !== b.parentNode) L.insertBefore(b.parentNode, L.children[i]);
     if (b._s !== key) {
       b._s = key;
-      b.children[1].textContent = a.name;
+      named(b.children[1], a);
       b.classList.toggle('sub', !!a.d?.parent);
       b.children[0].style.setProperty('--c', s[1]);
       b.children[2].textContent = a.off
@@ -1175,10 +1188,10 @@ function tags() {
     t.style.zIndex = big ? 5 : 1;
     t.classList.toggle('full', !!big);
     const c = STATE[a.state],
-      key = a.state + a.name + (a.off ? a.says : a.real ? a.doing : '');
+      key = a.state + a.name + (a.d?.ai || '') + (a.off ? a.says : a.real ? a.doing : '');
     if (t._s !== key) {
       t._s = key;
-      t.children[1].textContent = a.name;
+      named(t.children[1], a);
       t.style.setProperty('--c', c[1]);
       t.children[2].textContent = a.off ? a.says || c[0] : a.real ? a.doing : c[0];
       t.classList.toggle('off', !!a.off);
@@ -1658,7 +1671,10 @@ function livePanel(a) {
     boss = d.parent && sim.stats.agents.find((x) => x.id === d.parent),
     kids = sim.stats.agents.filter((x) => x.parent === d.id),
     used = tokensOf(d.id);
-  $('pname').textContent = d.name;
+  if ($('pname').dataset.k !== `${d.ai}${d.name}`) {
+    $('pname').dataset.k = `${d.ai}${d.name}`;
+    named($('pname'), d);
+  }
   $('prole').textContent = [
     TOOLS[d.source] || d.role,
     boss ? `helper of ${boss.name}` : d.account !== 'default' ? d.account : '',
@@ -1746,7 +1762,7 @@ function livePanel(a) {
   );
 }
 let touched = 0;
-for (const e of ['pointermove', 'wheel', 'keydown', 'focus']) addEventListener(e, () => (touched = performance.now()), { passive: true });
+for (const e of ['pointermove', 'wheel', 'keydown', 'focus', 'noxdock']) addEventListener(e, () => (touched = performance.now()), { passive: true }); // noxdock: its bar around this page was used
 let prev = 0,
   ft = [],
   fn = 0;
@@ -1793,7 +1809,7 @@ function loop(now) {
     return;
   }
   const raw = now - (prev || now - 16),
-    least = T.slow || window.__test ? 0 : pace({ idle: now - touched, focus: document.hasFocus(), active: !!(you.on || sim.fun?.my || drag.on) });
+    least = T.slow || window.__test ? 0 : pace({ idle: now - touched, focus: true, active: !!(you.on || sim.fun?.my || drag.on) });
   if (raw < least) return;
   prev = now;
   if (least < HALF) tune(raw);
@@ -2292,8 +2308,6 @@ const yours = new Yours({
   say: (t) => ui.say(t),
   mood(m) {
     Object.assign(LOOK, m.look);
-    $('tod').value = Math.round(m.day * 100);
-    tod = m.day;
     picked();
     ui.set.mode = m.fun;
     if (ui.fun) ui.fun.mode = m.fun;

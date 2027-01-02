@@ -217,6 +217,9 @@ async def update_task(task_id: str, body: TaskPatch, request: Request):
     task = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
     if not task:
         raise HTTPException(404, "Task not found")
+    if body.title is not None or body.notes is not None:
+        from ai import owner_only
+        await owner_only(task, staff["id"])
     upd: dict = {"updated_at": C.iso()}
     for k in ("title", "notes", "due_at"):
         v = getattr(body, k)

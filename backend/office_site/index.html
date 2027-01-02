@@ -1469,7 +1469,7 @@ body{--th:min(46vh,520px)}
   <div id="pface" aria-hidden="true"></div><h2 id="pname"></h2><p id="prole"></p><div id="pstate"></div>
   <div id="ask" hidden><p id="askq"></p><div id="askb"><button type="button"></button><button type="button"></button></div><div id="askc" hidden></div></div>
   <section id="pdid" aria-live="off" hidden></section>
-  <div id="pdo" class="acts" hidden><button id="ptalk" type="button">Conversation</button><button id="pchg" type="button">Open in Noxdock</button><button id="pterm" type="button">Open its terminal</button><button id="pstop" type="button">Stop</button></div>
+  <div id="pdo" class="acts" hidden><button id="ptalk" type="button">Conversation</button><button id="pwork" class="main" type="button" hidden>Give work</button><button id="pchg" type="button">See what it did</button><button id="pterm" type="button">Open its terminal</button><button id="pstop" type="button">Stop</button></div>
   <div id="evidence" class="acts nopreview" hidden><button id="evattach" type="button">Share an image</button><button id="evview" type="button" hidden>View image</button><button id="evclear" type="button" hidden>Remove image</button></div>
   <form id="say" hidden><textarea id="sayt" rows="2" maxlength="20000" aria-label="Write to this session" placeholder="Write to this session"></textarea><div id="saychips" role="group" aria-label="Quick replies"></div><div class="row"><button id="saygo" class="btn main" type="submit">Send</button><span id="sayn" role="status"></span></div></form>
   <div id="offp" class="acts" hidden><button id="pwave" type="button">Wave</button><button id="pcheer" type="button">Cheer</button><button id="pdance" type="button">Dance</button><button id="ptt" type="button"></button></div>
@@ -1538,7 +1538,6 @@ body{--th:min(46vh,520px)}
   <button id="people" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.500" r="3"/><path d="M3.500 19c0-3.300 2.400-5.200 5.500-5.200s5.500 1.900 5.500 5.200M15 5.900a3 3 0 0 1 0 5.200M17 14.200c2.200.6 3.500 2.300 3.500 4.800"/></svg>People</button>
   <button id="termb" type="button" aria-expanded="false" aria-controls="term" title="Run an AI tool or a shell in the office"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.500"/><path d="m7.500 9.500 3 2.500-3 2.500M12.500 15h4"/></svg>Terminal<small id="termold" hidden></small></button>
   <button id="gear" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg>Settings</button>
-  <button id="nxfull" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 9V4.500H9M15 4.500h4.500V9M19.500 15v4.500H15M9 19.500H4.500V15"/></svg>Full screen</button>
 </nav>
 <section id="term" class="card" aria-label="Terminal" hidden>
   <div id="termgrip" role="separator" aria-orientation="horizontal" aria-label="Height of the terminal" tabindex="0" title="Drag to change the height. Double-click for the usual one"></div>

@@ -32,15 +32,30 @@
   var edges = function (e) { ['left', 'top', 'mid', 'right', 'bottom'].forEach(function (k) { document.documentElement.style.setProperty('--nx-' + k, (Number(e && e[k]) || 0) + 'px'); }); };
   edges(given.edges);
   var sun = given.sun || null;   // { rise, set } of today in ms, or { polar }
+  // Noxdock's own bar (OfficePage.js) has the buttons; here they are pressed. Only these, and nothing that decides something.
+  var press = function (id) { var b = document.getElementById(id); if (b) b.click(); },
+    does = { walk: 'youb', sound: 'sndq', settings: 'gear', people: 'people', offduty: 'funb', activity: 'feedb', next: 'need' };
+  var act = function (d) {
+    dispatchEvent(new Event('noxdock'));
+    if (d.what === 'view' && /^[a-z]+$/.test(d.v)) { var b = document.querySelector('#views [data-v="' + d.v + '"]'); if (b) b.click(); }
+    else if (Object.prototype.hasOwnProperty.call(does, d.what)) press(does[d.what]);
+  };
   document.addEventListener('DOMContentLoaded', function () {
-    var b = document.getElementById('nxfull');
-    b.hidden = !given.full;
-    b.onclick = function () { tell({ t: 'full' }); };
+    var on = function (id) { return document.getElementById(id).getAttribute('aria-pressed') === 'true'; }, was = '';
+    var look = function () {
+      var v = document.querySelector('#views [aria-pressed=true]'),
+        now = { view: v ? v.dataset.v : '', walk: on('youb'), sound: on('sndq'), ready: document.body.classList.contains('ready') };
+      if (JSON.stringify(now) !== was) { was = JSON.stringify(now); tell({ t: 'state', state: now }); }
+    };
+    new MutationObserver(look).observe(document.getElementById('dock'), { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+    new MutationObserver(look).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    look();
   });
   var last = null, lost = false, ears = [];
   window.addEventListener('message', function (e) {
     if (!up || e.source !== up || !e.data || e.data.noxdock !== 'office') return;
     if (e.data.t === 'theme') return theme(e.data.theme);
+    if (e.data.t === 'do') return act(e.data);
     if (e.data.t === 'edges') return edges(e.data.edges);
     if (e.data.t === 'picture' && e.data.sun) sun = e.data.sun;
     if (e.data.t === 'lost') lost = true;
@@ -51,6 +66,7 @@
     sun: function () { return sun; },
     hear: function (f) { ears.push(f); if (last) f(last, lost); },
     first: function () { return new Promise(function (ok) { window.noxdock.hear(function (p) { if (p) ok(p); }); }); },
+    work: function (d) { if (d && d.work) tell({ t: 'work', agent: d.work }); },
     open: function (d) { if (d && d.open) tell({ t: 'open', what: d.open }); },
   };
   tell({ t: 'ready' });

@@ -45,6 +45,7 @@ export class Session {
     this.page = page;
     $('ptalk').onclick = () => this.talk();
     $('pchg').onclick = () => window.noxdock.open(this.d);
+    $('pwork').onclick = () => window.noxdock.work(this.d);
     const go = this.ask.bind(this);
     // the same window for a session and for a task of the board
     this.folderAsk = (what, body, id, where) => go(what, { ...body, ...(this.task && { task: this.task.id }) }, id, where);
@@ -110,10 +111,12 @@ export class Session {
   }
   /** Brings the card up to date. d: null when there's no real session to do something with. */
   card(d) {
-    const may = !!d?.open; // Noxdock: there is a run or a flow to show
+    const may = !!(d?.open || d?.work); // Noxdock: there is a run or a flow to show, or you can give work
     this.d = may ? d : null;
     $('pdo').hidden = !may;
     if (!may) return;
+    $('pwork').hidden = !d.work;
+    $('pchg').hidden = !d.open;
     $('pterm').hidden = !d.term;
     $('pstop').hidden = !d.term || !['work', 'think'].includes(d.state);
   }

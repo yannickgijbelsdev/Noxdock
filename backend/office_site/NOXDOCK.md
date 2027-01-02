@@ -15,3 +15,10 @@ Changed for Noxdock:
 * Left out: `phone/`, `plugin/`, `vendor/xterm/`, the terminal's font.
 
 The page runs sandboxed (see `backend/office.py`). Don't serve it from `frontend/public`: there it would share the staff session.
+
+## Noxdock's own bar and AIs
+
+- The page's own dock, mood and light choice are hidden (`noxdock.css`); the bar and prompt around it are in `frontend/src/pages/OfficePage.js`
+  and `components/OfficeWork.js`. They talk by postMessage: `do` (an action), `state` (what is on), `work` (give work), `edges`, `sun`.
+- Every name has the mark of its AI in front (`brand/claude.png`, `openai.svg`, `copilot.svg`); the agent and the AI come from `GET /api/office`.
+- `js/pace.js` is told the window always has focus, because the bar around the frame takes it.

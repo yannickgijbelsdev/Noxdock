@@ -22,6 +22,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+import ai as AI
 import core as C
 import mcp_client as M
 
@@ -51,7 +52,7 @@ Rules:
 # ── settings ──────────────────────────────────────────────────────────────
 async def agent_settings() -> dict:
     s = await C.db().settings.find_one({"_id": "agent"}, {"_id": 0}) or {}
-    return {"enabled": s.get("enabled", False), "model": s.get("model") or DEFAULT_MODEL, "max_steps": int(s.get("max_steps") or 25),
+    return {"enabled": s.get("enabled", False), "ai": s.get("ai") or "claude", "openai_key": s.get("openai_key"), "model": s.get("model") or DEFAULT_MODEL, "max_steps": int(s.get("max_steps") or 25),
             "max_minutes": int(s.get("max_minutes") or 15), "api_key": s.get("api_key"), "updated_at": s.get("updated_at")}
 
 
@@ -73,14 +74,14 @@ class AgentSettingsIn(BaseModel):
 async def get_agent_settings(request: Request):
     await C.require_manager(request)
     s = await agent_settings()
-    return {**{k: v for k, v in s.items() if k != "api_key"}, "has_api_key": bool(_api_key(s))}
+    return {**{k: v for k, v in s.items() if k not in ("api_key", "openai_key")}, "has_api_key": bool(_api_key(s))}
 
 
 @router.put("/agent/settings")
 async def put_agent_settings(body: AgentSettingsIn, request: Request):
     admin = await C.require_manager(request)
     upd = {k: v for k, v in body.model_dump().items() if v is not None and k != "api_key"}
-    if body.model is not None and not re.match(r"^claude-[a-z0-9.\-]+$", body.model):
+    if body.model is not None and not AI.AIS[(await agent_settings())["ai"]]["model"].match(body.model):
         raise HTTPException(400, "Unknown model name")
     if body.api_key:
         upd["api_key"] = C.encrypt(body.api_key.strip())
@@ -235,13 +236,14 @@ async def set_task_agent(task_id: str, body: TaskAgentIn, request: Request):
     t = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
     if not t:
         raise HTTPException(404, "Task not found")
-    if body.schedule not in ("none", "due", "daily", "weekly"):
+    await AI.owner_only(t, staff["id"])
+    if body.schedule not in ("none", "due", "pinned", "daily", "weekly"):
         raise HTTPException(400, "Unknown schedule")
     known = {c["id"] for c in await C.db().connectors.find({}, {"_id": 0, "id": 1}).to_list(50)}
     if any(cid not in known for cid in body.connector_ids):
         raise HTTPException(400, "Unknown connector")
     agent = {"enabled": body.enabled, "connector_ids": body.connector_ids, "schedule": body.schedule, "time": body.time, "weekday": body.weekday,
-             "set_by": staff["name"], "set_at": C.iso()}
+             "set_by": staff["name"], "set_at": C.iso(), **({"agent_id": t["agent"]["agent_id"]} if (t.get("agent") or {}).get("agent_id") else {})}
     agent["next_run_at"] = next_run(agent, t.get("due_at")) if body.enabled else None
     await C.db().tasks.update_one({"id": task_id}, {"$set": {"agent": agent, "updated_at": C.iso()}})
     await C.audit(staff, "task.agent", t["title"], **{k: v for k, v in agent.items() if k != "set_at"})
@@ -251,22 +253,31 @@ async def set_task_agent(task_id: str, body: TaskAgentIn, request: Request):
 @router.post("/tasks/{task_id}/run")
 async def run_task_now(task_id: str, request: Request):
     staff = await C.require_page(request, "agent")
+    await AI.owner_only(await C.db().tasks.find_one({"id": task_id}, {"_id": 0}) or {}, staff["id"])
     return await start_run(task_id, staff.get("name", ""))
 
 
 # ── runs ──────────────────────────────────────────────────────────────────
-async def start_run(task_id: str, by: str) -> dict:
+async def ready(who: dict, staff_id: Optional[str] = None):
+    """Can this agent start now? Says what is missing."""
     s = await agent_settings()
     if not s["enabled"]:
-        raise HTTPException(409, "The Noxdock agent is switched off (Settings → Agent)")
-    if not _api_key(s):
-        raise HTTPException(409, "No Claude API key yet (Settings → Agent)")
+        raise HTTPException(409, "The agents are switched off (Manager settings → Agent)")
+    if why := await AI.missing(s, who["ai"], staff_id):
+        raise HTTPException(409, why)
+
+
+async def start_run(task_id: str, by: str) -> dict:
     t = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
     if not t:
         raise HTTPException(404, "Task not found")
     if await C.db().agent_runs.find_one({"task_id": task_id, "status": {"$in": list(ACTIVE)}}):
         raise HTTPException(409, "This task is already running")
-    run = {"id": C.new_id(), "task_id": task_id, "task_title": t["title"], "status": "queued", "by": by, "created_at": C.iso(),
+    who = await AI.get_agent((t.get("agent") or {}).get("agent_id"))
+    await ready(who, t.get("created_by_id"))
+    run = {"id": C.new_id(), "task_id": task_id, "task_title": t["title"], "status": "queued",
+           "agent_id": who["id"] if (t.get("agent") or {}).get("agent_id") else None, "agent_name": who["name"], "ai": who["ai"], "model": who["model"],
+           "staff_id": t.get("created_by_id"), "private": who["ai"] == "copilot", "private_to": t.get("created_by") if who["ai"] == "copilot" else None, "by": by, "created_at": C.iso(),
            "started_at": None, "ended_at": None, "steps": 0, "log": [], "messages": [], "pending": None, "summary": None,
            "usage": {"input_tokens": 0, "output_tokens": 0}}
     await C.db().agent_runs.insert_one(dict(run))
@@ -296,7 +307,7 @@ async def _log(run_id: str, kind: str, **kw):
 
 
 async def _finish(run_id: str, status: str, summary: str, by: Optional[str] = None):
-    run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "task_id": 1, "status": 1})
+    run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "task_id": 1, "status": 1, "agent_name": 1, "private": 1, "private_to": 1})
     if not run or run["status"] not in ACTIVE:
         return
     await C.db().agent_runs.update_one({"id": run_id}, {"$set": {"status": status, "ended_at": C.iso(), "summary": summary, "pending": None}})
@@ -304,9 +315,11 @@ async def _finish(run_id: str, status: str, summary: str, by: Optional[str] = No
     t = await C.db().tasks.find_one({"id": run["task_id"]}, {"_id": 0})
     if not t:
         return
+    if run.get("private"):          # the run has the answer, only for who asked
+        summary = f"{status.capitalize()}. Only {run['private_to']} sees the answer, in the Office under History"
     upd = {"agent_last": {"run_id": run_id, "status": status, "summary": summary[:4000], "at": C.iso()}, "updated_at": C.iso()}
     agent = t.get("agent") or {}
-    if agent.get("schedule") in ("daily", "weekly"):
+    if agent.get("schedule") in ("pinned", "daily", "weekly"):
         upd["status"] = "todo"
         upd["agent.next_run_at"] = next_run(agent, t.get("due_at"))
     else:
@@ -319,16 +332,16 @@ async def _finish(run_id: str, status: str, summary: str, by: Optional[str] = No
         from tickets import add_message
         tk = await C.db().tickets.find_one({"id": t["ticket_id"]}, {"_id": 0})
         if tk:
-            await add_message(tk, {"kind": "staff", "id": "agent", "name": "Noxdock agent"},
+            await add_message(tk, {"kind": "staff", "id": "agent", "name": run.get("agent_name") or "Noxdock agent"},
                               f"Task “{t['title']}” — {status}:\n{summary[:3000]}", internal=True)
     if t.get("assignee_id"):
         from realtime import hub
         await hub.to_staff(t["assignee_id"], {"t": "agent.finished", "run_id": run_id, "task": t["title"], "status": status})
 
 
-async def _toolset(task: dict) -> tuple:
-    """Claude's tools for this task: only connectors chosen (or all), only tools not switched off."""
-    ids = (task.get("agent") or {}).get("connector_ids") or []
+async def _toolset(task: dict, who: dict) -> tuple:
+    """The tools for this task: only connectors chosen for the task or its agent (or all), only tools not switched off."""
+    ids = (task.get("agent") or {}).get("connector_ids") or who.get("connector_ids") or []
     q = {"enabled": True, **({"id": {"$in": ids}} if ids else {})}
     tools, index = [], {}
     for c in await C.db().connectors.find(q, {"_id": 0}).to_list(20):
@@ -380,7 +393,18 @@ async def advance(run_id: str, decision: Optional[dict] = None):
     task = await C.db().tasks.find_one({"id": run["task_id"]}, {"_id": 0})
     if not task:
         return await _finish(run_id, "failed", "The task no longer exists")
-    tools, index = await _toolset(task)
+    try:
+        who = await AI.get_agent(run.get("agent_id"), s)
+    except HTTPException as e:
+        return await _finish(run_id, "failed", e.detail)
+    use = {"ai": run.get("ai") or "claude", "model": run.get("model") or s["model"], "staff_id": run.get("staff_id")}      # a run stays with the AI it began with
+    system = SYSTEM
+    if who["id"] != AI.CHIEF:
+        system += f"\n\nYour name is {who['name']}." + (f" Standing instructions from your colleagues (the rules above come first):\n{who['instructions']}" if who["instructions"] else "")
+    if use["ai"] == "copilot":
+        system, tools, index = who["instructions"], [], {}
+    else:
+        tools, index = await _toolset(task, who)
     messages = run.get("messages") or []
     if not messages:
         ticket = ""
@@ -423,9 +447,9 @@ async def advance(run_id: str, decision: Optional[dict] = None):
         from datetime import datetime
         if C.now() > datetime.fromisoformat(started) + timedelta(minutes=s["max_minutes"]):
             return await _finish(run_id, "failed", f"Stopped after {s['max_minutes']} minutes (limit in Settings)")
-        resp = await claude(s, SYSTEM, tools, messages)
+        resp = await AI.ask({**s, **use}, system, tools, messages)
         content = resp.get("content") or []
-        messages.append({"role": "assistant", "content": content})
+        messages.append({"role": "assistant", "content": content, **({"raw": resp["raw"]} if resp.get("raw") else {})})
         u = resp.get("usage") or {}
         await C.db().agent_runs.update_one({"id": run_id}, {"$set": {"messages": messages}, "$inc": {
             "steps": 1, "usage.input_tokens": int(u.get("input_tokens") or 0), "usage.output_tokens": int(u.get("output_tokens") or 0)}})
@@ -514,37 +538,48 @@ async def stop(run_id: str, request: Request):
 
 @router.get("/agent/runs")
 async def list_runs(request: Request, task: str = "", status: str = ""):
-    await C.require_page(request, "agent")
+    staff = await C.require_page(request, "agent")
     q = {}
     if task:
         q["task_id"] = task
     if status == "active":
         q["status"] = {"$in": list(ACTIVE)}
     rows = await C.db().agent_runs.find(q, {"_id": 0, "messages": 0}).sort("created_at", -1).to_list(100)
-    return {"runs": rows}
+    return {"runs": [_for(staff, r) for r in rows]}
+
+
+def _for(staff: dict, run: dict) -> dict:
+    """Copilot answers from somebody's own mail and files: others see that it ran, not what it said."""
+    if run.get("private") and run.get("staff_id") != staff["id"]:
+        run = {**run, "summary": f"Only {run['private_to']} sees this", "log": [{k: v for k, v in e.items() if k != "text"} for e in run.get("log") or []]}
+    return run
 
 
 @router.get("/agent/runs/{run_id}")
 async def get_run(run_id: str, request: Request):
-    await C.require_page(request, "agent")
+    staff = await C.require_page(request, "agent")
     run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "messages": 0})
     if not run:
         raise HTTPException(404, "Not found")
-    return run
+    return _for(staff, run)
 
 
 # ── schedule ──────────────────────────────────────────────────────────────
 async def tick():
     s = await agent_settings()
-    if not s["enabled"] or not _api_key(s):
+    if not s["enabled"]:
         return
     due = await C.db().tasks.find({"agent.enabled": True, "agent.next_run_at": {"$ne": None, "$lte": C.iso()},
                                    "status": {"$in": ["todo", "doing"]}}, {"_id": 0, "id": 1, "agent": 1}).to_list(50)
     for t in due:
         try:
             await start_run(t["id"], "Schedule")
-        except HTTPException:
-            pass
+        except HTTPException as e:
+            if "already running" not in str(e.detail):
+                await C.db().tasks.update_one({"id": t["id"]}, {"$set": {"agent_last": {"run_id": None, "status": "failed", "summary": e.detail, "at": C.iso()}}})
+                if t["agent"].get("schedule") == "due":
+                    continue          # stays due: starts as soon as it can
+        # also when it couldn't start: it tries again at its next time
         await C.db().tasks.update_one({"id": t["id"]}, {"$set": {"agent.next_run_at": next_run(t["agent"], None) if t["agent"].get("schedule") in ("daily", "weekly") else None}})
 
 
