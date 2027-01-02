@@ -3,9 +3,11 @@
 //  - a building is a few boxes. Its windows, frames and the rooms behind the glass are worked out in the shader
 //  - a tree's crown is a heap of rounded masses covered with sprays of leaves. A spray is lit like the mass it sits on, so a tree
 //    has soft light and shade, and a ragged edge. That idea is from Anime Meadow by Andrew DiZenzo (see LICENSES.md)
-//  - nothing here moves but leaves, so shadows on the ground are worked out once, into a small map
+//  - Noxdock: what drives and walks in the street is in traffic.js
+//  - nothing else here moves but leaves, so shadows on the ground are worked out once, into a small map
 //  - with Surroundings switched off, nothing of it is made
 import * as THREE from 'three';
+import { traffic } from './traffic.js';
 import { GROUND as G, ROAD, CROSS, ZEBRA, POLES, STREET_TREES, POLE_STEP, TERRACE } from './street.js';
 
 const TAU = Math.PI * 2,
@@ -677,6 +679,7 @@ export function town(scene, SUN, full = true) {
     g.userData.heads = o;
   }
   const parts = pieces(g, leaves, card, count),
+    street = traffic(g, make, AIR, share),
     planes = Array.from({ length: 11 }, () => new THREE.Plane()),
     frustum = new THREE.Frustum(),
     m = new THREE.Matrix4();
@@ -693,10 +696,12 @@ export function town(scene, SUN, full = true) {
     full,
     dispose,
     share,
+    street,
     fine: [],
     /** Before each picture. level: 1 to 3, how many leaves are drawn. */
     update(camera, time, level, tall, wet) {
       share.time.value = time;
+      street.update(time);
       for (const o of parts) if (o.userData.many) o.geometry.instanceCount = Math.round(o.userData.many * [0.45, 0.45, 0.7, 1][level]);
       fuller.value = [1.4, 1.4, 1.16, 1][level];
       g.userData.heads.material.uniforms.tall.value = tall;
