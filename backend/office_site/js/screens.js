@@ -7,6 +7,7 @@ const WALL = { costs: drawCosts, pulls: drawPulls };
 import * as THREE from 'three';
 import { patch, cube6 } from './core.js';
 import { STATE } from './sim.js';
+import { face } from './cast.js';
 import { funBoard, film, funSlide, funDesk } from './fun/screens.js';
 
 const TW = 512,
@@ -609,6 +610,80 @@ function labDash(c, t, k) {
   c.fillStyle = '#8eb0b3';
   c.fillText(`TEMP ${(38.2 + Math.sin(t * 0.4 + k) * 0.8).toFixed(1)} °C   PWM 64%   CAN0 OK`, 16, 252);
 }
+/** Noxdock: the sign-in screen of the computer, drawn. Nobody can type here; it's the picture on a desk in the office. */
+const faces = new Map();
+function signIn(c, a, second) {
+  const t = a.login,
+    g = c.createLinearGradient(0, 0, TW, TH);
+  g.addColorStop(0, '#0a2a5e');
+  g.addColorStop(0.55, '#1668c7');
+  g.addColorStop(1, '#5fb2f2');
+  c.fillStyle = g;
+  c.fillRect(0, 0, TW, TH);
+  c.fillStyle = 'rgba(255,255,255,.07)';
+  for (let i = 0; i < 5; i++) {
+    c.beginPath();
+    c.ellipse(TW * 0.62, TH * 1.1, 90 + i * 62, 60 + i * 52, -0.5, 0, 7);
+    c.fill();
+  }
+  const mark = (x, y, s, col) => {
+      c.fillStyle = col;
+      const q = s * 0.474;
+      for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) c.fillRect(x + i * (s - q), y + j * (s - q), q, q);
+    },
+    x = TW / 2;
+  c.textAlign = 'center';
+  c.fillStyle = '#fff';
+  if (t > 2.45) {
+    // signed in: the desktop
+    c.fillStyle = 'rgba(238,243,250,.93)';
+    c.fillRect(0, TH - 26, TW, 26);
+    mark(x - 8, TH - 21, 16, '#0078d6');
+    mark(x - 46, 84, 92, '#fff');
+    c.textAlign = 'left';
+    return;
+  }
+  if (second) {
+    mark(x - 30, TH / 2 - 30, 60, '#fff');
+    c.textAlign = 'left';
+    return;
+  }
+  const im = faces.get(a.av) || faces.set(a.av, Object.assign(new Image(), { crossOrigin: 'anonymous', src: face(a.av) })).get(a.av);
+  c.save();
+  c.beginPath();
+  c.arc(x, 88, 46, 0, 7);
+  c.fillStyle = '#dfe7f1';
+  c.fill();
+  c.clip();
+  if (im.complete && im.naturalWidth) c.drawImage(im, x - 46, 42, 92, 92);
+  c.restore();
+  c.fillStyle = '#fff';
+  F(c, 26, 600);
+  c.fillText(a.name.slice(0, 26), x, 166);
+  if (t < 1.75) {
+    c.fillStyle = 'rgba(255,255,255,.94)';
+    c.fillRect(x - 92, 184, 184, 32);
+    c.fillStyle = '#0078d6';
+    c.fillRect(x - 92, 214, 184, 2);
+    c.fillStyle = '#16202c';
+    for (let i = 0; i < Math.min(8, Math.floor((t - 0.5) * 7)); i++) {
+      c.beginPath();
+      c.arc(x - 76 + i * 15, 200, 4, 0, 7);
+      c.fill();
+    }
+  } else {
+    F(c, 18);
+    c.fillText('Welcome', x + 14, 207);
+    for (let i = 0; i < 6; i++) {
+      const w = t * 5 - i * 0.42;
+      c.beginPath();
+      c.arc(x - 44 + Math.sin(w) * 9, 201 - Math.cos(w) * 9, 2, 0, 7);
+      c.fill();
+    }
+  }
+  mark(16, TH - 36, 20, '#fff');
+  c.textAlign = 'left';
+}
 function real(c, t, k, a, second, own, th = 'hq') {
   if (!a) {
     if (th === 'noc') {
@@ -919,6 +994,8 @@ export class Screens {
     c.clip();
     const s = this.live?.seats[d].who,
       th = this.theme || 'hq';
+    const self = this.live?.agents.find((a) => a.home === this.live.seats[d] && a.seat === a.home);
+    if (self && self.login !== null && self.login !== undefined) return signIn(c, self, m > 0), void c.restore();
     // Noxdock: koodh.com is open on the second screen of every other desk
     if (m > 0 && d % 2 === 0 && koodh(c, this.t + d * 7, TW, TH)) return void c.restore();
     if (s?.pc && s.off && s.seat === this.live.seats[d]) funDesk(c, s.pc, this.live.fun.clock - s.pc.t0, m > 0, this.live.fun);
@@ -1405,7 +1482,12 @@ export class Screens {
     // a game or a video near the camera moves properly
     const near = sim.fun && this.tiles.findIndex(([d, m]) => !m && sim.seats[d].who?.pc && sim.fun.seen(sim.seats[d].x, sim.seats[d].z, 3.6));
     if (near >= 0) this.tile(near), (this.map.needsUpdate = true);
-    if (this.n % 5 === 0) this.map.needsUpdate = true;
+    let fresh = false; // somebody signs in: that screen has to move
+    this.tiles.forEach(([d], i) => {
+      const a = sim.seats[d].who;
+      if (a && a.home === sim.seats[d] && typeof a.login === 'number') this.tile(i), (fresh = true);
+    });
+    if (fresh || this.n % 5 === 0) this.map.needsUpdate = true;
     if (this.n % 24 === 1) this.drawBoard(sim);
     if (this.n % 42 === 2) this.drawMeet(sim);
     if (this.n % 45 === 3) this.drawWhite(sim);

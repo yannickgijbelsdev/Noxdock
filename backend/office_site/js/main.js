@@ -21,7 +21,9 @@ import { Screens } from './screens.js';
 import { Falling } from './falling.js';
 import { EvidencePanel } from './evidence.js';
 import { free } from './nav.js';
-import { cast, face, keyOf, known as isLook } from './cast.js';
+import { PEOPLE, cast, face, keyOf, lookId, known as isLook } from './cast.js';
+import { sexOf } from './look.js';
+import { Dresser } from './dress.js';
 import { Who } from './who.js';
 import { startWork, openWork } from './work.js';
 import { startCosts } from './costs.js';
@@ -468,6 +470,7 @@ function moveCamera(dt) {
     camera.updateMatrixWorld();
     return;
   }
+  if (dresser.camera(dt)) return;
   if (you.on && you.camera(dt)) return;
   const f = you.on ? 0 : (keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0),
     r = you.on ? 0 : (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0);
@@ -1530,7 +1533,7 @@ function firstLooks(agents) {
   const n = innerWidth < 760 ? 7 : 10,
     out = [],
     add = (id) => id && isLook(id) && !out.includes(id) && out.push(id);
-  for (const d of agents) add(cast.wanted(keyOf({ d, real: true }), new Set(out)));
+  for (const d of agents) add(lookId(d) || cast.wanted(keyOf({ d, real: true }), new Set(out)));
   for (const id of cast.order(cast.day)) if (out.length < Math.max(n, Math.min(14, agents.length + 1))) add(id);
   return out;
 }
@@ -1877,6 +1880,7 @@ function frame(ms, first, dry) {
     staff.come(Q.level > 1 ? 8 : 3);
   }
   staff.update(first ? 1 / 60 : Math.min(dt, 0.1), seen, camera.position);
+  dresser.update(dt);
   ui.update(dt);
   sound.office(dt, camera.position, sim);
   if (sim.fun) sound.update(camera.position, HIFI);
@@ -1889,6 +1893,8 @@ function frame(ms, first, dry) {
     tidy = 0;
     const used = sim.looks();
     for (const a of sim.agents) used.add(a.av);
+    if (sim.you) used.add(sim.you.av);
+    if (dresser.on) used.add(dresser.id).add(dresser.want);
     if (sim.fun?.next) used.add(sim.fun.next);
     lib.trim(used);
   }
@@ -2070,8 +2076,8 @@ $('pcofb').onclick = () => orders.open(true, sel);
 $('ordb').onclick = () => orders.open($('order').hidden, sel);
 ui.onOrder = () => orders.open(true);
 $('spk').onclick = () => window.noxdock?.sonos();
-$('plook').onclick = () => sel && who.open(sel.off ? null : sel);
-$('people').onclick = () => who.open(null);
+$('plook').onclick = () => sel && !sel.off && window.noxdock.look(sel.d.id);
+$('people').onclick = () => window.noxdock.look();
 $('ptt').onclick = () => sel?.off && ui.tennis(sel);
 $('offset').onclick = () => ui.open(true);
 $('offh').onclick = () => {
@@ -2167,12 +2173,10 @@ function picture(fresh) {
   size();
 }
 const who = new Who(() => sim);
+const dresser = new Dresser({ lib: () => lib, sim: () => sim, camera, goal, renderer: () => renderer, composer: () => composer });
 you = new You({ sim: () => sim, cam, goal, camera, keys, ui, select, who, calm, coarse: matchMedia('(pointer: coarse)').matches, size, sound });
-who.yours = () => you.set.look;
-who.onYou = (id) => {
-  you.set.look = id;
-  you.save();
-};
+window.noxdock.dress((m) => sim && dresser.show(m));
+window.noxdock.tell({ t: 'cast', people: PEOPLE.map((p) => ({ id: p.id, name: p.name, wears: p.wears, sex: sexOf(p.id) })) });
 cast.onChange = () => sim && who.show();
 const picked = (fresh) => {
   picture(fresh);

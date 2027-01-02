@@ -314,7 +314,31 @@ async def ready(who: dict, staff_id: Optional[str] = None):
         raise HTTPException(409, why)
 
 
-async def start_run(task_id: str, by: str, starter: Optional[dict] = None) -> dict:
+# Somebody who gives work with the office open sees the agent walk to its desk and sign in first. Only then it starts: the office says when
+# (POST /office/seated). It never depends on the picture: after SEAT seconds the work starts anyway, and without the office it starts at once.
+SEAT = 15
+_seats: Dict[str, asyncio.Event] = {}
+
+
+async def seated(run_id: str, staff_id: str) -> bool:
+    ev = _seats.get(run_id)
+    if not ev or not await C.db().agent_runs.find_one({"id": run_id, "staff_id": staff_id}, {"_id": 0, "id": 1}):
+        return False
+    ev.set()
+    return True
+
+
+async def _after_sitting(run_id: str):
+    try:
+        await asyncio.wait_for(_seats[run_id].wait(), SEAT)
+    except asyncio.TimeoutError:
+        pass
+    finally:
+        _seats.pop(run_id, None)
+        await C.db().agent_runs.update_one({"id": run_id}, {"$unset": {"seat": ""}})
+
+
+async def start_run(task_id: str, by: str, starter: Optional[dict] = None, seat: bool = False) -> dict:
     """The agent works for who starts it. By itself: for who wrote or planned the work last, so nobody can let it do
     something with the account of somebody else."""
     t = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
@@ -334,6 +358,9 @@ async def start_run(task_id: str, by: str, starter: Optional[dict] = None) -> di
            "staff_id": t.get("created_by_id"), "as_id": (boss or {}).get("id"), "hidden": bool((t.get("agent") or {}).get("hidden")), "prompt": (t.get("notes") or t["title"]) if (t.get("agent") or {}).get("agent_id") else None, "private": who["ai"] == "copilot", "private_to": t.get("created_by") if who["ai"] == "copilot" else None, "by": by, "created_at": C.iso(),
            "started_at": None, "ended_at": None, "steps": 0, "log": [], "messages": [], "pending": None, "summary": None,
            "usage": {"input_tokens": 0, "output_tokens": 0}}
+    if seat:
+        run["seat"] = True
+        _seats[run["id"]] = asyncio.Event()
     await C.db().agent_runs.insert_one(dict(run))
     await C.db().tasks.update_one({"id": task_id}, {"$set": {"status": "doing", "updated_at": C.iso()}})
     if os.environ.get("NOXDOCK_AGENT_INLINE") == "1":   # tests: run right here
@@ -346,6 +373,8 @@ async def start_run(task_id: str, by: str, starter: Optional[dict] = None) -> di
 
 async def _safe(run_id: str):
     try:
+        if run_id in _seats:
+            await _after_sitting(run_id)
         await advance(run_id)
     except Exception as e:  # noqa: BLE001
         logger.exception("agent run")
@@ -743,6 +772,7 @@ async def my_work(request: Request):
         x["doing"] = last.get("tool") if last.get("kind") == "tool_call" else None
         if r["status"] in ACTIVE:
             x["progress"] = {"worked": round(worked(r), 1), "usual": round(await usual(r), 1)}
+            x["seat"] = bool(r.get("seat")) and r["status"] == "queued"
             x["asks"] = ((r.get("pending") or {}).get("metas") or [None])[0]
         out.append(x)
     return {"runs": out, "credit": await U.credit(await U.settings()) if out else {}}

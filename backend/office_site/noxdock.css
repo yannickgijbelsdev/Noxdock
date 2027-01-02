@@ -89,3 +89,6 @@ h1,h2,h3,#hi,#side h2{font-family:Outfit,Geist,sans-serif}
 #ordlist{margin:0;padding:0;list-style:none;font-size:13px}#ordlist li{display:flex;justify-content:space-between;gap:10px;padding:6px 0}#ordlist b{font-weight:500}#ordlist span{color:var(--soft);text-align:right}
 #order .soft{margin:12px 0 0;font-size:12.5px;line-height:1.45;color:var(--soft)}
 @media(max-width:820px){#order{left:8px;right:8px;width:auto;top:auto;bottom:74px;max-height:56%}}
+
+/* somebody is being dressed: only the room and that person, the choices are in Noxdock's own window */
+body.dressing>*:not(#view),body.dressing>*:not(#view) *{visibility:hidden!important;pointer-events:none!important}

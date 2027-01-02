@@ -2,6 +2,7 @@
 
 * GET /api/office       what everyone is doing now, in the shape the office page understands. Only names, steps and states:
                         no tool input and no tool results. Deciding happens in Noxdock's own windows, never in the office page.
+* PUT /api/office/look  how somebody looks: a character from the list, or one of your own. Kept here, so that everybody sees the same.
 * /api/office/app/...   the office page itself: "Agent office" by Iskandar Putra (MIT), see office_site/NOXDOCK.md. Other
                         people's code, so it is kept away from Noxdock: it runs sandboxed, without an origin of its own. It can't
                         read the session, can't call the API and can't load anything from elsewhere. OfficePage.js hands it the
@@ -9,6 +10,7 @@
 """
 import base64
 import hashlib
+import json
 import mimetypes
 import re
 from datetime import datetime, timedelta
@@ -16,7 +18,8 @@ from pathlib import Path
 from typing import List, Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
 import core as C
@@ -115,6 +118,8 @@ def _agent_run(a: dict, run: dict, idle: str):
         meta = ((run.get("pending") or {}).get("metas") or [{}])[0]
         text = f"May I use {_words(meta.get('connector', '') + ' · ' + meta.get('tool', ''))}?"
         a.update(state="need", text=text, need={"text": text, "ts": _ms((run.get("pending") or {}).get("asked_at"))}, since=_ms((run.get("pending") or {}).get("asked_at")))
+    elif st == "queued" and run.get("seat"):
+        a.update(state="think", text="On the way to the desk", since=_ms(run.get("created_at")), hold=run["id"])
     elif st in ("queued", "running"):
         a["since"] = _ms(run.get("created_at"))
         if last.get("kind") == "tool_call":
@@ -297,8 +302,11 @@ async def people(me: dict) -> dict:
             else:
                 a["text"] = idle
             out.append(a)
+    looks, mine = {x["_id"]: x["look"] async for x in d.office_looks.find({})}, {w["id"] for w in extra if AI._may_change(me, w)}
     for n, a in enumerate(out):
         a["order"] = n
+        a["look"] = looks.get(f"staff:{me['id']}" if a["id"] == CHIEF else a["id"])
+        a["dress"] = a["id"] == CHIEF or (a["id"][3:] in mine if a["id"].startswith("ai:") else C.is_admin(me) and not a["id"].startswith("staff:"))
     return {"agents": out, "waits": waits}
 
 
@@ -307,6 +315,64 @@ async def office(request: Request):
     staff = await C.require_page(request, "agent", "flows")
     seen = await people(staff)
     return {"now": int(C.now().timestamp() * 1000), "events": len(seen["agents"]), **seen}
+
+
+@router.post("/office/seated/{run_id}")
+async def seated(run_id: str, request: Request):
+    """The office shows that the agent sits at its desk and has signed in: the work you gave it can start."""
+    import agent as A
+    staff = await C.require_page(request, "agent")
+    return {"ok": await A.seated(run_id, staff["id"])}
+
+
+# ── how everybody looks ───────────────────────────────────────────────────
+CHARACTERS = frozenset(json.loads((SITE / "people" / "parts.json").read_text("utf-8")))
+COLOUR = Field(None, pattern=r"^[0-9a-f]{6}$")
+
+
+class Look(BaseModel):
+    """A body (with its clothes), a head, and the colours that were chosen. The office page draws it, see office_site/js/look.js."""
+    model_config = ConfigDict(extra="forbid")
+    body: str = Field(max_length=40)
+    head: Optional[str] = Field(None, max_length=40)
+    skin: Optional[str] = COLOUR
+    hair: Optional[str] = COLOUR
+    top: Optional[str] = COLOUR
+    low: Optional[str] = COLOUR
+    shoe: Optional[str] = COLOUR
+    beard: int = Field(0, ge=0, le=5)
+    glasses: int = Field(0, ge=0, le=4)
+    face: Optional[str] = Field(None, max_length=12000, pattern=r"^data:image/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$")       # the small picture
+
+
+class LookIn(BaseModel):
+    who: str = Field(max_length=60, pattern=r"^(agent|(ai|task|flow):[\w-]{1,40})$")
+    look: Optional[Look] = None          # nothing: whoever is free, as before
+
+
+@router.put("/office/look")
+async def set_look(body: LookIn, request: Request):
+    staff = await C.require_page(request, "agent", "flows")
+    import ai as AI
+    d, who = C.db(), body.who
+    if who == CHIEF:
+        who = f"staff:{staff['id']}"
+    else:
+        kind, key = who.split(":", 1)
+        x = await d[{"ai": "agents", "task": "tasks", "flow": "flows"}[kind]].find_one({"id": key}, {"_id": 0})
+        if not x:
+            raise HTTPException(404, "That one isn't in the office any more")
+        if not (AI._may_change(staff, x) if kind == "ai" else C.is_admin(staff)):
+            raise HTTPException(403, "Only who made this agent, or an admin, can change how it looks")
+    if not body.look:
+        await d.office_looks.delete_one({"_id": who})
+        return {"ok": True}
+    look = body.look.model_dump(exclude_none=True)
+    sex = lambda k: "Female" in k       # noqa: E731
+    if look["body"] not in CHARACTERS or look.get("head", look["body"]) not in CHARACTERS or sex(look.get("head", look["body"])) != sex(look["body"]):
+        raise HTTPException(400, "That character doesn't exist")
+    await d.office_looks.update_one({"_id": who}, {"$set": {"look": look, "by": staff["id"], "at": C.iso()}}, upsert=True)
+    return {"ok": True}
 
 
 # ── the page ──────────────────────────────────────────────────────────────

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { Office, Agent, PLACES, yawOf, IN, OUT, HALL } from './sim.js';
 import { GROUND } from './street.js';
 import { damp, wrap } from './people.js';
-import { cast, keyOf } from './cast.js';
+import { cast, keyOf, lookId } from './cast.js';
 import { SEATED } from './team.js';
 import { rest, says, FOOD, MOST } from './orders.js';
 
@@ -46,6 +46,10 @@ class Real extends Agent {
     this.doing = this.resting && !this.off ? says(this) : this.words;
   }
 }
+
+/** Noxdock: which work somebody has now, and how long signing in takes. */
+const SIGN_IN = 3.1,
+  jobOf = (d) => d.hold || (d.state === 'work' || d.state === 'think' ? d.open?.id || 'private ' + d.since : '');
 
 export class Live extends Office {
   constructor(lib, room, scene) {
@@ -111,7 +115,10 @@ export class Live extends Office {
           a.leaving = false;
           a.back = true;
         }
+        const was = lookId(a.d),
+          now = lookId(d);
         a.sync(d);
+        if (now !== was) this.dressed(a, now);
         continue;
       }
       const s = this.freeSeat(d);
@@ -123,6 +130,12 @@ export class Live extends Office {
     }
     for (const [id, a] of this.ids) if (!seen.has(id)) a.leaving = true;
     this.first = false;
+  }
+  /** Noxdock: somebody got another character, in this window or in that of a colleague. You walk around as your own agent. */
+  dressed(a, id) {
+    id ||= cast.order(a.d.id).find((x) => !this.looks(a).has(x));
+    if (id) this.look(a, id);
+    if (id && a.d.id === 'agent' && this.you) this.look(this.you, id);
   }
   /** People who stand for a session or a helper. */
   get real() {
@@ -183,7 +196,7 @@ export class Live extends Office {
   }
   /** The look you chose for a session, if no other session has it already. */
   wanted(d) {
-    return cast.wanted(keyOf({ d, real: true }), new Set(this.real.map((a) => a.want || a.av)));
+    return lookId(d) || cast.wanted(keyOf({ d, real: true }), new Set(this.real.map((a) => a.want || a.av)));
   }
   /** A session has started: the one you chose for it, or the nearest person who's free, gets up and becomes its person. */
   call(d, seat) {
@@ -270,7 +283,7 @@ export class Live extends Office {
     if (a0) return a0;
     const id = this.wanted(d),
       inUse = this.looks(),
-      order = [...(id ? [id] : []), ...cast.order(d.id)].filter((x) => !inUse.has(x)),
+      order = [...(id ? [id] : []), ...cast.order(d.id).filter((x) => !inUse.has(x))], // one you chose may be there twice
       av = order.find((x) => this.lib.has(x)) || Object.keys(this.lib.avatars)[0],
       a = new Real({ name: d.name, role: d.role, av }, this.n++, this);
     // nobody waits for a picture: a look that is in memory comes first, and the right one follows
@@ -288,6 +301,7 @@ export class Live extends Office {
       p.play('idle', { fade: 0, at: R() });
     } else {
       seat.who = a;
+      a.signed = d.hold ? '' : jobOf(d); // was at work already
       a.seat = seat;
       seat.slide = seat.slideT = 0;
       p.pos.set(seat.x, 0, seat.z);
@@ -345,6 +359,7 @@ export class Live extends Office {
       if (a.seat !== a.home) {
         if (a.seat) yield* this.stand(a);
         this.hold(a, null);
+        if (a.d.hold) a.hurry = 1.75;
         yield* this.sit(a, a.home);
         a.hurry = 1;
         continue;
@@ -363,6 +378,7 @@ export class Live extends Office {
     // hands and head follow the kind of work; short steps are smoothed so nobody twitches
     const p = a.p,
       s = a.home;
+    let hand = 0;
     let pose = '',
       hold = 0,
       still = 0,
@@ -376,6 +392,21 @@ export class Live extends Office {
         p.ikT = 0;
         return 'go';
       }
+      // Noxdock: new work begins with signing in at the computer. Only then the work itself starts, see noxdock.js and /office/seated
+      const job = jobOf(a.d);
+      if (job && job !== a.signed) {
+        a.signed = job;
+        p.play('sit', { fade: 0.4 });
+        p.look.copy(s.screen);
+        p.lookT = 0.7;
+        p.ikT = 1;
+        p.mouse = false;
+        for (a.login = 0; a.login < SIGN_IN && !a.leaving; a.login += yield) p.typing = a.login > 0.5 && a.login < 1.7;
+        a.login = null;
+        if (a.d.hold) window.noxdock?.tell({ t: 'seated', run: a.d.hold });
+        pose = '';
+        hold = 0;
+      }
       // Noxdock: while a long job runs the body takes a break downstairs. The work goes on, and the tag says so
       busy = a.d.state === 'work' || a.d.state === 'think' ? busy + dt : 0;
       if (a.meal?.length || (busy > (a.restAt ??= U(...(window.__rest || [75, 130]))) && !a.d.helpers && this.agents.filter((o) => o.resting).length < 2)) {
@@ -386,7 +417,9 @@ export class Live extends Office {
       }
       const d = a.d,
         want =
-          d.state === 'work'
+          (d.state === 'work' && !['delegate'].includes(d.kind)) || (d.state === 'think' && !a.guest)
+            ? 'hands'
+            : d.state === 'work'
             ? { edit: 'type', run: 'watch', read: 'read', web: 'read', plan: 'type', delegate: 'brief', other: 'read' }[d.kind] ||
               'read'
             : d.state;
@@ -399,7 +432,12 @@ export class Live extends Office {
         clip = 0;
         p.look.copy(s.screen);
         const seated = (c) => p.play(c, { fade: 0.55, at: R() * 0.3 });
-        if (pose === 'type') {
+        if (pose === 'hands') {
+          seated('sit');
+          p.ikT = 1;
+          p.lookT = 0.6;
+          hand = 0;
+        } else if (pose === 'type') {
           seated('sit');
           p.ikT = 1;
           p.typing = true;
@@ -429,6 +467,12 @@ export class Live extends Office {
         }
       }
       still += dt;
+      // Noxdock: really at work, typing and then the mouse again
+      if (pose === 'hands' && (hand -= dt) <= 0) {
+        p.mouse = p.typing;
+        p.typing = !p.mouse;
+        hand = p.typing ? U(3, 8) : U(1.6, 4);
+      }
       if (pose === 'watch' && still > 1.6) {
         p.typing = false;
         if (still > 6 && p.ikT) {

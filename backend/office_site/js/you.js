@@ -85,7 +85,7 @@ export class You {
     $('youmouse').onclick = () => this.steerBy(!this.set.mouse);
     document.addEventListener('pointerlockchange', () => this.held_());
     $('youview').onclick = () => this.see(!this.first);
-    $('youlook').onclick = () => this.a && this.page.who.open(this.a);
+    $('youlook').onclick = () => window.noxdock.look();
     $('youuse').onclick = () => this.use();
     for (const b of document.querySelectorAll('#youbar [data-y]')) b.onclick = () => this.run(this.gesture(b.dataset.y));
     // the keys go on working after a click on the bar
@@ -169,14 +169,9 @@ export class You {
     const S = this.page.sim(),
       used = S.looks();
     this.coming = true;
-    // the look you chose, unless somebody has it just now
-    let id = this.set.look;
-    if (id && used.has(id)) {
-      const o = S.agents.find((x) => (x.want || x.av) === id),
-        other = cast.order('you').find((x) => !used.has(x));
-      if (o?.off) S.look(o, other);
-      else id = null;
-    }
+    // Noxdock: you look like your own agent, and the other way around
+    const mine = S.ids?.get('agent');
+    let id = mine && (mine.want || mine.av);
     id ||= cast.order('you').find((x) => !used.has(x) && S.lib.has(x)) || cast.order('you').find((x) => !used.has(x));
     const ok = await S.lib.load(id);
     this.coming = false;

@@ -28,14 +28,19 @@ export const OdooIcon = ({ className = 'w-4 h-4' }) => <BrandMark brand="odoo" c
 
 /* A menu icon with a small brand mark in its corner (like Windows Sessions in VDC): the page works with that service. */
 export function withBrandBadge(Icon, brand) {
+  const many = [].concat(brand);
   const Badged = ({ className = 'w-[19px] h-[19px]', ...rest }) => (
     <span className={`relative inline-flex ${className.replace(/\btext-\S+/g, '')}`}>
-      <Icon className="w-full h-full" {...rest} />
-      <span className="absolute -right-1.5 -bottom-1.5 w-[13px] h-[13px] rounded-full bg-white ring-1 ring-zinc-200 flex items-center justify-center shadow-sm">
-        <img src={SRC[brand]} alt="" className="w-[9px] h-[9px] object-contain" draggable="false" />
+      <Icon className={`w-full h-full${many.length > 1 ? ' -translate-y-[4px]' : ''}`} {...rest} />
+      {/* one mark in the corner, several as an overlapping row under the icon */}
+      <span className={`absolute flex ${many.length > 1 ? 'left-1/2 -translate-x-1/2 -bottom-[9px]' : '-right-1.5 -bottom-1.5'}`}>
+        {many.map((b, i) => (
+          <span key={b} className={`w-[13px] h-[13px] shrink-0 rounded-full bg-white ring-1 ring-zinc-200 flex items-center justify-center shadow-sm ${i ? '-ml-[2.5px]' : ''}`}>
+            <img src={SRC[b]} alt="" className="w-[9px] h-[9px] object-contain" draggable="false" />
+          </span>))}
       </span>
     </span>
   );
-  Badged.displayName = `${Icon.displayName || 'Icon'}With${brand}`;
+  Badged.displayName = `${Icon.displayName || 'Icon'}With${many.join('')}`;
   return Badged;
 }

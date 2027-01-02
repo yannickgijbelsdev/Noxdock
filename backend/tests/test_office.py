@@ -868,3 +868,49 @@ def test_flows_by_prompt(monkeypatch):
     except OT.M.MCPError:
         pass
     assert "Late invoices" in json.dumps(asyncio.run(FT.find_flows(me, {})))
+
+
+def test_a_character_of_your_own(monkeypatch):
+    from realtime import hub
+    c = setup_owner()
+    mia = colleague(c)
+    monkeypatch.setitem(hub.staff, asyncio.run(core.db().staff.find_one({"email": {"$ne": "mia@koodh.com"}}))["id"], {object()})
+    me = {"body": "Male_Adult_02", "head": "Male_Adult_08", "hair": "7a2f10", "beard": 3, "glasses": 1, "face": "data:image/webp;base64,AAAA"}
+    assert c.put("/api/office/look", json={"who": "agent", "look": me}).status_code == 200
+    seen, _ = see(c)
+    assert seen["agent"]["look"] == me and seen["agent"]["dress"]
+    boss = next(a for a in see(mia)[0].values() if a["id"].startswith("staff:"))
+    assert boss["look"] == me and not boss["dress"] and see(mia)[0]["agent"]["look"] is None         # a colleague sees it too, and can't change it
+    for bad in ({"body": "Nobody"}, {"body": "Male_Adult_02", "head": "Female_Adult_12"}, {"body": "Male_Adult_02", "hair": "red"}, {"body": "Male_Adult_02", "face": "data:image/webp;base64,A)url(x"},
+                {"body": "Male_Adult_02", "beard": 9}, {"body": "Male_Adult_02", "more": 1}):
+        assert c.put("/api/office/look", json={"who": "agent", "look": bad}).status_code in (400, 422), bad
+    put("agents", {"id": "a1", "name": "Nora", "ai": "claude", "model": "x", "created_by_id": "somebody", "created_by": "Yannick", "created_at": ago(minutes=1)})
+    assert mia.put("/api/office/look", json={"who": "ai:a1", "look": me}).status_code == 403
+    assert mia.put("/api/office/look", json={"who": boss["id"], "look": me}).status_code == 422
+    assert c.put("/api/office/look", json={"who": "ai:a1", "look": me}).status_code == 200
+    assert c.put("/api/office/look", json={"who": "ai:gone", "look": me}).status_code == 404
+    assert c.put("/api/office/look", json={"who": "agent", "look": None}).status_code == 200 and see(c)[0]["agent"]["look"] is None
+
+
+def test_the_agent_sits_down_first(monkeypatch):
+    import agent as A
+    c = setup_owner()
+    mia = colleague(c)
+    boss = asyncio.run(core.db().staff.find_one({"email": {"$ne": "mia@koodh.com"}}))["id"]
+    put("agent_runs", {**run("r1", "t1", "queued", staff_id=boss, agent_id="agent"), "seat": True})
+    seen, _ = see(c)
+    assert seen["agent"]["hold"] == "r1" and seen["agent"]["text"] == "On the way to the desk"
+
+    async def go():
+        A._seats["r1"] = asyncio.Event()
+        t = asyncio.create_task(A._after_sitting("r1"))
+        await asyncio.sleep(0.01)
+        assert not t.done() and not await A.seated("r1", "somebody else")
+        assert await A.seated("r1", boss)
+        await asyncio.wait_for(t, 1)
+        monkeypatch.setattr(A, "SEAT", 0.01)                 # nobody looks, or the figure is stuck: it starts anyway
+        A._seats["r1"] = asyncio.Event()
+        await asyncio.wait_for(A._after_sitting("r1"), 1)
+        assert not A._seats
+    asyncio.run(go())
+    assert "hold" not in see(c)[0]["agent"] and mia.post("/api/office/seated/r1").json() == {"ok": False}

@@ -54,12 +54,13 @@
     look();
   });
   var plays = '', station = { id: '', here: false, song: null };   // the station that plays in your browser
-  var last = null, lost = false, ears = [];
+  var last = null, lost = false, ears = [], dress = null, onDress = null;   // dress: the character that is being made, see js/dress.js
   window.addEventListener('message', function (e) {
     if (!up || e.source !== up || !e.data || e.data.noxdock !== 'office') return;
     if (e.data.t === 'theme') return theme(e.data.theme);
     if (e.data.t === 'do') return act(e.data);
     if (e.data.t === 'radio') { plays = String(e.data.name || '').slice(0, 40); station = { id: String(e.data.id || ''), here: !!e.data.here, song: e.data.song || null }; return; }
+    if (e.data.t === 'dress') { dress = e.data; if (onDress) onDress(dress); return; }
     if (e.data.t === 'edges') return edges(e.data.edges);
     if (e.data.t === 'picture' && e.data.sun) sun = e.data.sun;
     if (e.data.t === 'sky') { sun = e.data.sun || sun; weather = e.data.weather || null; town = String(e.data.town || '').slice(0, 60); asked = !!e.data.known; return; }
@@ -72,6 +73,9 @@
     sun: function () { return sun; },
     weather: function () { return weather; },
     town: function () { return { name: town, known: asked }; },
+    tell: tell,
+    look: function (id) { tell({ t: 'look', who: id || 'agent' }); },      // Noxdock's window to change how somebody looks
+    dress: function (f) { onDress = f; if (dress) f(dress); },
     place: function () { tell({ t: 'place' }); },
     radio: function () { return plays; },
     station: function () { return station; },      // which one, and whether it plays here or on the real speakers

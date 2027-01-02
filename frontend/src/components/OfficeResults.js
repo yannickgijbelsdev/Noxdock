@@ -14,6 +14,7 @@ const busy = (r) => ['queued', 'running', 'waiting_approval'].includes(r.status)
 /* An estimate: it gets slower the longer it takes, and never reaches the end before the answer is there. */
 const part = (t, usual) => 0.95 * (1 - Math.exp((-1.9 * t) / usual));
 const words = (r, t) => {
+  if (r.seat) return 'On the way to the desk, then it starts';
   if (r.asks?.about) return 'It starts only after your OK';
   if (r.status === 'waiting_approval') return `May I use ${(r.asks?.tool || 'a tool').replace(/_/g, ' ')}${r.asks?.connector ? ` in ${r.asks.connector}` : ''}?`;
   if (r.doing) return `Working with ${r.doing.replace(/_/g, ' ')}`;
@@ -51,11 +52,11 @@ function Busy({ r, price, onOpen, reload }) {
   const waits = r.status === 'waiting_approval';
   useEffect(() => {
     setT(r.progress.worked);
-    if (waits) return undefined;
+    if (waits || r.seat) return undefined;
     const from = Date.now(), i = setInterval(() => setT(r.progress.worked + (Date.now() - from) / 1000), 500);
     return () => clearInterval(i);
   }, [r, waits]);
-  const at = Math.round(part(t, r.progress.usual) * 100);
+  const at = r.seat ? 0 : Math.round(part(t, r.progress.usual) * 100);
   if (r.asks?.about) return <div className="px-3 pb-3"><Plan about={r.asks.about} onDecide={decide} busy={sent} /></div>;
   return (
     <div className="px-4 pb-4">
@@ -114,7 +115,7 @@ export default function Results({ refresh, manager, onOpen, onConnect, onUse, on
                 <span className="flex-1 min-w-0 text-[13.5px] font-medium text-zinc-900 truncate">{r.task_title}</span>
                 <span className={`shrink-0 inline-flex items-center gap-1.5 text-[12.5px] ${asks(r) ? 'text-amber-700' : r.status === 'failed' ? 'text-red-600' : r.status === 'waiting_approval' ? 'text-amber-700' : 'text-zinc-500'}`}>
                   {r.status === 'done' ? <Check className="w-4 h-4 text-emerald-600" /> : r.status === 'failed' ? <AlertTriangle className="w-4 h-4" /> : !bad && r.status !== 'waiting_approval' ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  {asks(r) ? 'Needs your answer' : { done: 'Ready', failed: 'Not done', stopped: 'Stopped', waiting_approval: 'Waits for your OK' }[r.status] || 'At work'}{!busy(r) && <span className="hidden sm:inline text-zinc-400">{ago(r.ended_at)}</span>}</span>
+                  {asks(r) ? 'Needs your answer' : { done: 'Ready', failed: 'Not done', stopped: 'Stopped', waiting_approval: 'Waits for your OK' }[r.status] || (r.seat ? 'To the desk' : 'At work')}{!busy(r) && <span className="hidden sm:inline text-zinc-400">{ago(r.ended_at)}</span>}</span>
                 <ChevronDown className={`w-4 h-4 shrink-0 text-zinc-400 transition-transform ${on ? '' : '-rotate-90'}`} />
               </button>
               {!busy(r) && <button type="button" className="w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" onClick={() => away(r)} title="Put away (it stays in History)" aria-label="Put away" data-testid="result-away"><X className="w-4 h-4" /></button>}

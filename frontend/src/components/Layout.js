@@ -39,7 +39,7 @@ const mainNav = [
   { to: '/live', page: 'live', label: 'Live chats & calls', icon: MessageCircle },
   { to: '/tasks', page: 'tasks', label: 'Tasks', icon: ListChecks },
   { to: '/clock', label: 'Time clock', icon: Clock },
-  { to: '/office', page: ['agent', 'flows'], label: 'Office', icon: Office },
+  { to: '/office', page: ['agent', 'flows'], label: 'Office', icon: withBrandBadge(Office, ['claude', 'openai', 'copilot']) },
   { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },
   { to: '/customers', page: 'customers', label: 'Customers', icon: withBrandBadge(AddressBook, 'odoo') },
   { to: '/billing', page: 'billing', label: 'Billing', icon: withBrandBadge(Receipt, 'odoo') },

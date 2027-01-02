@@ -109,7 +109,7 @@ export function colours(id, part, t, parts, cut) {
       kC: { value: v4(p.shoe) },
       kC0: { value: v3(me?.shoe) },
       kBeard: { value: bust ? 0 : p.beard },
-      kBeardC: { value: p.hair ? v3(Object.values(lin(p.hair))) : v3(H.head?.hair) },
+      kBeardC: { value: p.hair ? v3(lin(p.hair).toArray()) : v3(H.head?.hair) },
       kCut: { value: cut ? new THREE.Vector4(cut.up.x, cut.up.y, cut.up.z, cut.a.dot(cut.up) + cut.h * 0.42) : new THREE.Vector4() },
     },
     kind = part + (p.mixed ? 'x' : '') + (p.beard && part === 'head' ? 'b' : '');
@@ -122,10 +122,10 @@ export function colours(id, part, t, parts, cut) {
       }
       const face = part === 'head' || bust,
         code = part === 'opacity'
-          ? 'float lash = smoothstep(.0,.012,max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b))); k1 = mix(k1, dye(k1,kA0,kA.rgb), kA.a*lash);'
+          ? 'float lash = smoothstep(.0,.012,max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b))); k1 = mix(k1, dye(k1,kA0,kA.rgb)*.8, kA.a*lash);'
           : part === 'body'
-            ? 'vec3 m = texture2D(kPart,vMapUv).rgb; float sh = clamp(1.-m.r-m.g-m.b,0.,1.); k1 = mix(k1, k1/kSkin0*kSkin.rgb, kSkin.a*m.r); k1 = mix(k1, dye(k1,kA0,kA.rgb), kA.a*m.g); k1 = mix(k1, dye(k1,kB0,kB.rgb), kB.a*m.b); k1 = mix(k1, dye(k1,kC0,kC.rgb), kC.a*sh);'
-            : `vec3 m = texture2D(kPart,vMapUv).rgb; vec3 was = k1; k1 = mix(k1, k1/kSkin0*kSkin.rgb, kSkin.a*m.r); k1 = mix(k1, dye(was,kA0,kA.rgb), kA.a*m.g);
+            ? 'vec3 m = texture2D(kPart,vMapUv).rgb; float sh = clamp(1.-m.r-m.g-m.b,0.,1.); k1 = mix(k1, pow(max(k1,vec3(.0005))/kSkin0,vec3(.5))*kSkin.rgb, kSkin.a*m.r); k1 = mix(k1, dye(k1,kA0,kA.rgb), kA.a*m.g); k1 = mix(k1, dye(k1,kB0,kB.rgb), kB.a*m.b); k1 = mix(k1, dye(k1,kC0,kC.rgb), kC.a*sh);'
+            : `vec3 m = texture2D(kPart,vMapUv).rgb; vec3 was = k1; k1 = mix(k1, pow(max(k1,vec3(.0005))/kSkin0,vec3(.72))*kSkin.rgb, kSkin.a*m.r); k1 = mix(k1, dye(was,kA0,kA.rgb)*.8, kA.a*m.g);
                ${p.beard && !bust ? `vec2 f = vec2(abs(vMapUv.x-.5), 1.-vMapUv.y); // the same place on every face
                float hairs = .55*fine(vMapUv*vec2(520.,170.)+fine(vMapUv*60.)*3.)+.45*fine(vMapUv*vec2(900.,300.)+7.), edge = fine(vMapUv*130.)*.016-.008;
                float lips = 1.-smoothstep(.8,1.15,length((f-vec2(0.,.405))/vec2(.056,.021)));

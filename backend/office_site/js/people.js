@@ -56,7 +56,7 @@ function buildClips(g, buf, at) {
 const MAPS = { repeat: false, aniso: 8 },
   COLS = { ...MAPS, srgb: true };
 /** One person: the body from its file, and the pictures of skin, clothes and hair. */
-async function loadLook(id, base, onBytes, dye = false) {
+async function loadLook(id, base, onBytes) {
   const r = await fetch(`${base}people/${id}.glb`);
   if (!r.ok) throw new Error(id + ' ' + r.status);
   const g = await new GLTFLoader().parseAsync(await r.arrayBuffer(), ''),
@@ -71,7 +71,6 @@ async function loadLook(id, base, onBytes, dye = false) {
     if (x.isMesh) parts.add(x.material.name);
   });
   const jobs = [];
-  if (dye) for (const n of ['body', 'head']) jobs.push(get(n + 'P', n + '_part', MAPS));
   for (const n of parts) {
     if (n === 'opacity') jobs.push(get(n, n, COLS));
     else {
@@ -109,27 +108,30 @@ class People {
     this.n = 0;
     this.warm = null; // main.js: sends a picture to the graphics card, one per frame
   }
-  /** What is really fetched: one person, or one with the head of another. Colours cost nothing extra, so looks share it. */
-  async base_(id, onBytes) {
-    const p = parse(id),
-      key = p.who + (p.own || p.mixed ? '#' : '');
+  /** What is really fetched, once per person: the body, the head and, for a look with colours, where the skin, hair and clothes are. */
+  once(key, get) {
     this.raw ??= new Map();
-    if (!this.raw.has(key))
-      this.raw.set(
-        key,
-        (async () => {
-          if (key === p.who) return loadLook(p.body, this.base, onBytes);
-          this.parts ??= await fetch(`${this.base}people/parts.json`).then((r) => r.json());
-          const [a, b] = await Promise.all([...new Set([p.body, p.head])].map((x) => loadLook(x, this.base, onBytes, true)));
-          return b ? mix(a, b, cloneSkinned) : a;
-        })(),
-      );
-    try {
-      return { key, a: await this.raw.get(key) };
-    } catch (e) {
-      this.raw.delete(key);
-      throw e;
+    if (!this.raw.has(key)) {
+      const x = get();
+      this.raw.set(key, x);
+      x.catch(() => this.raw.delete(key));
     }
+    return this.raw.get(key);
+  }
+  async made(id, onBytes) {
+    const p = parse(id),
+      who = [...new Set([p.body, p.head])],
+      warm = async (x) => {
+        if (!x.warm) await this.warm?.(Object.values(x.t));
+        x.warm = true;
+        return x;
+      },
+      got = await Promise.all(who.map((x) => this.once(x, () => loadLook(x, this.base, onBytes)).then(warm)));
+    if (!p.own && !p.mixed) return got[0];
+    this.parts ??= await fetch(`${this.base}people/parts.json`).then((r) => r.json());
+    const where = await Promise.all(who.map((x) => this.once(x + ' parts', async () => ({ t: { bodyP: await tex(`${this.base}people/${x}_body_part.webp`, MAPS), headP: await tex(`${this.base}people/${x}_head_part.webp`, MAPS) } })))),
+      [a, b] = got.map((x, i) => ({ scene: x.scene, t: { ...x.t, ...where[i].t } }));
+    return b ? mix(a, b, cloneSkinned) : a;
   }
   has(id) {
     return !!this.avatars[id];
@@ -141,11 +143,9 @@ class People {
     if (!this.coming.has(id))
       this.coming.set(
         id,
-        this.base_(id, onBytes)
-          .then(async ({ key, a }) => {
-            if (!a.warm) await this.warm?.(Object.values(a.t));
-            a.warm = true;
-            this.avatars[id] = { ...a, key };
+        this.made(id, onBytes)
+          .then((a) => {
+            this.avatars[id] = a;
             return true;
           })
           .catch((e) => {
@@ -161,16 +161,19 @@ class People {
     const idle = Object.keys(this.avatars)
       .filter((id) => !used.has(id))
       .sort((a, b) => (this.at[b] || 0) - (this.at[a] || 0));
-    for (const id of idle.slice(spare)) {
-      const a = this.avatars[id];
-      delete this.avatars[id];
-      if (this.coming.size || Object.values(this.avatars).some((x) => x.key === a.key)) continue; // another colour of the same person
-      this.raw.delete(a.key);
-      for (const k in a.t) a.t[k].dispose();
-      a.scene.traverse((x) => {
-        if (x.isMesh) (x.geometry.dispose(), x.material.dispose());
-      });
-    }
+    for (const id of idle.slice(spare)) delete this.avatars[id];
+    if (this.coming.size) return;
+    const need = new Set(Object.keys(this.avatars).flatMap((id) => [parse(id).body, parse(id).head]));
+    for (const [key, x] of this.raw || [])
+      if (!need.has(key.split(' ')[0])) {
+        this.raw.delete(key);
+        x.then((a) => {
+          for (const k in a.t) a.t[k].dispose();
+          a.scene?.traverse((o) => {
+            if (o.isMesh) (o.geometry.dispose(), o.material.dispose());
+          });
+        }).catch(() => {});
+      }
   }
 }
 export async function loadPeople(ids, onBytes, base = '') {

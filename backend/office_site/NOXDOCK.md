@@ -34,3 +34,9 @@ The page runs sandboxed (see `backend/office.py`). Don't serve it from `frontend
 - `js/station.js`: new. The screen with the weather takes turns with the station that plays and its song (`backend/radio.py`). `brand/radio-*.png` are the logos of the stations.
 - `js/core.js` (`vein`, `veins`): leaves with ribs and their own shade of green. `js/room.js`: the pot on the kitchen island is a new one (`flowerpot`), with an inside, and no leaves through its rim.
 - `js/ground.js`: sofas, coffee machine, cups and cakes downstairs made anew.
+
+## Characters, and sitting down first
+
+- `js/look.js`: a body with the head of somebody else, each part in a colour you choose, a beard and glasses. One id holds the whole look. The masks (`people/*_part.webp`, `parts.json`) come from `tools/office_masks.py`, the small pictures of the clothes from `tools/office_wear.mjs`.
+- `js/dress.js` shows the figure while you choose. The window is Noxdock's own (`OfficeLook.js`), the look is kept in `office_looks` (`PUT /api/office/look`), so everybody sees the same.
+- Work given in the office waits until its agent sits at the desk and has signed in on the computer (`hold` in the picture, `/api/office/seated/{run}`), 15 seconds at most. The sign-in screen is a drawing in `js/screens.js`.

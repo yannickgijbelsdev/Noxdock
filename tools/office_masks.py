@@ -64,12 +64,23 @@ def group(name):
 
 
 def raster(m, names):
-    """Per pixel of the picture: how much each group of bones moves it."""
+    """Per pixel of the picture: how much each group of bones moves it, and then whether the piece of cloth it lies on is top, trousers or shoe."""
     G = np.array([group(x) for x in names])
-    V = np.zeros((len(m["uv"]), 6), np.float32)
+    V = np.zeros((len(m["uv"]), 9), np.float32)
     for k in range(4):
         np.add.at(V, (np.arange(len(V)), G[m["j"][:, k]]), m["w"][:, k])
-    img, got = np.zeros((N, N, 6), np.float32), np.zeros((N, N), bool)
+    up = np.arange(len(V))                  # pieces: what hangs together in the picture
+    for _ in range(400):
+        was = up.copy()
+        low = up[m["i"]].min(1)
+        for k in range(3):
+            np.minimum.at(up, m["i"][:, k], low)
+        if (was == up).all():
+            break
+    for k in np.unique(up):
+        q = V[up == k]
+        V[up == k, 6 + int(np.argmax([q[:, :3].sum(), q[:, 3:5].sum(), q[:, 5].sum()]))] = 1
+    img, got = np.zeros((N, N, 9), np.float32), np.zeros((N, N), bool)
     uv = (m["uv"] % 1.0001) * N
     uv[:, 1] = N - uv[:, 1]                 # the files count from the bottom
     for t in m["i"]:
@@ -127,8 +138,8 @@ def main():
         legs = float(sk[(g[..., 4] > .8)].mean()) > .2 and "Female" in id_
         skin = np.clip(g[..., 0] * 1.6 - .3, 0, 1) * np.where(sk > .05, 1, .0) + (sk * (g[..., 1] > (.8 if id_ in HALF else .5)) if arm else 0) + (sk * (g[..., 2] > .5) if arm and id_ not in HALF or id_ == "Female_Adult_12" else 0) + (sk * ((g[..., 4] > .3) | (g[..., 3] > .5) | (g[..., 5] > .5)) if legs else 0)
         skin = np.clip(skin, 0, 1)
-        top, low = np.clip(g[..., 0] + g[..., 1] + g[..., 2], 0, 1), np.clip(g[..., 3] + g[..., 4], 0, 1)
-        top, low, shoe = (1 - skin) * (top >= low) * (g[..., 5] < .5), (1 - skin) * (low > top) * (g[..., 5] < .5), (1 - skin) * (g[..., 5] >= .5)
+        kind = np.argmax(g[..., 6:], -1)
+        top, low, shoe = ((1 - skin) * (kind == k) for k in range(3))
         M = np.stack([soft(skin), soft(top), soft(low)], -1)
         Image.fromarray((M * 255).astype(np.uint8)).save(f"{P}/{id_}_body_part.webp", quality=82, method=6)
         e = {"body": {"skin": avg(t, skin * got), "top": avg(t, top * got), "low": avg(t, low * got), "shoe": avg(t, shoe * got)}}

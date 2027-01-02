@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, SpeakerHifi, Stop, Users, Volume2, VolumeX, Walk } from '../lib/icons';
 import { softBtn } from '../components/bits';
 import Results from '../components/OfficeResults';
+import OfficeLook from '../components/OfficeLook';
 import SonosDialog, { useRadio } from '../components/OfficeSonos';
 import { RunsDialog, RunView } from './AgentPage';
 import FlowsDialog, { RunsPanel } from './FlowsPage';
@@ -68,6 +69,10 @@ export default function OfficePage() {
   const [sky, setSky] = useState(null);               // { place, weather }; null: not known yet
   const [speakers, setSpeakers] = useState(false);    // the Sonos window
   const radio = useRadio();
+  const [dress, setDress] = useState('');             // whose character you change
+  const [people, setPeople] = useState([]);           // the ones you may change
+  const [cast, setCast] = useState([]);
+  const dressed = useRef(null);
   const [moving, setMoving] = useState(false);        // choosing another town
   const at = useRef(null);
   at.current = sky?.place ? [sky.place.lat, sky.place.lon] : null;
@@ -81,7 +86,7 @@ export default function OfficePage() {
   const tell = useCallback((m) => frame.current?.contentWindow?.postMessage({ noxdock: 'office', ...m }, '*'), []);   // no origin of its own: '*' is the only address it has
   const look = useCallback(async () => {
     if (!ready.current || document.hidden) return;
-    try { const { data } = await api.get('/office'); setWaits((w) => (JSON.stringify(w) === JSON.stringify(data.waits) ? w : data.waits)); tell({ t: 'picture', picture: data, sun: sunNow(at.current) }); } catch { tell({ t: 'lost' }); }
+    try { const { data } = await api.get('/office'); const mine = data.agents.filter((a) => a.dress).map(({ id, name, role, look }) => ({ id, name, role, look })); setPeople((w) => (JSON.stringify(w) === JSON.stringify(mine) ? w : mine)); setWaits((w) => (JSON.stringify(w) === JSON.stringify(data.waits) ? w : data.waits)); tell({ t: 'picture', picture: data, sun: sunNow(at.current) }); } catch { tell({ t: 'lost' }); }
   }, [tell]);
   useEffect(() => { const t = setInterval(look, EVERY); document.addEventListener('visibilitychange', look); return () => { clearInterval(t); document.removeEventListener('visibilitychange', look); }; }, [look]);
   useLive(useCallback((m) => { if (['agent.run', 'agent.approval', 'flow.run', 'flow.approval'].includes(m.t)) look(); }, [look]));
@@ -122,6 +127,10 @@ export default function OfficePage() {
       const m = e.data;
       if (m.t === 'ready') { ready.current = true; tell({ t: 'edges', edges: room() }); tellSky(skyNow.current); tell({ t: 'radio', ...JSON.parse(playsNow.current) }); look(); }
       if (m.t === 'work' && mayWork && isId(m.agent)) setWork({ agent: m.agent });
+      if (m.t === 'look' && typeof m.who === 'string' && m.who.length < 60) setDress(m.who);
+      if (m.t === 'cast' && Array.isArray(m.people)) setCast(m.people.filter((p) => /^\w{1,40}$/.test(p?.id)).slice(0, 80).map((p) => ({ id: p.id, name: String(p.name), wears: String(p.wears), sex: p.sex === 'f' ? 'f' : 'm' })));
+      if (m.t === 'seated' && isId(m.run)) api.post(`/office/seated/${m.run}`).then(look).catch(() => {});
+      if (m.t === 'dressed') dressed.current?.(m);
       if (m.t === 'place') setMoving(true);
       if (m.t === 'sonos') setSpeakers(true);
       if (m.t === 'silence') quiet.current();
@@ -167,6 +176,7 @@ export default function OfficePage() {
   }, []);
   useEffect(() => { if ((open?.kind === 'agent' || work || team || history || use || speakers || pathname !== '/office') && document.fullscreenElement) document.exitFullscreen(); }, [open, work, team, history, use, speakers, pathname]);   // its window can't show over a full screen
 
+  const closeDress = useCallback(() => setDress(''), []);
   const full = !!document.fullscreenElement;
   return (
     <div data-testid="office-page">
@@ -180,7 +190,8 @@ export default function OfficePage() {
           </div>
         )}
         {menu && <div className="absolute inset-0" onClick={() => setMenu('')} />}
-        {now.ready && (
+        {now.ready && dress && <OfficeLook who={dress} people={people} cast={cast} tell={tell} hear={dressed} top={edges.top} onWho={setDress} onClose={closeDress} onSaved={look} />}
+        {now.ready && !dress && (
           <div className="absolute flex flex-col items-center gap-2 pointer-events-none" style={{ left: edges.left + 12, right: edges.right + 12, bottom: edges.bottom - PROMPT + 14 }}>
             {mayWork && <Results refresh={started} manager={!!staff?.manager} onTalk={setTalk} onOpen={(id) => setOpen({ kind: 'agent', id })} onConnect={() => setTeam('connect')} onUse={() => setUse(true)} />}
             {mayWork && <PromptBar talk={talk} refresh={`${!!work}${!!team}${use}`} onMore={(w) => setWork(w)} onAgents={setTeam} onUse={() => setUse(true)} onStarted={() => { look(); setStarted((n) => n + 1); }} />}
@@ -206,7 +217,7 @@ export default function OfficePage() {
                     <button type="button" role="menuitem" className={item} onClick={() => { setMenu(''); setSpeakers(true); }} data-testid="look-sonos"><SpeakerHifi className="w-[18px] h-[18px] text-zinc-500" /><span className="flex-1">Sonos speakers</span>{radio.on && <span className="text-[11.5px] text-zinc-500">{radio.on.name}</span>}</button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('sound')}>{now.sound ? <Volume2 className="w-[18px] h-[18px] text-zinc-500" /> : <VolumeX className="w-[18px] h-[18px] text-zinc-500" />}{now.sound ? 'Sound off' : 'Sound on'}</button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('offduty')}><Coffee className="w-[18px] h-[18px] text-zinc-500" />Off duty and games</button>
-                    <button type="button" role="menuitem" className={item} onClick={() => act('people')}><Users className="w-[18px] h-[18px] text-zinc-500" />How everyone looks</button>
+                    <button type="button" role="menuitem" className={item} onClick={() => { setMenu(''); setDress('agent'); }} data-testid="look-character"><Users className="w-[18px] h-[18px] text-zinc-500" />Characters</button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('settings')}><Settings className="w-[18px] h-[18px] text-zinc-500" />Settings of the office</button>
                   </>)}
                 </div>
@@ -216,7 +227,7 @@ export default function OfficePage() {
         )}
         {sky && (!sky.place || moving) && <PlacePicker place={sky.place} onClose={() => setMoving(false)} onDone={(s) => { setSky(s); setMoving(false); }} />}
       </div>
-      <WorkDialog open={!!work} hide={work?.hide} agentId={work?.agent} text={work?.prompt} onClose={() => setWork(null)} onAgents={(s) => { setWork(null); setTeam(s); }} onStarted={() => { setWork(null); look(); setStarted((n) => n + 1); }} />
+      <WorkDialog seat={now.ready} open={!!work} hide={work?.hide} agentId={work?.agent} text={work?.prompt} onClose={() => setWork(null)} onAgents={(s) => { setWork(null); setTeam(s); }} onStarted={() => { setWork(null); look(); setStarted((n) => n + 1); }} />
       {mayFlows && <FlowsDialog open={!!flowPath} id={flowPath?.[1]} />}
       <AgentsDialog open={!!team} start={team} onClose={() => setTeam(null)} onWork={(id) => { setTeam(null); setWork({ agent: id || null }); }} />
       <UseDialog open={use} onClose={() => setUse(false)} />

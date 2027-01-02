@@ -53,7 +53,7 @@ function Missing({ ai, agent, load, onAgents, and = '', onReady, className = '' 
 }
 const moment = (g) => (g.schedule === 'daily' ? `Every day at ${g.time}` : g.schedule === 'weekly' ? `Every ${DAYS[g.weekday || 0]} at ${g.time}` : 'Pinned');
 
-export function WorkDialog({ open, agentId, text, hide, onClose, onAgents, onStarted }) {
+export function WorkDialog({ open, seat, agentId, text, hide, onClose, onAgents, onStarted }) {
   const [ai, load] = useAi(open);
   const [who, setWho] = useState('agent');
   const [prompt, setPrompt] = useState('');
@@ -71,7 +71,7 @@ export function WorkDialog({ open, agentId, text, hide, onClose, onAgents, onSta
   const send = async (e) => {
     e.preventDefault(); setBusy('send');
     try {
-      const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt, when, start: now, private: priv, ...(when === 'daily' || when === 'weekly' ? { time } : {}), ...(when === 'weekly' ? { weekday } : {}) });
+      const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt, when, start: now, private: priv, seat: !!seat, ...(when === 'daily' || when === 'weekly' ? { time } : {}), ...(when === 'weekly' ? { weekday } : {}) });
       setPrompt('');
       toast.success(starts ? `${agent.name} starts now` : `Pinned for ${agent.name}`);
       if (starts) onStarted(data.run_id); else load();
@@ -163,7 +163,7 @@ export function PromptBar({ refresh, talk, onMore, onAgents, onUse, onStarted })
   const written = text.trim().length > 1;
   const start = async () => {
     setBusy(true); setMenu('');
-    try { const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt: text, when: 'once', private: priv, ...(same ? { reply_to: talk.id } : {}) }); setText(''); onStarted(data.run_id); }
+    try { const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt: text, when: 'once', private: priv, seat: true, ...(same ? { reply_to: talk.id } : {}) }); setText(''); onStarted(data.run_id); }
     catch (err) { toast.error(errText(err)); load(true); } finally { setBusy(false); }
   };
   const send = async (e) => {

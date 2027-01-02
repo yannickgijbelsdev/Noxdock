@@ -286,6 +286,7 @@ async def remove_agent(aid: str, request: Request):
     if await C.db().agent_runs.find_one({"agent_id": aid, "status": {"$in": list(ACTIVE)}}):
         raise HTTPException(409, "This agent is still working. Stop its work first")
     await C.db().agents.delete_one({"id": aid})
+    await C.db().office_looks.delete_one({"_id": f"ai:{aid}"})
     await C.db().tasks.update_many({"agent.agent_id": aid}, {"$set": {"agent.enabled": False, "agent.next_run_at": None}})
     await C.audit(staff, "ai.agent_removed", a["name"])
     return {"ok": True}
@@ -300,6 +301,7 @@ class WorkIn(BaseModel):
     time: Optional[str] = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     weekday: Optional[int] = Field(None, ge=0, le=6)
     private: bool = False         # colleagues see the prompt and the answer, unless you say it's private
+    seat: bool = False            # given in the office: the agent sits down at its desk before it starts
     reply_to: Optional[str] = Field(None, max_length=40)      # a run of yours: the same agent goes on with that conversation
 
 
@@ -335,7 +337,7 @@ async def give_work(body: WorkIn, request: Request):
             "created_at": C.iso(), "updated_at": C.iso(), "agent": ag}
     await C.db().tasks.insert_one(dict(task))
     await C.audit(staff, "ai.work", "Private work" if body.private else task["title"], agent=who["name"], when=body.when)
-    run = await A.start_run(task["id"], staff["name"], staff) if now else None
+    run = await A.start_run(task["id"], staff["name"], staff, seat=body.seat) if now else None
     if old:
         await C.db().agent_runs.update_one({"id": old["id"]}, {"$set": {"seen": True}})      # it's in the conversation of the new one
     return {"task_id": task["id"], "run_id": run["id"] if run else None}
