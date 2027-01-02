@@ -24,6 +24,8 @@
 | MesloLGSDZ Nerd Font Bold: Meslo LG, © André Berg, with symbols by Nerd Fonts, © Ryan L McIntyre | `site/vendor/font/meslo-lgsdz-nerd-bold.woff2` | Apache 2.0 and MIT, the symbols partly CC BY 4.0 and SIL OFL 1.1. Details in `LICENSE-meslo` in that folder |
 | Geist, Outfit (Noxdock) | `brand/` | SIL Open Font License 1.1, texts in that folder |
 | Icons of Claude, OpenAI and Microsoft Copilot (Noxdock) | `brand/` | Trademarks of their owners, to say which AI somebody works with; files from Lobe Icons, MIT |
+| Towns (Noxdock, `backend/places.tsv.gz`) | GeoNames, through cities.json and all-the-cities | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Weather (Noxdock) | Deutscher Wetterdienst, through Bright Sky | Free with the source named |
 | Instrument Sans | `site/vendor/font` | SIL Open Font License 1.1, text in that folder |
 
 The three furniture models come from [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets) at commit `6927e3f720516e33929f0361d564a2c075f4b3d2`. The Rocketbox files come from [Microsoft-Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) at commit `0943055db6ec570bcef9f2c8b41c9e5467c808f9`.

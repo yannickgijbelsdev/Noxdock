@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import ai as AI
+import usage as U
 import core as C
 import mcp_client as M
 
@@ -236,6 +237,8 @@ async def set_task_agent(task_id: str, body: TaskAgentIn, request: Request):
     t = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
     if not t:
         raise HTTPException(404, "Task not found")
+    if AI.hidden(t, staff["id"]):
+        raise HTTPException(404, "Task not found")
     await AI.owner_only(t, staff["id"])
     if body.schedule not in ("none", "due", "pinned", "daily", "weekly"):
         raise HTTPException(400, "Unknown schedule")
@@ -243,17 +246,20 @@ async def set_task_agent(task_id: str, body: TaskAgentIn, request: Request):
     if any(cid not in known for cid in body.connector_ids):
         raise HTTPException(400, "Unknown connector")
     agent = {"enabled": body.enabled, "connector_ids": body.connector_ids, "schedule": body.schedule, "time": body.time, "weekday": body.weekday,
-             "set_by": staff["name"], "set_at": C.iso(), **({"agent_id": t["agent"]["agent_id"]} if (t.get("agent") or {}).get("agent_id") else {})}
+             "set_by": staff["name"], "set_at": C.iso(), **({"agent_id": t["agent"]["agent_id"], "hidden": bool(t["agent"].get("hidden"))} if (t.get("agent") or {}).get("agent_id") else {})}
     agent["next_run_at"] = next_run(agent, t.get("due_at")) if body.enabled else None
     await C.db().tasks.update_one({"id": task_id}, {"$set": {"agent": agent, "updated_at": C.iso()}})
-    await C.audit(staff, "task.agent", t["title"], **{k: v for k, v in agent.items() if k != "set_at"})
+    await C.audit(staff, "task.agent", "Private work" if agent.get("hidden") else t["title"], **{k: v for k, v in agent.items() if k != "set_at"})
     return await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
 
 
 @router.post("/tasks/{task_id}/run")
 async def run_task_now(task_id: str, request: Request):
     staff = await C.require_page(request, "agent")
-    await AI.owner_only(await C.db().tasks.find_one({"id": task_id}, {"_id": 0}) or {}, staff["id"])
+    t = await C.db().tasks.find_one({"id": task_id}, {"_id": 0}) or {}
+    if AI.hidden(t, staff["id"]):
+        raise HTTPException(404, "Task not found")
+    await AI.owner_only(t, staff["id"])
     return await start_run(task_id, staff.get("name", ""))
 
 
@@ -277,7 +283,7 @@ async def start_run(task_id: str, by: str) -> dict:
     await ready(who, t.get("created_by_id"))
     run = {"id": C.new_id(), "task_id": task_id, "task_title": t["title"], "status": "queued",
            "agent_id": who["id"] if (t.get("agent") or {}).get("agent_id") else None, "agent_name": who["name"], "ai": who["ai"], "model": who["model"],
-           "staff_id": t.get("created_by_id"), "private": who["ai"] == "copilot", "private_to": t.get("created_by") if who["ai"] == "copilot" else None, "by": by, "created_at": C.iso(),
+           "staff_id": t.get("created_by_id"), "hidden": bool((t.get("agent") or {}).get("hidden")), "prompt": (t.get("notes") or t["title"]) if (t.get("agent") or {}).get("agent_id") else None, "private": who["ai"] == "copilot", "private_to": t.get("created_by") if who["ai"] == "copilot" else None, "by": by, "created_at": C.iso(),
            "started_at": None, "ended_at": None, "steps": 0, "log": [], "messages": [], "pending": None, "summary": None,
            "usage": {"input_tokens": 0, "output_tokens": 0}}
     await C.db().agent_runs.insert_one(dict(run))
@@ -357,10 +363,10 @@ async def _toolset(task: dict, who: dict) -> tuple:
 
 
 async def claude(s: dict, system: str, tools: list, messages: list) -> dict:
-    body = {"model": s["model"], "max_tokens": 4096, "system": system, "messages": messages}
+    body = {"model": s["model"], "max_tokens": 16000, "system": system, "messages": messages}
     if tools:
         body["tools"] = tools
-    async with httpx.AsyncClient(timeout=120) as c:
+    async with httpx.AsyncClient(timeout=300) as c:
         r = await c.post(API_URL, json=body, headers={"x-api-key": _api_key(s), "anthropic-version": "2023-06-01", "content-type": "application/json"})
     if r.status_code >= 400:
         try:
@@ -368,7 +374,11 @@ async def claude(s: dict, system: str, tools: list, messages: list) -> dict:
         except ValueError:
             msg = ""
         raise RuntimeError(f"Claude API {r.status_code}: {msg[:200]}")
-    return r.json()
+    d = r.json()
+    await U.count("claude", s["model"], d.get("usage"))
+    if d.get("stop_reason") in ("max_tokens", "refusal", "model_context_window_exceeded"):       # half an answer must not count as finished work
+        raise RuntimeError("Claude didn't want to do this" if d["stop_reason"] == "refusal" else "Claude's answer was cut off (too long)")
+    return d
 
 
 async def _exec(run_id: str, call: dict, meta: dict) -> dict:
@@ -497,7 +507,7 @@ class DecisionIn(BaseModel):
 async def decide(run_id: str, body: DecisionIn, request: Request):
     staff = await C.require_page(request, "agent")
     run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0})
-    if not run or run["status"] != "waiting_approval":
+    if not run or run["status"] != "waiting_approval" or AI.hidden(run, staff["id"]):
         raise HTTPException(409, "Nothing to approve")
     task = await C.db().tasks.find_one({"id": run["task_id"]}, {"_id": 0, "assignee_id": 1})
     if staff["id"] != (task or {}).get("assignee_id") and staff.get("role") not in ("owner", "admin") and not C.is_manager(staff):
@@ -507,7 +517,7 @@ async def decide(run_id: str, body: DecisionIn, request: Request):
                                            {"$set": {"pending.decided": True}})
     if not r.modified_count:
         raise HTTPException(409, "Someone else just decided")
-    await C.audit(staff, "agent.approved" if body.approve else "agent.denied", run["task_title"], tool=run["pending"]["metas"][0]["tool"])
+    await C.audit(staff, "agent.approved" if body.approve else "agent.denied", "Private work" if run.get("hidden") else run["task_title"], tool=run["pending"]["metas"][0]["tool"])
     decision = {"approve": body.approve, "note": body.note, "by": staff["name"]}
     if os.environ.get("NOXDOCK_AGENT_INLINE") == "1":
         await advance(run_id, decision)
@@ -529,6 +539,8 @@ async def _safe_decide(run_id: str, decision: dict):
 @router.post("/agent/runs/{run_id}/stop")
 async def stop(run_id: str, request: Request):
     staff = await C.require_page(request, "agent")
+    if AI.hidden(await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "hidden": 1, "staff_id": 1}) or {}, staff["id"]):
+        raise HTTPException(404, "Not found")
     await _finish(run_id, "stopped", f"Stopped by {staff['name']}", by=staff["name"])
     task = _running.pop(run_id, None)
     if task:
@@ -539,7 +551,7 @@ async def stop(run_id: str, request: Request):
 @router.get("/agent/runs")
 async def list_runs(request: Request, task: str = "", status: str = ""):
     staff = await C.require_page(request, "agent")
-    q = {}
+    q = {"$or": [{"hidden": {"$ne": True}}, {"staff_id": staff["id"]}]}       # private work is only for who gave it
     if task:
         q["task_id"] = task
     if status == "active":
@@ -552,14 +564,14 @@ def _for(staff: dict, run: dict) -> dict:
     """Copilot answers from somebody's own mail and files: others see that it ran, not what it said."""
     if run.get("private") and run.get("staff_id") != staff["id"]:
         run = {**run, "summary": f"Only {run['private_to']} sees this", "log": [{k: v for k, v in e.items() if k != "text"} for e in run.get("log") or []]}
-    return run
+    return {**run, "mine": run.get("staff_id") == staff["id"]}
 
 
 @router.get("/agent/runs/{run_id}")
 async def get_run(run_id: str, request: Request):
     staff = await C.require_page(request, "agent")
     run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "messages": 0})
-    if not run:
+    if not run or AI.hidden(run, staff["id"]):
         raise HTTPException(404, "Not found")
     return _for(staff, run)
 

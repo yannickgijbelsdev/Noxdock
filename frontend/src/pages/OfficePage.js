@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, API } from '../lib/api';
 import { useLive } from '../lib/live';
 import { sunTimes, useTheme } from '../lib/theme';
 import { useAuth } from '../contexts/AuthContext';
-import { ArrowsIn, ArrowsOut, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, Users, Volume2, VolumeX, Walk } from '../lib/icons';
+import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, Users, Volume2, VolumeX, Walk, X } from '../lib/icons';
 import { softBtn } from '../components/bits';
 import { RunsDialog, RunView } from './AgentPage';
-import { RunsPanel } from './FlowsPage';
-import { AgentsDialog, PromptBar, WorkDialog } from '../components/OfficeWork';
+import FlowsPage, { RunsPanel } from './FlowsPage';
+import { AgentsDialog, PlacePicker, PromptBar, UseDialog, WorkDialog } from '../components/OfficeWork';
 import { toast } from 'sonner';
 import { errText } from '../lib/api';
 
@@ -17,7 +17,7 @@ import { errText } from '../lib/api';
 const KEEP = 'noxdock:office';
 const EVERY = 3000;
 const choices = () => { try { return JSON.parse(localStorage.getItem(KEEP)) || {}; } catch { return {}; } };
-const sunNow = () => { const s = sunTimes(); return s.polar ? { polar: s.polar } : { rise: +s.sunrise, set: +s.sunset }; };   // the office is as light as it is outside
+const sunNow = (at) => { const s = at ? sunTimes(new Date(), at) : sunTimes(); return s.polar ? { polar: s.polar } : { rise: +s.sunrise, set: +s.sunset }; };   // the office is as light as it is outside
 /* The office fills the window. Its own panels stay clear of what Noxdock keeps on top: the menu, the queue bar and the profile button. */
 const PROMPT = 62;        // the prompt, above the bar
 const room = () => {
@@ -34,11 +34,12 @@ const PLACES = [
 ];
 const item = 'w-full h-10 px-3 rounded-xl flex items-center gap-3 text-[13px] text-left text-zinc-700 hover:bg-zinc-100';
 const tool = (on) => `h-11 min-w-[44px] px-3 rounded-full inline-flex items-center justify-center gap-2 text-[13px] font-medium ${on ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'}`;
+const WEATHER = { clear: 'Clear', partly: 'Partly cloudy', cloudy: 'Cloudy', rain: 'Rain', storm: 'Thunderstorm', snow: 'Snow', sleet: 'Sleet', fog: 'Fog' };
 const isId = (x) => typeof x === 'string' && /^[\w-]{1,40}$/.test(x);
 
-function Tool({ icon: Icon, label, on, onClick, wide, iconOnly }) {
+function Tool({ icon: Icon, label, on, onClick, wide, iconOnly, waits }) {
   return <button type="button" className={`${tool(on)}${wide ? ' hidden sm:inline-flex' : ''}`} onClick={onClick} title={label} aria-label={label} aria-pressed={!!on} data-testid={`bar-${label.toLowerCase().replace(/\s+/g, '-')}`}>
-    <Icon className="w-[19px] h-[19px]" />{!iconOnly && <span className="hidden lg:inline whitespace-nowrap">{label}</span>}</button>;
+    <Icon className="w-[19px] h-[19px]" />{!iconOnly && <span className="hidden lg:inline whitespace-nowrap">{label}</span>}{waits > 0 && <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-500 text-[11px] font-semibold text-zinc-900 inline-flex items-center justify-center" title="Waiting for an OK">{waits}</span>}</button>;
 }
 
 export default function OfficePage() {
@@ -50,6 +51,7 @@ export default function OfficePage() {
   const box = useRef(null);
   const ready = useRef(false);
   const themeNow = useRef(theme);
+  const nameNow = useRef((staff?.name || '').split(' ')[0]);
   const [open, setOpen] = useState(null);           // { kind: 'agent' | 'flow', id }
   const [edges, setEdges] = useState(room);
   const [now, setNow] = useState({ view: '', walk: false, sound: false, ready: false });     // what the office shows
@@ -57,24 +59,42 @@ export default function OfficePage() {
   const [work, setWork] = useState(null);             // { agent, prompt }
   const [team, setTeam] = useState(null);             // 'list' | 'new' | 'connect'
   const [history, setHistory] = useState(false);
+  const [use, setUse] = useState(false);              // what the API keys use
+  const [waits, setWaits] = useState({ runs: 0, flows: 0 });      // what waits for an OK
+  const [sky, setSky] = useState(null);               // { place, weather }; null: not known yet
+  const [moving, setMoving] = useState(false);        // choosing another town
+  const at = useRef(null);
+  at.current = sky?.place ? [sky.place.lat, sky.place.lon] : null;
+  const flowPath = useLocation().pathname.match(/^\/office\/flows(?:\/([\w-]{1,40}))?\/?$/);
+  const mayFlows = !staff?.pages || staff.pages.includes('flows');
   const mayWork = !staff?.pages || staff.pages.includes('agent');
   const isAdmin = ['owner', 'admin'].includes(staff?.role) || staff?.manager;
-  const src = useMemo(() => `${API}/api/office/app/index.html#${encodeURIComponent(JSON.stringify({ theme: themeNow.current, choices: choices(), edges: room(), sun: sunNow()}))}`, []);
+  const src = useMemo(() => `${API}/api/office/app/index.html#${encodeURIComponent(JSON.stringify({ theme: themeNow.current, choices: choices(), edges: room(), sun: sunNow(), name: nameNow.current }))}`, []);
 
   const tell = useCallback((m) => frame.current?.contentWindow?.postMessage({ noxdock: 'office', ...m }, '*'), []);   // no origin of its own: '*' is the only address it has
   const look = useCallback(async () => {
     if (!ready.current || document.hidden) return;
-    try { const { data } = await api.get('/office'); tell({ t: 'picture', picture: data, sun: sunNow() }); } catch { tell({ t: 'lost' }); }
+    try { const { data } = await api.get('/office'); setWaits((w) => (JSON.stringify(w) === JSON.stringify(data.waits) ? w : data.waits)); tell({ t: 'picture', picture: data, sun: sunNow(at.current) }); } catch { tell({ t: 'lost' }); }
   }, [tell]);
   useEffect(() => { const t = setInterval(look, EVERY); document.addEventListener('visibilitychange', look); return () => { clearInterval(t); document.removeEventListener('visibilitychange', look); }; }, [look]);
   useLive(useCallback((m) => { if (['agent.run', 'agent.approval', 'flow.run', 'flow.approval'].includes(m.t)) look(); }, [look]));
+  const tellSky = useCallback((s) => tell({ t: 'sky', weather: s?.weather || null, sun: sunNow(s?.place ? [s.place.lat, s.place.lon] : null) }), [tell]);
+  const skyNow = useRef(null);
+  skyNow.current = sky;
+  useEffect(() => { tellSky(sky); }, [sky, tellSky]);
+  useEffect(() => {
+    const f = () => !document.hidden && api.get('/office/sky').then(({ data }) => setSky(data)).catch(() => {});
+    f();
+    const t = setInterval(f, 10 * 60000);
+    return () => clearInterval(t);
+  }, []);
   useEffect(() => { themeNow.current = theme; tell({ t: 'theme', theme }); }, [theme, tell]);
 
   useEffect(() => {
     const hear = (e) => {
       if (!frame.current || e.source !== frame.current.contentWindow || e.data?.noxdock !== 'office') return;
       const m = e.data;
-      if (m.t === 'ready') { ready.current = true; tell({ t: 'edges', edges: room() }); look(); }
+      if (m.t === 'ready') { ready.current = true; tell({ t: 'edges', edges: room() }); tellSky(skyNow.current); look(); }
       if (m.t === 'work' && mayWork && isId(m.agent)) setWork({ agent: m.agent });
       if (m.t === 'state' && m.state && typeof m.state === 'object') setNow({ view: String(m.state.view || ''), walk: !!m.state.walk, sound: !!m.state.sound, ready: !!m.state.ready });
       if (m.t === 'open' && ['agent', 'flow'].includes(m.what?.kind) && isId(m.what.id)) setOpen({ kind: m.what.kind, id: m.what.id });
@@ -85,7 +105,7 @@ export default function OfficePage() {
     };
     window.addEventListener('message', hear);
     return () => window.removeEventListener('message', hear);
-  }, [look, tell, mayWork]);
+  }, [look, tell, tellSky, mayWork]);
 
   useEffect(() => {
     const f = () => setEdges((was) => { const now = room(); return JSON.stringify(now) === JSON.stringify(was) ? was : now; });
@@ -111,7 +131,7 @@ export default function OfficePage() {
     if (q.get('error')) { toast.error(`Microsoft: ${(q.get('error_description') || q.get('error')).split('\n')[0].slice(0, 200)}`); return; }
     api.post('/ai/copilot/finish', { code: q.get('code'), state: q.get('state') }).then(() => { toast.success('Copilot is connected to your account'); setTeam('list'); }).catch((e) => toast.error(errText(e)));
   }, []);
-  useEffect(() => { if ((open?.kind === 'agent' || work || team || history) && document.fullscreenElement) document.exitFullscreen(); }, [open, work, team, history]);   // its window can't show over a full screen
+  useEffect(() => { if ((open?.kind === 'agent' || work || team || history || use) && document.fullscreenElement) document.exitFullscreen(); }, [open, work, team, history, use]);   // its window can't show over a full screen
 
   const full = !!document.fullscreenElement;
   return (
@@ -122,16 +142,18 @@ export default function OfficePage() {
         {open?.kind === 'flow' && (
           <div className="absolute right-0 w-[404px] max-w-full" style={{ top: edges.top, bottom: 136 }}>
             <RunsPanel key={open.id} flowId={open.id} isAdmin={isAdmin} onClose={() => setOpen(null)} />
-            <button type="button" className={`${softBtn} absolute right-3 top-full`} onClick={() => navigate(`/flows/${open.id}`)}><ExternalLink className="w-4 h-4" />Open this flow</button>
+            <button type="button" className={`${softBtn} absolute right-3 top-full`} onClick={() => { navigate(`/office/flows/${open.id}`); setOpen(null); }}><ExternalLink className="w-4 h-4" />Open this flow</button>
           </div>
         )}
         {menu && <div className="absolute inset-0" onClick={() => setMenu('')} />}
         {now.ready && (
           <div className="absolute flex flex-col items-center gap-2 pointer-events-none" style={{ left: edges.left + 12, right: edges.right + 12, bottom: edges.bottom - PROMPT + 14 }}>
-            {mayWork && <PromptBar refresh={`${!!work}${!!team}`} onMore={(w) => setWork(w)} onAgents={setTeam} onStarted={(id) => { look(); if (id) toast.success('At work', { action: { label: 'Follow', onClick: () => setOpen({ kind: 'agent', id }) } }); }} />}
+            {mayWork && <PromptBar refresh={`${!!work}${!!team}${use}`} onMore={(w) => setWork(w)} onAgents={setTeam} onUse={() => setUse(true)} onStarted={(id) => { look(); if (id) toast.success('At work', { action: { label: 'Follow', onClick: () => setOpen({ kind: 'agent', id }) } }); }} />}
             <nav className="relative pointer-events-auto h-[58px] px-1.5 rounded-full bg-white clara-soft shadow-[0_18px_50px_rgba(16,24,40,0.2)] flex items-center gap-1" aria-label="Office" data-testid="office-bar">
               {mayWork && <Tool icon={Users} label="Agents" onClick={() => setTeam('list')} />}
-              {mayWork && <Tool icon={History} label="History" onClick={() => setHistory(true)} />}
+              {mayWork && <Tool icon={History} label="History" onClick={() => setHistory(true)} waits={waits.runs} />}
+              {mayWork && <Tool icon={BarChart3} label="API use" onClick={() => setUse(true)} />}
+              {mayFlows && <Tool icon={FlowIcon} label="Flows" onClick={() => navigate('/office/flows')} waits={waits.flows} />}
               <Tool icon={MapPin} label="Go to" on={menu === 'go'} onClick={() => setMenu(menu === 'go' ? '' : 'go')} />
               <Tool icon={Walk} label={now.walk ? 'Stop walking' : 'Walk'} on={now.walk} onClick={() => act('walk')} wide />
               <Tool icon={Settings} label="View" on={menu === 'look'} onClick={() => setMenu(menu === 'look' ? '' : 'look')} />
@@ -142,6 +164,7 @@ export default function OfficePage() {
                     <div key={name}><p className="px-3 pt-2 pb-1 text-[11.5px] text-zinc-500">{name}</p>
                       {list.map(([k, l, Icon]) => <button key={k} type="button" role="menuitem" className={item} onClick={() => act('view', k)} data-testid={`go-${k}`}><Icon className="w-[18px] h-[18px] text-zinc-500" /><span className="flex-1">{l}</span>{now.view === k && <Check className="w-4 h-4 text-[#7380b6]" />}</button>)}</div>))}
                   {menu === 'look' && (<>
+                    <button type="button" role="menuitem" className={item} onClick={() => { setMenu(''); setMoving(true); }} data-testid="look-place"><MapPin className="w-[18px] h-[18px] text-zinc-500" /><span className="flex-1">My location</span><span className="text-[11.5px] text-zinc-500 text-right truncate max-w-[130px]">{sky?.place?.name}{sky?.weather && <span className="block">{sky.weather.temp !== null && `${sky.weather.temp}° `}{WEATHER[sky.weather.kind]}</span>}</span></button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('activity')}><Pulse className="w-[18px] h-[18px] text-zinc-500" />Live feed</button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('sound')}>{now.sound ? <Volume2 className="w-[18px] h-[18px] text-zinc-500" /> : <VolumeX className="w-[18px] h-[18px] text-zinc-500" />}{now.sound ? 'Sound off' : 'Sound on'}</button>
                     <button type="button" role="menuitem" className={item} onClick={() => act('offduty')}><Coffee className="w-[18px] h-[18px] text-zinc-500" />Off duty and games</button>
@@ -153,9 +176,17 @@ export default function OfficePage() {
             </nav>
           </div>
         )}
+        {sky && (!sky.place || moving) && <PlacePicker place={sky.place} onClose={() => setMoving(false)} onDone={(s) => { setSky(s); setMoving(false); }} />}
+        {flowPath && mayFlows && (
+          <section className="absolute rounded-[28px] bg-[#f4f4f6] clara-soft shadow-[0_24px_60px_rgba(15,23,42,0.35)] overflow-y-auto p-5 sm:p-7" style={{ left: edges.left + 16, right: 16, top: edges.top + 16, bottom: 16 }} aria-label="Flows" data-testid="office-flows">
+            <button type="button" className={`${softBtn} float-right relative z-10 ml-2`} onClick={() => navigate('/office')} data-testid="flows-close"><X className="w-4 h-4" />Back to the office</button>
+            <FlowsPage id={flowPath[1]} />
+          </section>
+        )}
       </div>
-      <WorkDialog open={!!work} agentId={work?.agent} text={work?.prompt} onClose={() => setWork(null)} onAgents={(s) => { setWork(null); setTeam(s); }} onStarted={(id) => { setWork(null); look(); if (id) setOpen({ kind: 'agent', id }); }} />
+      <WorkDialog open={!!work} hide={work?.hide} agentId={work?.agent} text={work?.prompt} onClose={() => setWork(null)} onAgents={(s) => { setWork(null); setTeam(s); }} onStarted={(id) => { setWork(null); look(); if (id) setOpen({ kind: 'agent', id }); }} />
       <AgentsDialog open={!!team} start={team} onClose={() => setTeam(null)} onWork={(id) => { setTeam(null); setWork({ agent: id || null }); }} />
+      <UseDialog open={use} onClose={() => setUse(false)} />
       <RunsDialog open={history} onClose={() => setHistory(false)} onRun={(id) => { setHistory(false); setOpen({ kind: 'agent', id }); }} />
       <RunView runId={open?.kind === 'agent' ? open.id : null} onClose={() => setOpen(null)} />
     </div>

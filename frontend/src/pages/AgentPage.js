@@ -33,6 +33,7 @@ export function RunView({ runId, onClose }) {
           <DialogDescription className="text-zinc-500">{run ? <>Started by {run.by} · {ago(run.created_at)} · {run.steps} steps · {(run.usage?.input_tokens || 0) + (run.usage?.output_tokens || 0)} tokens</> : '…'}</DialogDescription></DialogHeader>
         {run && (
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 mt-2 pr-1" data-testid="run-log">
+            {run.prompt && <div className="rounded-2xl px-3.5 py-2.5 text-[13px] bg-[#7380b6]/8 border border-[#7380b6]/20" data-testid="run-prompt"><p className="text-[11px] text-zinc-400 mb-0.5">{run.by} asked</p><p className="whitespace-pre-wrap break-words text-zinc-900">{run.prompt}</p></div>}
             {run.log.map((e, i) => (
               <div key={i} className={`rounded-2xl px-3.5 py-2.5 text-[13px] ${e.kind === 'text' ? 'bg-zinc-50' : e.kind === 'tool_call' ? 'bg-[#7380b6]/8 border border-[#7380b6]/20' : e.kind === 'tool_result' ? (e.is_error ? 'bg-red-50' : 'bg-emerald-50/60') : e.kind === 'denied' ? 'bg-red-50' : e.kind === 'approved' ? 'bg-emerald-50' : 'bg-zinc-50 text-zinc-500'}`}>
                 <p className="text-[11px] text-zinc-400 mb-0.5">{ago(e.at)} · {e.kind.replace('_', ' ')}{e.tool ? ` · ${e.tool}` : ''}{e.policy ? ` · ${e.policy}` : ''}{e.by ? ` · ${e.by}` : ''}</p>
@@ -42,6 +43,10 @@ export function RunView({ runId, onClose }) {
             ))}
           </div>
         )}
+        {run?.prompt && (run.mine ? (
+          <label className="mt-3 flex items-center justify-between gap-3 text-[13px] text-zinc-700 px-1"><span>Private<span className="block text-[12px] text-zinc-500">{run.hidden ? 'Only you see this prompt and the answer.' : run.private ? 'Colleagues see your prompt. Only you see what Copilot answers.' : 'Colleagues see this prompt and the answer.'}</span></span>
+            <Switch checked={!!run.hidden} onCheckedChange={(v) => api.put(`/ai/work/${run.task_id}/private`, { private: v }).then(load).catch((e) => toast.error(errText(e)))} data-testid="run-private" /></label>
+        ) : null)}
         {run?.status === 'waiting_approval' && pending && (
           <div className="mt-3 rounded-2xl bg-amber-50 border border-amber-200 p-3.5" data-testid="run-approval">
             <p className="text-[13px] text-amber-900 font-medium">The agent wants to run {pending.connector} · {pending.tool}</p>
@@ -189,7 +194,7 @@ export function RunsDialog({ open, onClose, onRun }) {
                 <li key={r.id}><button type="button" className="w-full text-left py-3 px-2 flex items-center gap-3 hover:bg-zinc-50 rounded-xl" onClick={() => onRun(r.id)} data-testid={`run-${r.id}`}>
                   <BrandMark brand={r.ai || 'claude'} className="w-4 h-4" />
                   <span className="flex-1 min-w-0"><span className="block text-[13.5px] text-zinc-900 truncate">{r.task_title}</span>
-                    <span className="block text-[11.5px] text-zinc-400 truncate">{r.agent_id && r.agent_id !== 'agent' ? `${r.agent_name} · ` : ''}{r.by} · {ago(r.created_at)} · {r.steps} steps{r.summary ? ` · ${r.summary}` : ''}</span></span>
+                    <span className="block text-[11.5px] text-zinc-400 truncate">{r.agent_id && r.agent_id !== 'agent' ? `${r.agent_name} · ` : ''}{r.by} · {r.hidden ? 'private · ' : ''}{ago(r.created_at)} · {r.steps} steps{r.summary ? ` · ${r.summary}` : ''}</span></span>
                   <Pill tone={RUN_STATUS[r.status]?.[1]}>{RUN_STATUS[r.status]?.[0]}</Pill></button></li>
               ))}
             </ul>

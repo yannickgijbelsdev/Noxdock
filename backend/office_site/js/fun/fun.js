@@ -174,9 +174,7 @@ export class Fun {
     return this.sim.agents.filter((a) => a.off && !a.going);
   }
   target() {
-    if (this.mode === 'off' || (this.mode === 'quiet' && this.clock - this.lastWork < 45)) return 0;
-    const n = this.cap - this.sim.agents.filter((a) => !a.off).length;
-    return Math.max(0, cast.crew ? Math.min(n, this.free().length + this.off().length) : n);
+    return 0; // Noxdock: nobody made up
   }
   /** The first look at an empty office: everyone is already in the middle of something. */
   fill() {
@@ -345,6 +343,8 @@ export class Fun {
     return o;
   }
   choose(a, last) {
+    // Noxdock: flows that aren't busy discuss the flow in the meeting room
+    if (String(a.d?.id).startsWith('flow:') && !this.film && (a.seat?.kind === 'meet' || this.seats().length) && this.council.who.length < 6) return 'meeting';
     const o = this.can(),
       like = LIKES[a.person] || {};
     let sum = 0;
@@ -994,7 +994,9 @@ export class Fun {
       g = this.council,
       p = a.p;
     if (this.film || g.who.length > 5) return void (yield* S.wait(0.5));
-    if (!g.who.length) {
+    const subject = () => ({ t: a.d.name, says: `Discussing the flow ${a.d.name}`, o: a.d.steps || [], flow: true });
+    if (!g.who.length && a.d?.steps) g.topic = subject();
+    else if (!g.who.length) {
       g.topic = TOPICS[(TOPICS.indexOf(g.topic) + 1 + Math.floor(R() * (TOPICS.length - 1))) % TOPICS.length];
       g.votes = [0, 0, 0];
     }
@@ -1031,7 +1033,8 @@ export class Fun {
       }
       lonely = 0;
       const mine = g.speaker === a;
-      if (mine && !voted && g.t < 1.5) {
+      if (mine && a.d?.steps && g.topic.t !== a.d.name) g.topic = subject(); // whoever talks tells about their own flow
+      if (mine && !voted && g.t < 1.5 && !g.topic.flow) {
         voted = true;
         g.votes[Math.floor(R() * 3)]++;
       }

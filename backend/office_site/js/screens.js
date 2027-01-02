@@ -1,5 +1,5 @@
 // Live pictures: monitors, the task board, the meeting display, the whiteboard and the prints.
-import { logo } from './mark.js';
+import { logo, koodh } from './mark.js';
 import { nearest, tokensOf, short } from './usage.js';
 import { drawCosts } from './costs.js';
 import { drawPulls } from './pulls.js';
@@ -680,6 +680,9 @@ function real(c, t, k, a, second, own, th = 'hq') {
   );
 }
 
+// radius, x, height (z is the wall); and radius, x, height, z, height of the ceiling
+const WALL_CLOCK = [0.62, 9.9, 2.72],
+  HANG_CLOCK = [0.46, 10.9, 2.62, -6.35, 3.6];
 export class Screens {
   constructor(room, scene) {
     this.t = 0;
@@ -845,16 +848,71 @@ export class Screens {
       print(m, t, 0.6);
       this.prints.push({ c: q.getContext('2d'), t, own: null });
     });
-    // clock hands
-    const h = new THREE.MeshBasicMaterial({ color: 0x15181a }),
-      hand = (l, w) => {
-        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, l).translate(0, l / 2 - 0.01, 0), h);
-        m.position.set(9.9, 2.72, -10.949);
-        scene.add(m);
-        return m;
+    // Noxdock: a big clock on the back wall, and one under the ceiling that shows the time to both sides
+    this.hands = [];
+    const face = (() => {
+        const q = document.createElement('canvas'),
+          x = q.getContext('2d');
+        q.width = q.height = 1024;
+        x.fillStyle = '#f7f6f2';
+        x.fillRect(0, 0, 1024, 1024);
+        x.translate(512, 512);
+        for (let i = 0; i < 60; i++) {
+          const big = i % 5 === 0;
+          x.save();
+          x.rotate((i * Math.PI) / 30);
+          x.fillStyle = '#15181a';
+          x.fillRect(big ? -9 : -3.5, -486, big ? 18 : 7, big ? 62 : 30);
+          x.restore();
+        }
+        F(x, 104, 600);
+        x.fillStyle = '#15181a';
+        x.textAlign = 'center';
+        x.textBaseline = 'middle';
+        for (let i = 1; i <= 12; i++) x.fillText(String(i), Math.sin((i * Math.PI) / 6) * 352, -Math.cos((i * Math.PI) / 6) * 352 + 6);
+        logo(x, 'n', 0, 120, 92, true);
+        const t = new THREE.CanvasTexture(q);
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = 8;
+        return t;
+      })(),
+      dark = new THREE.MeshStandardMaterial({ color: 0x15181a, roughness: 0.45, metalness: 0.4 }),
+      ink = new THREE.MeshBasicMaterial({ color: 0x15181a }),
+      red = new THREE.MeshBasicMaterial({ color: 0xc8402f }),
+      clock = (r, x, y, z, yaw) => {
+        const g = new THREE.Group(),
+          f = new THREE.Mesh(new THREE.CircleGeometry(r * 0.95, 64)),
+          bar = (w, a, b, d, m) => {
+            const o = new THREE.Mesh(new THREE.PlaneGeometry(w * r, (b - a) * r).translate(0, ((a + b) / 2) * r, 0), m);
+            o.position.z = d;
+            g.add(o);
+            return o;
+          };
+        g.position.set(x, y, z);
+        g.rotation.y = yaw;
+        g.add(f);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.97, r * 0.045, 12, 72), dark);
+        g.add(rim);
+        this.hands.push({ h: bar(0.075, -0.14, 0.52, 0.006, ink), m: bar(0.05, -0.16, 0.82, 0.009, ink), s: bar(0.016, -0.2, 0.84, 0.012, red) });
+        const pin = new THREE.Mesh(new THREE.CircleGeometry(r * 0.05, 24), red);
+        pin.position.z = 0.014;
+        g.add(pin);
+        scene.add(g);
+        // it gets the light of the place it hangs in, and is a little lit itself so that it can be read in the evening
+        const ac = cube6();
+        f.material = patch(new THREE.MeshStandardMaterial({ map: face, roughness: 0.5, emissive: 0xffffff, emissiveMap: face, emissiveIntensity: 0.14 }), 'p', { ac });
+        this.lit.push([g, ac]);
       };
-    this.hh = hand(0.085, 0.009);
-    this.mh = hand(0.125, 0.006);
+    clock(WALL_CLOCK[0], WALL_CLOCK[1], WALL_CLOCK[2], -10.93, 0);
+    const [hr, hx, hy, hz, ceil] = HANG_CLOCK,
+      drum = new THREE.Mesh(new THREE.CylinderGeometry(hr, hr, 0.13, 72).rotateZ(Math.PI / 2), dark),
+      rod = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, ceil - hy - hr, 12).translate(0, (ceil + hy + hr) / 2, 0), dark);
+    drum.position.set(hx, hy, hz);
+    rod.position.set(hx, 0, hz);
+    drum.castShadow = true;
+    scene.add(drum, rod);
+    clock(hr, hx + 0.07, hy, hz, Math.PI / 2);
+    clock(hr, hx - 0.07, hy, hz, -Math.PI / 2);
   }
   light(pr) {
     for (const [o, ac] of this.lit) pr.sample(o.position.x + (o.position.x < 9 ? 0.3 : -0.3), o.position.y, o.position.z, ac);
@@ -871,6 +929,8 @@ export class Screens {
     c.clip();
     const s = this.live?.seats[d].who,
       th = this.theme || 'hq';
+    // Noxdock: koodh.com is open on the second screen of every other desk
+    if (m > 0 && d % 2 === 0 && koodh(c, this.t + d * 7, TW, TH)) return void c.restore();
     if (s?.pc && s.off && s.seat === this.live.seats[d]) funDesk(c, s.pc, this.live.fun.clock - s.pc.t0, m > 0, this.live.fun);
     else if (this.live)
       real(
@@ -1034,7 +1094,7 @@ export class Screens {
       off = sim.fun && sim.fun.mode !== 'off',
       sum = (k) => all.reduce((n, a) => n + a[k], 0);
     if (off && sim.fun.film) return; // the film draws itself, see update()
-    if (off && !all.length) {
+    if (off && (!all.length || (sim.fun.council.topic.flow && sim.fun.council.who.filter((a) => a.there).length > 1))) {
       funSlide(c, sim.fun);
       this.meet.t.needsUpdate = true;
       return;
@@ -1335,7 +1395,7 @@ export class Screens {
           m.emissiveMap = q.t;
         }
       if (this.lap) {
-        code(this.lap.x, 3, 5);
+        koodh(this.lap.x, 0, TW, TH) || code(this.lap.x, 3, 5); // and on the laptop of who sits elsewhere
         this.lap.t.needsUpdate = true;
       }
     }
@@ -1360,8 +1420,13 @@ export class Screens {
     if (this.n % 42 === 2) this.drawMeet(sim);
     if (this.n % 45 === 3) this.drawWhite(sim);
     const d = new Date(),
-      m = d.getMinutes() + d.getSeconds() / 60;
-    this.mh.rotation.z = (-m / 60) * 2 * Math.PI;
-    this.hh.rotation.z = (-((d.getHours() % 12) + m / 60) / 12) * 2 * Math.PI;
+      sec = d.getSeconds(),
+      m = d.getMinutes() + sec / 60,
+      turn = (k) => -k * 2 * Math.PI;
+    for (const o of this.hands) {
+      o.h.rotation.z = turn(((d.getHours() % 12) + m / 60) / 12);
+      o.m.rotation.z = turn(m / 60);
+      o.s.rotation.z = turn(sec / 60);
+    }
   }
 }

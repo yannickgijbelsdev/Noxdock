@@ -34,6 +34,14 @@ def frun(i, fid, status, **kw):
             "queue": ["a", "b"], "done": ["trigger"], "steps": 1, "log": [{"at": ago(minutes=1), "kind": "trigger", "text": "SECRET"}], "pending": None, "resume_at": None, **kw}
 
 
+def colleague(boss, name="Mia"):
+    mail = f"{name.lower()}@koodh.com"
+    inv = boss.post("/api/staff/invite", json={"email": mail, "name": name, "role": "agent"}).json()
+    c = staff_client()
+    c.post("/api/staff/invite/accept", json={"token": inv["invite_url"].rsplit("/", 1)[1], "password": "Nog-Een-Sterk-1"})
+    return sign_in(c, mail, "Nog-Een-Sterk-1")
+
+
 def see(c):
     r = c.get("/api/office")
     assert r.status_code == 200
@@ -62,8 +70,9 @@ def test_tasks_waiting_first_others_help():
     put("agent_runs", run("r2", "t2", "waiting_approval", created_at=ago(minutes=9), pending={"asked_at": ago(minutes=1), "metas": [{"connector": "Clara", "tool": "publish_article"}], "calls": [{"input": "SECRET"}]}))
     who, raw = see(c)
     need = [a for a in who.values() if a["state"] == "need"]
-    assert len(need) == 1 and need[0]["text"] == "May I use Clara · publish article?" and need[0]["open"]["id"] == "r2"
-    assert sum(a["parent"] == "agent" for a in who.values()) == 1 and "SECRET" not in raw
+    assert len(need) == 1 and need[0]["text"] == "May I use Clara · publish article? (1 more)" and need[0]["open"]["id"] == "r2"
+    assert list(who) == ["agent", "task:day"] and "SECRET" not in raw          # nobody is made up
+    assert c.get("/api/office").json()["waits"] == {"runs": 1, "flows": 0}
 
 
 def test_flows():
@@ -93,7 +102,7 @@ def test_only_what_a_colleague_may_see():
     def pages(p):
         asyncio.run(core.db().staff.update_one({"email": "lotte@koodh.com"}, {"$set": {"pages": p}}))
     pages(["flows"])
-    assert list(see(lotte)[0]) == ["flow:f1"]
+    assert list(see(lotte)[0]) == ["agent", "flow:f1"]
     pages(["agent"])
     assert list(see(lotte)[0]) == ["agent"]
     pages(["tickets"])
@@ -200,6 +209,7 @@ def test_chatgpt_agent_works_with_the_same_approvals(monkeypatch):
     assert o[0]["agent_last"]["summary"] == "Published." and o[0]["run_id"] is None       # pinned: stays, ready for the next time
     assert see(c)[0][f"ai:{a['id']}"]["text"] == "Ready, 1 pinned"
     assert c.post(f"/api/tasks/{w['task_id']}/run").status_code == 200
+    assert c.get("/api/ai/usage").json()["ais"][1]["month"]["input"] == 7 and c.get("/api/ai/usage").json()["ais"][1]["month"]["calls"] == 3
     assert c.delete(f"/api/ai/work/{w['task_id']}").status_code == 200 and not c.get("/api/ai").json()["pinned"]
     assert c.delete(f"/api/ai/agents/{a['id']}").status_code == 200
 
@@ -253,3 +263,139 @@ def test_copilot_is_personal(monkeypatch):
     put("tasks", {"id": "hers", "title": "Hers", "notes": "", "status": "todo", "created_at": ago(days=1), **t})
     assert c.post("/api/tasks/hers/run").status_code == 403 and c.patch("/api/tasks/hers", json={"notes": "other"}).status_code == 403
     assert c.put("/api/ai/agents/agent", json={"name": "Yannick", "ai": "copilot", "model": "m365"}).status_code == 400
+
+
+def test_place_and_weather(monkeypatch):
+    import places as P
+    from datetime import datetime, timezone
+    hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    asked = []
+
+    async def ask(lat, lon):
+        asked.append((lat, lon))
+        return P._read([{"timestamp": hour.isoformat(), "condition": "snow", "icon": "snow", "cloud_cover": 90, "temperature": -1.2, "precipitation": 1.0}], hour)
+    monkeypatch.setattr(P, "_ask", ask)
+    P._sky.clear()
+    c = setup_owner()
+    assert c.get("/api/office/sky").json() == {"place": None, "weather": None}      # the office asks for your town first
+    for q, name in (("genk", "Genk"), ("luik", "Liège"), ("sint truiden", "Sint-Truiden")):
+        assert c.get("/api/office/places", params={"q": q}).json()["places"][0]["name"] == name
+    assert c.get("/api/office/places", params={"q": "g"}).json()["places"] == []
+    genk = c.get("/api/office/places", params={"q": "genk"}).json()["places"][0]
+    assert c.put("/api/office/place", json={"id": 10 ** 9}).status_code == 400
+    r = c.put("/api/office/place", json={"id": genk["id"]}).json()
+    assert r["place"]["name"] == "Genk" and r["weather"]["kind"] == "snow" and r["weather"]["white"] and r["weather"]["temp"] == -1
+    assert c.get("/api/office/sky").json() == r and asked == [(51.0, 5.5)]           # rounded, and asked once
+    assert "office_place" not in c.get("/api/auth/me").text and "Genk" not in c.get("/api/staff").text      # nobody else sees it
+    # no weather: the office keeps working
+    P._sky.clear()
+
+    async def down(lat, lon):
+        import httpx
+        raise httpx.ConnectError("x")
+    monkeypatch.setattr(P, "_ask", down)
+    assert c.get("/api/office/sky").json()["weather"] is None
+
+
+def test_weather_words():
+    import places as P
+    from datetime import datetime, timezone
+    now = datetime(2027, 1, 2, 12, 10, tzinfo=timezone.utc)
+
+    def read(**kw):
+        return P._read([{"timestamp": "2027-01-02T12:00:00+00:00", "temperature": 4, **kw}, {"timestamp": "2027-01-02T13:00:00+00:00", "icon": "rain"}], now)
+    assert read(icon="clear-day", cloud_cover=5)["kind"] == "clear" and read(icon="partly-cloudy-day", cloud_cover=50)["kind"] == "partly"
+    assert read(icon="cloudy", cloud_cover=None)["kind"] == "cloudy" and read(icon="wind", cloud_cover=10)["kind"] == "clear"
+    assert read(icon="rain", condition="rain", precipitation=3)["rain"] == 1.0 and read(condition="fog", icon="fog")["fog"] == 1.0
+    assert read(icon="thunderstorm")["kind"] == "storm" and not read(icon="snow")["white"]      # 4 degrees: it doesn't lie
+    assert P._read([{"timestamp": "2027-01-02T06:00:00+00:00"}], now) is None and P._read([{}], now) is None
+
+
+def test_private_work_is_only_for_who_gave_it(monkeypatch):
+    import ai
+    c = setup_owner()
+    c.put("/api/agent/settings", json={"enabled": True})
+    asyncio.run(core.db().settings.update_one({"_id": "agent"}, {"$set": {"enabled": True, "api_key": core.encrypt("sk-x")}}, upsert=True))
+
+    async def ask(*a, **k):
+        return {"content": [{"type": "text", "text": "ANSWER"}], "usage": {}}
+    monkeypatch.setattr(ai, "ask", ask)
+    mia = colleague(c)
+    boss = c
+    open_ = mia.post("/api/ai/work", json={"prompt": "Open question"}).json()
+    mine = mia.post("/api/ai/work", json={"prompt": "Hidden question", "private": True, "when": "pinned"}).json()
+    # colleagues read each other's prompts and answers
+    seen = boss.get(f"/api/agent/runs/{open_['run_id']}").json()
+    assert seen["prompt"] == "Open question" and "ANSWER" in str(seen["log"]) and not seen["mine"]
+    # private: nowhere to be found for anyone else, not even the Manager
+    for path in ("/api/agent/runs", "/api/office", "/api/ai", "/api/tasks?view=open", "/api/tasks?view=done", "/api/audit"):
+        r = boss.get(path)
+        assert r.status_code == 200 and "Hidden question" not in r.text, path
+    rid, tid = mine["run_id"], mine["task_id"]
+    assert boss.get(f"/api/agent/runs/{rid}").status_code == 404 and boss.post(f"/api/agent/runs/{rid}/stop").status_code == 404
+    assert boss.post(f"/api/tasks/{tid}/run").status_code == 404 and boss.patch(f"/api/tasks/{tid}", json={"status": "done"}).status_code == 404
+    assert boss.delete(f"/api/ai/work/{tid}").status_code == 404 and boss.put(f"/api/ai/work/{tid}/private", json={"private": False}).status_code == 404
+    assert mia.get(f"/api/agent/runs/{rid}").json()["prompt"] == "Hidden question" and "Hidden question" in mia.get("/api/ai").text
+    # somebody is busy, but not with what
+    asyncio.run(core.db().agent_runs.update_one({"id": rid}, {"$set": {"status": "waiting_approval", "pending": {"metas": [{"tool": "SECRET"}], "calls": [{}]}}}))
+    r = boss.get("/api/office")
+    assert "Busy with private work" in r.text and "Hidden question" not in r.text and "SECRET" not in r.text and rid not in r.text
+    assert boss.post(f"/api/agent/runs/{rid}/decide", json={"approve": True}).status_code == 409
+    # and it can change later
+    assert mia.put(f"/api/ai/work/{tid}/private", json={"private": False}).status_code == 200
+    assert boss.get(f"/api/agent/runs/{rid}").json()["prompt"] == "Hidden question"
+
+
+def test_colleagues_who_are_signed_in(monkeypatch):
+    from realtime import hub
+    c = setup_owner()
+    mia = colleague(c)
+    put("settings", {"_id": "agent", "enabled": True, "api_key": core.encrypt("sk-x")})
+    mid = asyncio.run(core.db().staff.find_one({"email": "mia@koodh.com"}))["id"]
+    assert list(see(c)[0]) == ["agent"]                        # Mia isn't signed in now
+    put("agent_runs", run("r1", "t1", staff_id=mid, agent_id="agent"), run("r2", "t2", staff_id=mid, agent_id="agent"))
+    assert see(c)[0]["agent"]["state"] == "think"              # what she left running stays visible
+    monkeypatch.setitem(hub.staff, mid, {object()})
+    who, _ = see(c)
+    assert list(who) == ["agent", f"staff:{mid}"] and who["agent"]["text"] == "Ready for work"
+    assert who[f"staff:{mid}"]["name"] == "Mia" and who[f"staff:{mid}"]["text"].endswith("(1 more)") and who[f"staff:{mid}"]["ai"] == "claude"
+    assert see(mia)[0]["agent"]["name"] == "Mia"               # for herself she is the one she gives work to
+
+
+def test_what_the_keys_use(monkeypatch):
+    import usage as U
+    # Claude counts the cache apart, OpenAI with the input; long questions cost more
+    assert U.tokens("claude", {"input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 5}) == (100, 90, 5)
+    assert U.tokens("openai", {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 90}, "output_tokens": 5}) == (100, 90, 5)
+    assert U.cost("claude-opus-5-6", 1_000_000, 0, 100_000) == 6 and U.cost("gpt-9", 1, 0, 1) is None
+    assert U.cost("gpt-6.2-sol", 200_000, 0, 0) == .4 and U.cost("gpt-6.2-sol", 300_000, 0, 0) == 1.2
+    c = setup_owner()
+    empty = c.get("/api/ai/usage").json()
+    assert empty["month"] == 0 and empty["level"] == "" and empty["since"] is None
+    day = U.today()
+    put("ai_usage", {"day": day, "ai": "claude", "model": "claude-opus-5-6", "calls": 2, "input": 1000, "output": 500, "usd": 21.0, "unpriced": 0},
+        {"day": "2020-01-01", "ai": "openai", "model": "gpt-9", "calls": 1, "input": 1, "output": 1, "usd": 99.0, "unpriced": 1})
+    u = c.get("/api/ai/usage").json()
+    cl, oa = u["ais"]
+    assert cl["today"]["usd"] == cl["month"]["usd"] == 21 and oa["month"]["calls"] == 0 and u["level"] == "near" and u["days"][-1]["claude"] == 21
+    with monkeypatch.context() as other:
+        other.setattr(core, "MANAGER_EMAIL", "nobody@koodh.com")
+        assert c.put("/api/ai/usage/limit", json={"usd": 20}).status_code == 403
+        assert c.put("/api/ai/usage/credit/claude", json={"usd": 20}).status_code == 403
+    assert c.put("/api/ai/usage/credit/claude", json={"usd": 10}).json()["credit"]["claude"]["left"] == 10        # what was used before doesn't count
+    put("ai_usage", {"day": day, "ai": "claude", "model": "claude-sonnet-5-6", "calls": 1, "input": 1, "output": 1, "usd": 9.0, "unpriced": 0})
+    left = c.get("/api/ai/usage").json()["credit"]["claude"]
+    assert left["left"] == 1 and left["level"] == "near"
+    assert c.put("/api/ai/usage/credit/claude", json={"usd": 0}).json()["credit"] == {} and c.put("/api/ai/usage/credit/copilot", json={"usd": 5}).status_code == 404
+    assert c.put("/api/ai/usage/limit", json={"usd": 20}).json()["level"] == "over" and c.get("/api/ai").json()["use"]["level"] == "over"
+
+
+def test_tips_are_only_what_an_agent_can_do():
+    import tips as T
+    links = [{"id": "c", "name": "Clara", "tools": [{"name": "list_sites", "policy": "auto"}, {"name": "create_draft", "policy": "ask"}, {"name": "get_schedule", "policy": "off"}]},
+             {"id": "x", "name": "Other", "tools": [{"name": "do_it", "policy": "ask"}]}]
+    on = lambda a: {t["title"]: t for t in T.for_agent(a, links)["tips"] if t["on"] != "Writing"}  # noqa: E731
+    everything = on({"ai": "claude"})
+    assert set(everything) == {"Write a news article", "What is possible in Other?"} and everything["Write a news article"]["asks"]
+    assert set(on({"ai": "claude", "connector_ids": ["x"]})) == {"What is possible in Other?"}
+    assert all(t["on"] == "Microsoft 365" for t in T.for_agent({"ai": "copilot"}, links)["tips"])

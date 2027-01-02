@@ -258,10 +258,27 @@ export function funSlide(c, f, W = 1280, H = 720) {
     // what the people around the table talk about, and how they vote
     F(c, 30, 500);
     c.fillStyle = '#b9d3cc';
-    c.fillText('Off duty', 84, 110);
+    c.fillText(g2.topic.flow ? 'Flow' : 'Off duty', 84, 110);
     F(c, 74, 600);
     c.fillStyle = '#f4ecd9';
     c.fillText(g2.topic.t, 82, 196);
+    if (g2.topic.flow) {
+      // Noxdock: the steps of the flow
+      g2.topic.o.forEach((o, i) => {
+        const y = 262 + i * 82;
+        c.fillStyle = 'rgba(255,255,255,.12)';
+        c.beginPath();
+        c.roundRect(84, y, 760, 62, 18);
+        c.fill();
+        c.fillStyle = '#f0b25a';
+        F(c, 32, 600);
+        c.fillText(String(i + 1), 112, y + 42);
+        c.fillStyle = '#f4ecd9';
+        F(c, 32, 500);
+        c.fillText(o, 160, y + 42);
+      });
+      return;
+    }
     const most = Math.max(1, ...g2.votes);
     g2.topic.o.forEach((o, i) => {
       const y = 300 + i * 118;

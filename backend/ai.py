@@ -17,6 +17,8 @@ from pydantic import BaseModel, Field
 
 import copilot as P
 import core as C
+import tips as T
+import usage as U
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 CHIEF = "agent"
@@ -73,6 +75,7 @@ async def openai(s: dict, system: str, tools: list, messages: list) -> dict:
     if r.status_code >= 400:
         raise RuntimeError(f"OpenAI API {r.status_code}: {_why(r)}")
     d = r.json()
+    await U.count("openai", s["model"], d.get("usage"))      # also when its answer turns out to be no use
     content = []
     for it in d.get("output") or []:
         if it.get("type") == "message":
@@ -138,6 +141,11 @@ async def owner_only(task: dict, staff_id: str):
             raise HTTPException(403, f"This is for Copilot with the account of {task.get('created_by')}. Only they can do this")
 
 
+def hidden(x: dict, staff_id: str) -> bool:
+    """Private work (a task or a run): only for who gave it, also not for an admin. Colleagues see the rest."""
+    return bool((x.get("agent") or {}).get("hidden") if "status" in x and "agent" in x else x.get("hidden")) and (x.get("created_by_id") or x.get("staff_id")) != staff_id
+
+
 def first_name(staff: dict) -> str:
     return (staff.get("name") or "").split(" ")[0] or "Noxdock agent"
 
@@ -153,18 +161,19 @@ PINNED = {"agent.agent_id": {"$exists": True}, "agent.enabled": True, "agent.sch
 async def overview(request: Request):
     from agent import agent_settings
     staff = await C.require_page(request, "agent")
-    s, d = await agent_settings(), C.db()
+    s, d, links = await agent_settings(), C.db(), await T.connectors()
     chief = {**await get_agent(CHIEF, s), "name": first_name(staff), "chief": True, "can_change": C.is_manager(staff)}
     own = [{**a, "can_change": _may_change(staff, a)} for a in await d.agents.find({}, {"_id": 0}).sort("created_at", 1).to_list(MAX_AGENTS)]
-    pins = await d.tasks.find(PINNED, {"_id": 0, "id": 1, "title": 1, "notes": 1, "agent": 1, "agent_last": 1, "created_by": 1, "created_by_id": 1}).sort("created_at", 1).to_list(200)
+    pins = await d.tasks.find(PINNED, {"_id": 0, "id": 1, "title": 1, "notes": 1, "status": 1, "agent": 1, "agent_last": 1, "created_by": 1, "created_by_id": 1}).sort("created_at", 1).to_list(200)
     busy = {r["task_id"]: r["id"] for r in await d.agent_runs.find({"status": {"$in": ["queued", "running", "waiting_approval"]}}, {"_id": 0, "id": 1, "task_id": 1}).to_list(200)}
     ms = await P.state(staff["id"])
-    return {"on": s["enabled"], "manager": C.is_manager(staff), "agents": [chief, *own],
+    return {"on": s["enabled"], "manager": C.is_manager(staff), "use": await U.short(),
+            "agents": [{**a, "can": T.for_agent(a, links)} for a in (chief, *own)],
             "ais": [{"id": k, "name": a["name"], "maker": a["maker"], "hint": a.get("hint"), "url": a.get("url"), "personal": k not in KEYED,
                      "connected": bool(key_of(s, k)) if k in KEYED else bool(ms["account"]), **({"ready": ms["ready"], "account": ms["account"]} if k not in KEYED else {}),
                      "models": [{"id": m, "name": n} for m, n in a["models"]]} for k, a in AIS.items()],
-            "connectors": await d.connectors.find({"enabled": True}, {"_id": 0, "id": 1, "name": 1}).to_list(50),
-            "pinned": [{**t, "mine": t.get("created_by_id") == staff["id"], "run_id": busy.get(t["id"]), "can_change": _may_change(staff, t)} for t in pins]}
+            "connectors": [{"id": c["id"], "name": c["name"]} for c in links],
+            "pinned": [{**t, "mine": t.get("created_by_id") == staff["id"], "run_id": busy.get(t["id"]), "can_change": _may_change(staff, t)} for t in pins if not hidden(t, staff["id"])]}
 
 
 class KeyIn(BaseModel):
@@ -280,6 +289,7 @@ class WorkIn(BaseModel):
     start: bool = True            # pinned: also do it now
     time: Optional[str] = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     weekday: Optional[int] = Field(None, ge=0, le=6)
+    private: bool = False         # colleagues see the prompt and the answer, unless you say it's private
 
 
 @router.post("/work")
@@ -299,14 +309,14 @@ async def give_work(body: WorkIn, request: Request):
         await A.ready(who, staff["id"])            # before the task exists: nothing is left behind when it can't start
     first = prompt.split("\n")[0].strip()
     ag = {"enabled": True, "agent_id": who["id"], "connector_ids": [], "schedule": "none" if body.when == "once" else body.when, "time": body.time,
-          "weekday": body.weekday, "set_by": staff["name"], "set_at": C.iso()}
+          "weekday": body.weekday, "set_by": staff["name"], "set_at": C.iso(), "hidden": body.private}
     ag["next_run_at"] = A.next_run(ag, None)
     task = {"id": C.new_id(), "title": first if len(first) <= 80 else first[:79] + "…", "notes": prompt if prompt != first or len(first) > 80 else "", "status": "todo",
             "assignee_id": staff["id"], "assignee_name": staff["name"], "category_id": None, "category_name": None, "category_color": None, "due_at": None,
             "ticket_id": None, "ticket_number": None, "ticket_subject": None, "created_by_id": staff["id"], "created_by": staff["name"],
             "created_at": C.iso(), "updated_at": C.iso(), "agent": ag}
     await C.db().tasks.insert_one(dict(task))
-    await C.audit(staff, "ai.work", task["title"], agent=who["name"], when=body.when)
+    await C.audit(staff, "ai.work", "Private work" if body.private else task["title"], agent=who["name"], when=body.when)
     run = await A.start_run(task["id"], staff["name"]) if now else None
     return {"task_id": task["id"], "run_id": run["id"] if run else None}
 
@@ -315,10 +325,26 @@ async def give_work(body: WorkIn, request: Request):
 async def unpin(task_id: str, request: Request):
     staff = await C.require_page(request, "agent")
     t = await C.db().tasks.find_one({"id": task_id, "agent.agent_id": {"$exists": True}}, {"_id": 0})
-    if not t:
+    if not t or hidden(t, staff["id"]):
         raise HTTPException(404, "Not found")
     if not _may_change(staff, t):
         raise HTTPException(403, "Only who pinned this, or an admin, can remove it")
     await C.db().tasks.update_one({"id": task_id}, {"$set": {"agent.enabled": False, "agent.next_run_at": None, "status": "cancelled", "done_at": C.iso(), "updated_at": C.iso()}})
-    await C.audit(staff, "ai.unpinned", t["title"])
+    await C.audit(staff, "ai.unpinned", "Private work" if t["agent"].get("hidden") else t["title"])
+    return {"ok": True}
+
+
+class PrivateIn(BaseModel):
+    private: bool
+
+
+@router.put("/work/{task_id}/private")
+async def set_private(task_id: str, body: PrivateIn, request: Request):
+    """Changes who sees work you gave before: the prompt, and every time it was done."""
+    staff = await C.require_page(request, "agent")
+    t = await C.db().tasks.find_one({"id": task_id, "agent.agent_id": {"$exists": True}, "created_by_id": staff["id"]}, {"_id": 0, "id": 1})
+    if not t:
+        raise HTTPException(404, "Not found")
+    await C.db().tasks.update_one({"id": task_id}, {"$set": {"agent.hidden": body.private}})
+    await C.db().agent_runs.update_many({"task_id": task_id}, {"$set": {"hidden": body.private}})
     return {"ok": True}

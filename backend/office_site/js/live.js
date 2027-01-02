@@ -12,6 +12,7 @@ const R = Math.random,
   cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
 export const ROOM_FOR = 13;
 const MAP = { need: 'need', work: 'work', think: 'think', idle: 'rest', failed: 'failed', quiet: 'quiet' };
+const isFlow = (a) => String(a.d.id).startsWith('flow:'); // Noxdock: a flow that isn't busy soon goes to the meeting room, see choose() in fun.js
 const active = (d) => d.state === 'work' || d.state === 'think' || d.state === 'quiet';
 
 class Real extends Agent {
@@ -436,8 +437,8 @@ export class Live extends Office {
         p.look.y += U(-0.08, 0.08);
       }
       if (pose === 'idle' && !d.helpers) {
-        if (this.fun?.mode === 'always' && a.idleFor > (a.playAt ??= U(20, 45))) {
-          a.playAt = U(30, 70);
+        if (this.fun?.mode === 'always' && a.idleFor > (a.playAt ??= isFlow(a) ? U(1, 6) : U(20, 45))) {
+          a.playAt = isFlow(a) ? U(5, 15) : U(30, 70);
           a.idleFor = 0;
           return 'play';
         }

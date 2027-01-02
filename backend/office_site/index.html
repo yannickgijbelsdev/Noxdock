@@ -2014,12 +2014,12 @@ body{--th:min(46vh,520px)}
   </div>
 </dialog>
 <div id="load"><div id="loadp" aria-hidden="true"><img src="open/evening.webp" alt=""><img src="open/morning.webp" alt=""><i></i></div>
-<div id="loadt"><div id="loadbrand" aria-hidden="true"><img id="loadlogo" src="icon.svg" alt=""><span>Noxdock</span></div><h1 id="hi">Noxdock office</h1><p id="loadnow"></p><div id="track"><div id="bar"></div></div><p id="msg" role="status">Unlocking the door</p><p id="loadsize" hidden></p><button id="loadgo" class="btn main" type="button" hidden></button><p id="tip"></p><button id="again" class="btn" type="button" hidden>Try again</button></div></div>
+<div id="loadt"><div id="loadbrand" aria-hidden="true"><img id="loadlogo" src="brand/noxdock-white.png" alt=""></div><h1 id="hi">Welcome to the Agent Office</h1><p id="loadnow"></p><div id="track"><div id="bar"></div></div><p id="msg" role="status">Unlocking the door</p><p id="loadsize" hidden></p><button id="loadgo" class="btn main" type="button" hidden></button><p id="tip"></p><button id="again" class="btn" type="button" hidden>Try again</button></div></div>
 <script>
 // before anything big loads: the greeting, how long a start takes here, and the whole screen for the office's own window
 (function(){
-  var h=new Date().getHours(),$=function(i){return document.getElementById(i)},t=0
-  $("hi").textContent=h<5?"Good evening":h<12?"Good morning":h<18?"Good afternoon":"Good evening"
+  var $=function(i){return document.getElementById(i)},t=0,n=window.noxdock&&noxdock.name
+  if(n)$("hi").textContent="Welcome to the Agent Office, "+n+"."
   try{t=+localStorage.getItem("agent-office.opening")}catch(e){}
   if(t)$("load").style.setProperty("--t",Math.max(1800,Math.min(t,30000))+"ms")
   $("again").onclick=function(){location.reload()}

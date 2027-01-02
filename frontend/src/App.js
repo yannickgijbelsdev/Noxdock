@@ -9,7 +9,6 @@ import TasksPage from './pages/TasksPage';
 import VaultPage from './pages/VaultPage';
 import CustomersPage from './pages/CustomersPage';
 import BillingPage from './pages/BillingPage';
-import FlowsPage from './pages/FlowsPage';
 import QueuePage from './pages/QueuePage';
 import TicketsPage from './pages/TicketsPage';
 import LivePage from './pages/LivePage';
@@ -54,6 +53,11 @@ function ToOffice() {
   return <Navigate to={`/office${search || '?runs=1'}`} replace />;
 }
 
+function FlowsToOffice() {
+  const { pathname, search } = useLocation();
+  return <Navigate to={`/office${pathname}${search}`} replace />;
+}
+
 function PageOnly({ page, children }) {
   const { staff } = useAuth();
   return !staff?.pages || [page].flat().some((p) => staff.pages.includes(p)) ? children : <Navigate to="/" replace />;
@@ -86,12 +90,11 @@ export default function App() {
               <Route path="/printers" element={<PrintersPage />} />
               <Route path="/vault" element={<PageOnly page="vault"><VaultPage /></PageOnly>} />
               <Route path="/agent" element={<ToOffice />} />
-              <Route path="/office" element={<PageOnly page={['agent', 'flows']}><OfficePage /></PageOnly>} />
+              <Route path="/office/*" element={<PageOnly page={['agent', 'flows']}><OfficePage /></PageOnly>} />
               <Route path="/customers" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
               <Route path="/customers/:id" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
               <Route path="/billing" element={<PageOnly page="billing"><BillingPage /></PageOnly>} />
-              <Route path="/flows" element={<PageOnly page="flows"><FlowsPage /></PageOnly>} />
-              <Route path="/flows/:id" element={<PageOnly page="flows"><FlowsPage /></PageOnly>} />
+              <Route path="/flows/*" element={<FlowsToOffice />} />
               <Route path="/announcements" element={<PageOnly page="announcements"><AnnouncementsPage /></PageOnly>} />
               <Route path="/staff" element={<AdminOnly><StaffPage /></AdminOnly>} />
               <Route path="/platforms" element={<AdminOnly><PlatformsPage /></AdminOnly>} />

@@ -17,6 +17,7 @@ import { GROUND } from './street.js';
 import { officeFeed, hasFeed } from './feed.js';
 import { DemoOffice } from './demo.js';
 import { Screens } from './screens.js';
+import { Falling } from './falling.js';
 import { EvidencePanel } from './evidence.js';
 import { free } from './nav.js';
 import { cast, face, keyOf, known as isLook } from './cast.js';
@@ -202,6 +203,7 @@ try {
 } catch {
   // private windows may refuse storage
 }
+Object.defineProperty(LOOK, 'weather', { get: () => ((w) => (w.rain > 0 ? 'rain' : w.cloud > 0.4 || w.fog ? 'overcast' : 'clear'))(skyNow()), set() {}, enumerable: true }); // Noxdock: the weather of your own town
 Object.defineProperty(LOOK, 'realtime', { get: () => true, set() {}, enumerable: true }); // Noxdock: always as light as it is outside, nobody chooses
 const mir = new THREE.WebGLRenderTarget(8, 8, {
   type: THREE.HalfFloatType,
@@ -644,6 +646,7 @@ function reflect(force = false) {
 let room,
   sim,
   scr,
+  falling,
   env,
   pm,
   cube,
@@ -677,6 +680,12 @@ function named(e, a) {
   im.alt = d.provider || '';
   e.prepend(im);
 }
+/** The weather outside, from Noxdock: each from 0 to 1. Clear when it isn't known. */
+const CLEAR = { cloud: 0, rain: 0, snow: 0, fog: 0, white: false };
+function skyNow() {
+  return window.noxdock?.weather() || CLEAR;
+}
+let skyWas = '';
 const clockTod = () => {
   // Noxdock: as light as it is outside. Dark until 35 minutes before sunrise and from 35 minutes after sunset, full daylight 90 minutes inside.
   const sun = window.noxdock?.sun();
@@ -705,9 +714,9 @@ function light(v) {
   // v: 1 = mid-morning, 0 = after dark
   tod = v;
   applyAppearance();
-  const w = LOOK.weather || 'clear',
+  const sky = skyNow(),
     th = LOOK.theme || 'hq',
-    cloud = w === 'rain' ? 0.95 : w === 'overcast' ? 0.65 : 0,
+    cloud = Math.min(0.97, sky.cloud * (sky.rain || sky.snow || sky.fog ? 0.95 : 0.72)), // thin clouds let more light through than rain clouds
     d = Math.pow(v, 1.7),
     dayMul = th === 'noc' ? 0.42 : th === 'lab' ? 0.94 : 1;
   U.uDay.value = (0.012 + d * 0.988) * (1 - cloud * 0.36) * dayMul;
@@ -718,7 +727,7 @@ function light(v) {
   else if (th === 'lab') U.uDayCol.value.multiply(new THREE.Color(0.93, 1.01, 1.06));
   U.uLamp.value = (1.12 - 0.3 * v + cloud * 0.24) * (th === 'noc' ? 1.18 : th === 'lab' ? 1.08 : 1);
   const s = Math.max(0, (v - 0.22) / 0.78);
-  room.sun.intensity = 8.5 * s * s * (w === 'rain' ? 0.14 : w === 'overcast' ? 0.32 : 1) * (th === 'noc' ? 0.22 : th === 'lab' ? 0.82 : 1);
+  room.sun.intensity = 8.5 * s * s * (1 - Math.min(1, cloud / 0.95) * 0.86) * (1 - sky.fog * 0.8) * (th === 'noc' ? 0.22 : th === 'lab' ? 0.82 : 1);
   room.sun.color.setRGB(1, 0.72 + 0.17 * s, 0.44 + 0.3 * s);
   if (th === 'lab') room.sun.color.lerp(new THREE.Color(0.94, 0.98, 1.04), 0.35);
   else if (th === 'noc') room.sun.color.lerp(new THREE.Color(0.75, 0.86, 1.02), 0.45);
@@ -726,10 +735,12 @@ function light(v) {
   room.view.material.uniforms.bare.value = LOOK.outside ? 0 : 1;
   room.view.material.uniforms.cloud.value = cloud;
   room.out.light(v, cloud);
-  room.country.light(v, cloud, Math.min(1, room.sun.intensity / 8.5));
-  room.out.wet = w === 'rain' || !LOOK.outside; // nobody goes out then
-  if (room.facade) room.facade.uniforms.rain.value = w === 'rain' ? 1 : 0;
-  sound.rainLevel = w === 'rain' ? 1 : 0;
+  room.country.light(v, cloud, Math.min(1, room.sun.intensity / 8.5), sky);
+  room.view.material.uniforms.fog.value = sky.fog * 0.97 + sky.snow * 0.45 + sky.rain * 0.25;
+  room.view.material.uniforms.hazeC.value.copy(room.country.share.hazeC.value);
+  room.out.wet = sky.rain > 0 || sky.snow > 0 || !LOOK.outside; // nobody goes out then
+  if (room.facade) room.facade.uniforms.rain.value = sky.rain && 0.45 + 0.55 * sky.rain;
+  sound.rainLevel = sky.rain;
   grade.uniforms.day.value = v * (1 - cloud * 0.35) * (th === 'noc' ? 0.35 : 1);
   grade.uniforms.toneMappingExposure.value = 1.14 + (1 - v) * 0.2 + cloud * 0.08 + (th === 'noc' ? 0.08 : 0);
   for (const m of room.glow) m.emissiveIntensity = m.userData.e * (m.userData.e < 1 ? 1.4 - 0.6 * v : 1) * (th === 'noc' ? 0.85 : 1);
@@ -1284,6 +1295,7 @@ async function start() {
   motion = new MotionPass(camera, ao);
   composer.insertPass(fx, 2);
   composer.insertPass(motion, 3);
+  falling = new Falling(scene);
   scr = new Screens(room, scene);
   scr.walls = yours.set;
   scr.hang(yours.set.art);
@@ -1887,6 +1899,7 @@ function frame(ms, first, dry) {
   }
   room.view.material.uniforms.t.value = calm ? 0 : air.clock = (air.clock || 0) + dt;
   room.country.update(camera, calm ? 0 : air.clock, Q.level, renderer.domElement.height, room.facade ? room.facade.uniforms.rain.value : 0);
+  falling.update(calm ? 0 : air.clock, skyNow(), tod, renderer.domElement.height, LOOK.outside && room.country.group.visible);
   if (room.facade) {
     room.facade.uniforms.time.value = calm ? 0 : air.clock;
     room.facade.uniforms.fine.value = Q.level > 2 && LOOK.drops ? 1 : 0;
@@ -1918,7 +1931,8 @@ function frame(ms, first, dry) {
   }
   if (LOOK.realtime && !window.__test && fc % 120 === 0) {
     const ct = clockTod();
-    if (Math.abs(ct - tod) > 0.01) {
+    if (Math.abs(ct - tod) > 0.01 || JSON.stringify(skyNow()) !== skyWas) {
+      skyWas = JSON.stringify(skyNow());
       $('tod').value = Math.round(ct * 100);
       light(ct);
     }

@@ -95,3 +95,12 @@ Agents and their AI are in `backend/ai.py`: Claude and ChatGPT with one API key 
 the same connectors, tool policies and approvals. Microsoft 365 Copilot (`backend/copilot.py`) is personal: everyone signs in with their own
 Microsoft account and licence, it only answers with text, and only the person who asked sees the answer. It needs an Entra app; the steps are
 in the office under *Agents*.
+
+- **Who is there**: colleagues who are signed in, agents your team made, planned tasks and flows. Nobody is made up.
+- **Flows** open at `/office/flows`; old links to `/flows` and `/agent` keep working.
+- **Location and weather** (`backend/places.py`): everyone picks a town once (GeoNames, in `places.tsv.gz`). The weather is of the
+  Deutscher Wetterdienst through api.brightsky.dev (no key); only coordinates rounded to 0.1 degree are sent.
+- **Private work**: colleagues see prompts and answers, unless it is marked private. Then only who gave it, also not an admin.
+- **Tips** (`backend/tips.py`): examples next to the prompt, only for tools the chosen agent has.
+- **API use** (`backend/usage.py`): tokens and estimated cost per AI, a warning near the monthly amount, and the credit left, counted from
+  what the Manager filled in. Prices are in `PRICES` there: check them when a model is added.

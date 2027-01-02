@@ -22,3 +22,9 @@ The page runs sandboxed (see `backend/office.py`). Don't serve it from `frontend
   and `components/OfficeWork.js`. They talk by postMessage: `do` (an action), `state` (what is on), `work` (give work), `edges`, `sun`.
 - Every name has the mark of its AI in front (`brand/claude.png`, `openai.svg`, `copilot.svg`); the agent and the AI come from `GET /api/office`.
 - `js/pace.js` is told the window always has focus, because the bar around the frame takes it.
+
+## Changed later
+- `js/falling.js`: snow and rain outside; weather and daylight come from Noxdock (`sky` message in `noxdock.js`).
+- `js/live.js`, `js/fun/fun.js`, `js/ground.js`: nobody made up any more, flows go to the meeting room.
+- `js/screens.js`: the two big clocks, koodh.com on some screens, the flow on the screen of the meeting room.
+- `index.html`: opening with the whole Noxdock logo and the name of who comes in.

@@ -50,3 +50,15 @@ h1,h2,h3,#hi,#side h2{font-family:Outfit,Geist,sans-serif}
 #pname .nxai{width:1em;height:1em;vertical-align:-.1em}
 .opt:has([name=realtime]){display:none!important}
 #moods,h3:has(+#moods),p:has(+#moods){display:none!important}
+/* the time is on the big clock in the office (screens.js) */
+#mach{display:none!important}
+#picw,h3:has(+#picw){display:none!important}
+
+/* opening: the whole logo in the middle, with who comes in */
+#load::after { background: rgb(9 13 16 / .62); }
+#loadt { inset: 0; max-width: none; padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+#loadbrand { margin: 0 0 30px; }
+#loadlogo { width: min(300px, 62vw); height: auto; border-radius: 0; box-shadow: none; }
+#load h1 { font-size: clamp(24px, 3.4vw, 40px); line-height: 1.2; text-wrap: balance; }
+#loadnow, #tip { display: none; }
+#track { width: min(300px, 62vw); margin: 32px 0 12px; }

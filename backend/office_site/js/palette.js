@@ -185,9 +185,6 @@ export class Palette {
     atmo('Appearance: Light', 'Light panels', 'theme light appearance', () => document.querySelector('#yappear [data-a="light"]')?.click(), 'Theme');
     atmo('Appearance: Dark', 'Dark panels', 'theme dark appearance', () => document.querySelector('#yappear [data-a="dark"]')?.click(), 'Theme');
     atmo('Appearance: Match room', 'Dark panels when it’s evening in the office', 'theme match room appearance', () => document.querySelector('#yappear [data-a="room"]')?.click(), 'Theme');
-    atmo('Weather: Clear', 'Sunshine', 'weather sun clear', () => document.querySelector('#picw [data-w="clear"]')?.click(), 'Weather');
-    atmo('Weather: Overcast', 'Soft light', 'weather clouds overcast', () => document.querySelector('#picw [data-w="overcast"]')?.click(), 'Weather');
-    atmo('Weather: Rain', 'Drops on the windows', 'weather rain storm', () => document.querySelector('#picw [data-w="rain"]')?.click(), 'Weather');
     atmo('Style: Studio HQ', 'Warm wood', 'style hq studio floor', () => document.querySelector('#picf [data-f="hq"]')?.click(), 'Style');
     atmo('Style: Robotics R&D', 'Cool light', 'style lab robotics floor', () => document.querySelector('#picf [data-f="lab"]')?.click(), 'Style');
     atmo('Style: Operations NOC', 'Dark, with bright screens', 'style noc operations dark floor', () => document.querySelector('#picf [data-f="noc"]')?.click(), 'Style');

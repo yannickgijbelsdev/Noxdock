@@ -1,4 +1,4 @@
-"""The 3D office: everyone at a desk is the Noxdock agent, a task that runs by itself, or a flow.
+"""The 3D office: everyone at a desk is a colleague who is signed in (with their Noxdock agent), or an agent your team made.
 
 * GET /api/office       what everyone is doing now, in the shape the office page understands. Only names, steps and states:
                         no tool input and no tool results. Deciding happens in Noxdock's own windows, never in the office page.
@@ -27,6 +27,8 @@ CHIEF = "agent"                      # the Noxdock agent itself: does the tasks 
 FRESH = timedelta(seconds=20)        # most flows are over within a second: they stay visible this long
 REMEMBER = timedelta(hours=24)       # how long an error keeps showing
 LOG = 24
+PLANNED = {"agent.enabled": True, "agent.schedule": {"$in": ["daily", "weekly"]}, "agent.agent_id": {"$exists": False}}
+MOST = 30                            # colleagues at most
 TZ = ZoneInfo("Europe/Brussels")
 
 TRIGGER = {"manual": "someone starts it", "ticket_created": "a new ticket", "customer_created": "a new customer", "invoice_late": "a late invoice",
@@ -103,6 +105,9 @@ def _person(pid: str, name: str, role: str, project: str, runs: List[dict], word
 
 def _agent_run(a: dict, run: dict, idle: str):
     """What the latest run of the agent says about the person who does it."""
+    if run.get("masked"):
+        a.update(state="think", text="Busy with private work", since=_ms(run.get("created_at")))
+        return
     a["open"] = {"kind": "agent", "id": run["id"]}
     last = (run.get("log") or [{}])[-1]
     st = run["status"]
@@ -167,67 +172,126 @@ async def _latest(coll, key: str, ids: List[str], fields: dict) -> dict:
     return {i: await of(i) for i in ids}
 
 
-async def people(tasks: bool = True, flows: bool = True, me: str = "", staff_id: str = "") -> List[dict]:
+STATUS = {"online": "Online", "away": "Away", "focus": "Focusing", "dnd": "Do not disturb"}
+
+
+async def present(me: dict) -> List[dict]:
+    """Who is signed in to Noxdock now, you first."""
+    from realtime import hub
+    ids = [i for i, socks in list(hub.staff.items()) if socks and i != me["id"]]
+    rows = await C.db().staff.find({"id": {"$in": ids}, "disabled": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "role": 1, "email": 1, "pages": 1, "presence": 1}).sort("name", 1).to_list(MOST)
+    return [me, *rows]
+
+
+async def people(me: dict) -> dict:
+    """Everyone in the office: who is signed in, each with the work of their own Noxdock agent, the agents your team made, the planned
+    tasks and the flows. Nobody is made up."""
     import agent as A
     import ai as AI
     d, out = C.db(), []
     s = await A.agent_settings()
-    on = s["enabled"]
+    on, tasks, flows, boss = s["enabled"], C.can(me, "agent"), C.can(me, "flows"), C.is_admin(me) or C.is_manager(me)
     run_fields = {"_id": 0, "messages": 0}
+
+    def shown(rows):        # private work of a colleague: you see that somebody is busy, not with what
+        for r in rows:
+            if not AI.hidden(r, me["id"]):
+                yield r
+            elif r["status"] in A.ACTIVE:
+                yield {**r, "status": "running", "task_title": "Private work", "log": [], "pending": None, "masked": True}
+
+    here = await present(me)
+    chief = await AI.get_agent(CHIEF, s)
+    ended, doing, pins, extra = [], [], {}, []
+    rank = {"waiting_approval": 0, "running": 1}
     if tasks:
-        planned = await d.tasks.find({"agent.enabled": True, "agent.schedule": {"$in": ["daily", "weekly"]}, "agent.agent_id": {"$exists": False}}, {"_id": 0, "id": 1, "title": 1, "agent": 1}).sort("created_at", 1).to_list(20)
-        own = {t["id"] for t in planned}
-        recent = [r for r in await d.agent_runs.find({}, run_fields).sort("created_at", -1).to_list(100) if r["task_id"] not in own]
-        waiting = [r for r in await d.agent_runs.find({"status": {"$in": list(A.ACTIVE)}}, run_fields).sort("created_at", -1).to_list(100) if r["task_id"] not in own]
-        pins: dict = {}
-        for t in await d.tasks.find(AI.PINNED, {"_id": 0, "agent.agent_id": 1}).to_list(200):
-            pins[t["agent"]["agent_id"]] = pins.get(t["agent"]["agent_id"], 0) + 1
+        ended = [r for r in shown(await d.agent_runs.find({}, run_fields).sort("created_at", -1).to_list(100)) if r["status"] not in A.ACTIVE]
+        doing = list(shown(await d.agent_runs.find({"status": {"$in": list(A.ACTIVE)}}, run_fields).sort("created_at", -1).to_list(100)))
+        alone = {t["id"] for t in await d.tasks.find(PLANNED, {"_id": 0, "id": 1}).to_list(200)}        # these have their own person
+        ended, doing = [r for r in ended if r["task_id"] not in alone], [r for r in doing if r["task_id"] not in alone]
+        doing.sort(key=lambda r: rank.get(r["status"], 2))        # a run that waits for somebody must never hide behind another
+        for t in await d.tasks.find(AI.PINNED, {"_id": 0, "status": 1, "agent": 1, "created_by_id": 1}).to_list(200):
+            if not AI.hidden(t, me["id"]):
+                k = t["agent"]["agent_id"] if t["agent"]["agent_id"] != CHIEF else f"staff:{t.get('created_by_id')}"
+                pins[k] = pins.get(k, 0) + 1
         extra = await d.agents.find({}, {"_id": 0}).sort("created_at", 1).to_list(AI.MAX_AGENTS)
-        # the Noxdock agent (under your name) and the agents your team made. More work at the same time: helpers next to the desk
-        for who in [await AI.get_agent(CHIEF, s), *extra]:
-            is_chief = who["id"] == CHIEF
-            doing = [r for r in waiting if (r.get("agent_id") or CHIEF) == who["id"]]
-            mine = doing[:1] + [r for r in recent if (r.get("agent_id") or CHIEF) == who["id"] and r["status"] not in A.ACTIVE][:4]
-            pid = CHIEF if is_chief else f"ai:{who['id']}"
-            a = _person(pid, me or who["name"] if is_chief else who["name"], "Noxdock agent" if is_chief else "Agent", "Tasks", mine, AGENT_LOG,
-                        model=who["model"], ai=who["ai"], provider=AI.AIS[who["ai"]]["name"], helpers=len(doing[1:7]), work=who["id"])
-            idle = "Switched off" if not on else f"{AI.AIS[who['ai']]['name']} isn't connected yet" if await AI.missing(s, who["ai"], staff_id) else "Ready for work"
-            if pins.get(who["id"]) and idle == "Ready for work":
-                idle = f"Ready, {pins[who['id']]} pinned"
-            if mine:
-                _agent_run(a, mine[0], idle)
-                if mine[0]["status"] in A.ACTIVE:
-                    a["ask"] = mine[0].get("task_title") or ""
-            else:
-                a["text"] = idle
-            out.append(a)
-            for r in doing[1:7]:
-                ai = r.get("ai") or "claude"
-                h = _person(f"run:{r['id']}", r.get("task_title") or "Task", "Helper", "Tasks", [r], AGENT_LOG, parent=pid, model=r.get("model") or s["model"], ai=ai, provider=AI.AIS[ai]["name"])
-                _agent_run(h, r, idle)
-                out.append(h)
-        by = await _latest(d.agent_runs, "task_id", [t["id"] for t in planned], run_fields)
-        for t in planned:
-            at = _clock((t["agent"] or {}).get("next_run_at"))
-            a = _person(f"task:{t['id']}", t["title"], "Planned task", "Tasks", by[t["id"]], AGENT_LOG, model=s["model"], ai=s["ai"], provider=AI.AIS[s["ai"]]["name"])
-            idle = ("Next time at " + at if at else "Planned") if on else "Switched off"
-            if by[t["id"]]:
-                _agent_run(a, by[t["id"]][0], idle)
-            else:
-                a["text"] = idle
-            out.append(a)
+    ids = {p["id"] for p in here}
+
+    def chiefs(rows, sid):
+        """What the Noxdock agent does for somebody. Yours also shows what somebody gave who isn't here now."""
+        own = [r for r in rows if (r.get("agent_id") or CHIEF) == CHIEF and r.get("staff_id") == sid]
+        if sid == me["id"]:
+            own += [r for r in rows if (r.get("agent_id") or CHIEF) == CHIEF and r.get("staff_id") not in ids and r["status"] in A.ACTIVE]
+            own.sort(key=lambda r: rank.get(r["status"], 2))
+        return own
+
+    async def idle_of(ai, k):
+        if not on:
+            return "Switched off"
+        if await AI.missing(s, ai, me["id"]):
+            return f"{AI.AIS[ai]['name']} isn't connected yet"
+        return f"Ready, {pins[k]} pinned" if pins.get(k) else "Ready for work"
+
+    firsts = [AI.first_name(p) for p in here]
+    for n, p in enumerate(here):
+        mine, can = p["id"] == me["id"], tasks and C.can(p, "agent")
+        now = chiefs(doing, p["id"])
+        runs = now[:1] + chiefs(ended, p["id"])[:4]
+        name = firsts[n] if firsts.count(firsts[n]) == 1 else p.get("name") or firsts[n]
+        a = _person(CHIEF if mine else f"staff:{p['id']}", name, "You" if mine else "Colleague", "Koodh Support", runs, AGENT_LOG,
+                    **({"model": chief["model"], "ai": chief["ai"], "provider": AI.AIS[chief["ai"]]["name"]} if can else {}), work=CHIEF if mine and can else None)
+        status = STATUS.get(C.presence_of(p).get("status"), "Online")
+        idle = await idle_of(chief["ai"], f"staff:{p['id']}") if mine and can else status
+        if runs:
+            _agent_run(a, runs[0], idle)
+            if runs[0]["status"] in A.ACTIVE:
+                a["ask"] = runs[0].get("task_title") or ""
+                if len(now) > 1:
+                    a["text"] += f" ({len(now) - 1} more)"
+        else:
+            a["text"] = idle
+        out.append(a)
+    for who in extra:
+        now = [r for r in doing if r.get("agent_id") == who["id"]]
+        runs = now[:1] + [r for r in ended if r.get("agent_id") == who["id"]][:4]
+        a = _person(f"ai:{who['id']}", who["name"], "Agent", f"Agent of {who.get('created_by') or 'the team'}", runs, AGENT_LOG,
+                    model=who["model"], ai=who["ai"], provider=AI.AIS[who["ai"]]["name"], work=who["id"])
+        idle = await idle_of(who["ai"], who["id"])
+        if runs:
+            _agent_run(a, runs[0], idle)
+            if runs[0]["status"] in A.ACTIVE:
+                a["ask"] = runs[0].get("task_title") or ""
+                if len(now) > 1:
+                    a["text"] += f" ({len(now) - 1} more)"
+        else:
+            a["text"] = idle
+        out.append(a)
+    planned = await d.tasks.find(PLANNED, {"_id": 0, "id": 1, "title": 1, "agent": 1}).sort("created_at", 1).to_list(20) if tasks else []
+    by = await _latest(d.agent_runs, "task_id", [t["id"] for t in planned], run_fields)
+    for t in planned:
+        at, runs = _clock((t["agent"] or {}).get("next_run_at")), by[t["id"]]
+        a = _person(f"task:{t['id']}", t["title"], "Planned task", "Tasks", runs, AGENT_LOG, model=s["model"], ai=s["ai"], provider=AI.AIS[s["ai"]]["name"])
+        idle = ("Next time at " + at if at else "Planned") if on else "Switched off"
+        if runs:
+            _agent_run(a, runs[0], idle)
+        else:
+            a["text"] = idle
+        out.append(a)
+    waits = {"runs": sum(1 for r in doing if r["status"] == "waiting_approval" and (boss or r.get("staff_id") == me["id"])), "flows": 0}
     if flows:
         rows = await d.flows.find({"archived": {"$ne": True}}, {"_id": 0, "id": 1, "name": 1, "enabled": 1, "trigger": 1, "nodes": 1, "next_run_at": 1}).sort("name", 1).to_list(100)
         by = await _latest(d.flow_runs, "flow_id", [f["id"] for f in rows], {"_id": 0, "ctx": 0})
         for f in rows:
             runs = by[f["id"]]
+            waits["flows"] += any(r["status"] == "waiting_approval" for r in runs)
             # switched off and nothing going on: not in the office
             if not f.get("enabled") and not any(r["status"] in ("running", "waiting", "waiting_approval") or _younger(r.get("ended_at"), timedelta(minutes=10)) for r in runs):
                 continue
             ev = (f.get("trigger") or {}).get("event", "manual")
             idle = ("Next time at " + _clock(f.get("next_run_at")) if ev == "schedule" else f"Waits for {TRIGGER.get(ev, 'its start')}") if on and f.get("enabled") else "Switched off"
             a = _person(f"flow:{f['id']}", f["name"], "Flow", "Flows", runs, FLOW_LOG, open={"kind": "flow", "id": f["id"]},
-                        ai=s["ai"] if any(n.get("type") == "ai" for n in f.get("nodes") or []) else None)
+                        ai=s["ai"] if any(n.get("type") == "ai" for n in f.get("nodes") or []) else None,
+                        steps=[_block(n)[1] for n in f.get("nodes") or [] if n.get("type") != "trigger"][:5])       # what they discuss in the meeting room
             if runs:
                 _flow_run(a, runs[0], f, idle)
             else:
@@ -235,15 +299,14 @@ async def people(tasks: bool = True, flows: bool = True, me: str = "", staff_id:
             out.append(a)
     for n, a in enumerate(out):
         a["order"] = n
-    return out
+    return {"agents": out, "waits": waits}
 
 
 @router.get("/office")
 async def office(request: Request):
-    import ai as AI
     staff = await C.require_page(request, "agent", "flows")
-    agents = await people(C.can(staff, "agent"), C.can(staff, "flows"), AI.first_name(staff), staff["id"])      # everyone's agent has their own name
-    return {"now": int(C.now().timestamp() * 1000), "events": len(agents), "agents": agents}
+    seen = await people(staff)
+    return {"now": int(C.now().timestamp() * 1000), "events": len(seen["agents"]), **seen}
 
 
 # ── the page ──────────────────────────────────────────────────────────────

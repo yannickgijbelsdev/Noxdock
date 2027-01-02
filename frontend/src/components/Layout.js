@@ -5,7 +5,7 @@ import { api, errText } from '../lib/api';
 import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
+  Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt,
   Package, Clock, Printer, Office, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
@@ -39,7 +39,6 @@ const mainNav = [
   { to: '/live', page: 'live', label: 'Live chats & calls', icon: MessageCircle },
   { to: '/tasks', page: 'tasks', label: 'Tasks', icon: ListChecks },
   { to: '/clock', label: 'Time clock', icon: Clock },
-  { to: '/flows', page: 'flows', label: 'Flows', icon: FlowIcon },
   { to: '/office', page: ['agent', 'flows'], label: 'Office', icon: Office },
   { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },
   { to: '/customers', page: 'customers', label: 'Customers', icon: withBrandBadge(AddressBook, 'odoo') },
@@ -164,7 +163,7 @@ export default function Layout() {
   const admin = adminNav.filter((i) => !i.manager || staff?.manager);   // Manager settings: only for the Manager
   const nav = isAdmin ? [...mine, ...admin] : mine;
   useLive(useCallback((m) => { if (m.t === 'me.pages') setStaff((s) => (s ? { ...s, pages: m.pages } : s)); }, [setStaff]));
-  const whole = location.pathname === '/office';   // that page fills the window, under the menu and the bar
+  const whole = /^\/office(\/|$)/.test(location.pathname);   // that page fills the window, under the menu and the bar
   const current = nav.find((i) => isActive(location.pathname, i));
   const navStatus = useNavStatus();
   const ns = (to) => { const x = navStatus[to] || {}; return { badge: x.count || 0, badgeTone: x.tone }; };
@@ -237,7 +236,7 @@ export default function Layout() {
         </aside>
 
         <main className="pb-28" data-testid="main-content">
-          <div key={location.pathname} className="max-w-[1400px] mx-auto px-6 pt-2 clara-page-in"><Outlet /></div>
+          <div key={whole ? 'office' : location.pathname} className="max-w-[1400px] mx-auto px-6 pt-2 clara-page-in"><Outlet /></div>
         </main>
 
         <LiveLayer />

@@ -180,9 +180,11 @@ async def list_tasks(request: Request, view: str = "mine", category: str = "", t
         q["status"] = {"$in": ["done", "cancelled"]}
     if category:
         q["category_id"] = category
+    mine = {"$or": [{"agent.hidden": {"$ne": True}}, {"created_by_id": staff["id"]}]}      # private work for an agent
+    q.update(mine)
     rows = await C.db().tasks.find(q, {"_id": 0}).sort([("due_at", 1), ("created_at", -1)]).to_list(500)
     counts = {"mine": await C.db().tasks.count_documents({"assignee_id": staff["id"], "status": {"$in": ["todo", "doing"]}}),
-              "open": await C.db().tasks.count_documents({"status": {"$in": ["todo", "doing"]}})}
+              "open": await C.db().tasks.count_documents({"status": {"$in": ["todo", "doing"]}, **mine})}
     return {"tasks": rows, "counts": counts}
 
 
@@ -215,7 +217,8 @@ async def add_task(body: TaskIn, request: Request):
 async def update_task(task_id: str, body: TaskPatch, request: Request):
     staff = await C.require_page(request, "tasks")
     task = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
-    if not task:
+    from ai import hidden
+    if not task or hidden(task, staff["id"]):
         raise HTTPException(404, "Task not found")
     if body.title is not None or body.notes is not None:
         from ai import owner_only

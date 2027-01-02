@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { useConfirm } from './ConfirmDialog';
@@ -6,12 +7,12 @@ import BrandMark from './BrandMark';
 import { softBtn, primary, field, Pill } from './bits';
 import { Switch } from './ui/switch';
 import { api, ago, errText } from '../lib/api';
-import { Check, ChevronDown, ExternalLink, Loader2, Pencil, Play, Plus, PushPin, Send, Trash2, X } from '../lib/icons';
+import { AlertTriangle, Check, ChevronDown, ExternalLink, Eye, Lightbulb, Loader2, Lock, MapPin, Pencil, Play, Plus, PushPin, Send, Trash2, X } from '../lib/icons';
 
 /* Giving work to an agent, and the agents themselves with the AI behind them (backend/ai.py, copilot.py). Opened from the 3D office. */
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const WHEN = [['once', 'Once, now'], ['pinned', 'Pin it'], ['daily', 'Every day'], ['weekly', 'Every week']];
-const box = 'bg-white border-0 clara-soft text-zinc-900 max-w-xl rounded-[28px] p-6 max-h-[88vh] overflow-y-auto';
+const box = 'bg-white border-0 clara-soft text-zinc-900 max-w-xl rounded-[28px] p-6 max-h-[calc(100vh-140px)] overflow-y-auto';
 const label = 'block text-[12px] font-medium text-zinc-500 mb-1.5 px-1';
 const chip = (on) => `h-10 pl-2.5 pr-4 rounded-full text-[13px] inline-flex items-center gap-2 ${on ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`;
 const seg = (on) => `h-9 px-3.5 rounded-full text-[12.5px] font-medium ${on ? 'bg-white clara-soft text-zinc-900' : 'text-zinc-500 hover:text-zinc-800'}`;
@@ -19,28 +20,47 @@ const AiIcon = ({ ai, className = 'w-4 h-4' }) => <span className="w-6 h-6 round
 
 export function useAi(active) {
   const [ai, setAi] = useState(null);
-  const load = useCallback(() => api.get('/ai').then(({ data }) => setAi(data)).catch((e) => toast.error(errText(e))), []);
+  const load = useCallback((quiet) => api.get('/ai').then(({ data }) => { setAi(data); return data; }).catch((e) => { if (quiet !== true) toast.error(errText(e)); return null; }), []);
   useEffect(() => { if (active) load(); }, [active, load]);
   return [ai, load];
 }
+const seen = (priv, a) => (priv ? 'Only you see this prompt and the answer.' : a?.ai === 'copilot' ? 'Colleagues see your prompt. Only you see what Copilot answers.' : 'Colleagues see your prompt and the answer.');
 const needs = (ai, a) => {        // what has to happen before this agent can work
   const x = ai.ais.find((i) => i.id === a.ai);
   if (!ai.on) return 'The agents are switched off.';
   if (!x || x.connected) return '';
   return x.personal ? 'Sign in to Microsoft first, to use Copilot.' : `${x.name} isn't connected yet.`;
 };
+const switchOn = async (load) => { try { await api.put('/agent/settings', { enabled: true }); return await load(); } catch (e) { toast.error(errText(e)); return null; } };
+/* What is missing, with the button that solves it. `then`: what happens after that, e.g. "and send". */
+function Missing({ ai, agent, load, onAgents, and = '', onReady, className = '' }) {
+  const [busy, setBusy] = useState(false);
+  const why = agent ? needs(ai, agent) : '';
+  if (!why) return null;
+  const mine = ai.manager || (ai.on && agent.ai === 'copilot');
+  const on = async () => { setBusy(true); const now = await switchOn(load); setBusy(false); const a = now?.agents.find((x) => x.id === agent.id); if (a && !needs(now, a)) onReady?.(); };
+  return (
+    <div className={`bg-amber-50 border border-amber-200 pl-4 pr-2 py-2 min-h-[48px] flex items-center gap-3 text-[13px] text-amber-900 ${className}`} role="status" data-testid="agents-missing">
+      <AlertTriangle className="w-[18px] h-[18px] shrink-0 text-amber-600" />
+      <span className="flex-1">{why}{!mine && ` The Manager can ${ai.on ? 'do that' : 'switch them on'}.`}{and && ' Your text stays here.'}</span>
+      {mine && (ai.on ? <button type="button" className={`${softBtn} shrink-0`} onClick={() => onAgents('connect')}>{agent.ai === 'copilot' ? 'Sign in' : 'Connect'}</button>
+        : <button type="button" className={`${primary} shrink-0`} disabled={busy} onClick={on} data-testid="switch-on">{busy && <Loader2 className="w-4 h-4 animate-spin" />}Switch on{and}</button>)}
+    </div>
+  );
+}
 const moment = (g) => (g.schedule === 'daily' ? `Every day at ${g.time}` : g.schedule === 'weekly' ? `Every ${DAYS[g.weekday || 0]} at ${g.time}` : 'Pinned');
 
-export function WorkDialog({ open, agentId, text, onClose, onAgents, onStarted }) {
+export function WorkDialog({ open, agentId, text, hide, onClose, onAgents, onStarted }) {
   const [ai, load] = useAi(open);
   const [who, setWho] = useState('agent');
   const [prompt, setPrompt] = useState('');
   const [when, setWhen] = useState('once');
   const [now, setNow] = useState(true);
+  const [priv, setPriv] = useState(false);
   const [time, setTime] = useState('08:00');
   const [weekday, setWeekday] = useState(0);
   const [busy, setBusy] = useState('');
-  useEffect(() => { if (!open) return; setWho(agentId || 'agent'); if (text) { setPrompt(text); setWhen('pinned'); } }, [open, agentId, text]);
+  useEffect(() => { if (!open) return; setWho(agentId || 'agent'); setPriv(!!hide); if (text) { setPrompt(text); setWhen('pinned'); } }, [open, agentId, text, hide]);
   const agent = ai?.agents.find((a) => a.id === who) || ai?.agents[0];
   const why = agent ? needs(ai, agent) : '';
   const pins = (ai?.pinned || []).filter((t) => t.agent.agent_id === agent?.id);
@@ -48,7 +68,7 @@ export function WorkDialog({ open, agentId, text, onClose, onAgents, onStarted }
   const send = async (e) => {
     e.preventDefault(); setBusy('send');
     try {
-      const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt, when, start: now, ...(when === 'daily' || when === 'weekly' ? { time } : {}), ...(when === 'weekly' ? { weekday } : {}) });
+      const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt, when, start: now, private: priv, ...(when === 'daily' || when === 'weekly' ? { time } : {}), ...(when === 'weekly' ? { weekday } : {}) });
       setPrompt('');
       toast.success(starts ? `${agent.name} starts now` : `Pinned for ${agent.name}`);
       if (starts) onStarted(data.run_id); else load();
@@ -68,12 +88,7 @@ export function WorkDialog({ open, agentId, text, onClose, onAgents, onStarted }
                 {ai.agents.map((a) => <button key={a.id} type="button" className={chip(a.id === agent.id)} aria-pressed={a.id === agent.id} onClick={() => setWho(a.id)} data-testid={`who-${a.id}`}><AiIcon ai={a.ai} className="w-3.5 h-3.5" />{a.name}</button>)}
                 <button type="button" className={`${chip(false)} pl-3.5`} onClick={() => onAgents('new')} data-testid="who-new"><Plus className="w-4 h-4" />New agent</button>
               </div></div>
-            {why && (
-              <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-center gap-3 text-[13px] text-amber-900" data-testid="work-needs">
-                <span className="flex-1">{why}{!ai.manager && agent.ai !== 'copilot' ? ' The Manager can do that.' : ''}</span>
-                {(ai.manager || agent.ai === 'copilot') && <button type="button" className={softBtn} onClick={() => onAgents('connect')}>Connect</button>}
-              </div>
-            )}
+            <Missing ai={ai} agent={agent} load={load} onAgents={onAgents} className="rounded-2xl" />
             <label className="block"><span className={label}>What has to be done?</span>
               <textarea className={`${field} h-auto py-3 min-h-[120px] leading-relaxed resize-y`} value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={5000} required minLength={2}
                 placeholder={agent.ai === 'copilot' ? 'e.g. Summarise the mails about the office move that I got this week' : 'e.g. Check which sites have no show planned tonight and list them'} data-testid="work-prompt" />
@@ -88,6 +103,7 @@ export function WorkDialog({ open, agentId, text, onClose, onAgents, onStarted }
                   <input type="time" className={`${field} w-32`} value={time} onChange={(e) => setTime(e.target.value)} required aria-label="Time" />
                 </div>
               )}</div>
+            <label className="flex items-center justify-between gap-3 text-[13px] text-zinc-700 px-1"><span>Private<span className="block text-[12px] text-zinc-500">{seen(priv, agent)}</span></span><Switch checked={priv} onCheckedChange={setPriv} data-testid="work-private" /></label>
             <div className="flex justify-end"><button type="submit" className={primary} disabled={busy === 'send' || (starts && !!why) || prompt.trim().length < 2} data-testid="work-send">
               {busy === 'send' ? <Loader2 className="w-4 h-4 animate-spin" /> : starts ? <Send className="w-4 h-4" /> : <PushPin className="w-4 h-4" />}{starts ? 'Start' : 'Pin'}</button></div>
             {pins.length > 0 && (
@@ -108,39 +124,161 @@ export function WorkDialog({ open, agentId, text, onClose, onAgents, onStarted }
   );
 }
 
+const money = (v) => (v > 0 && v < 0.01 ? '< $0.01' : `$${v.toFixed(2)}`);
+/* The one thing about the API keys that needs attention: credit that runs out comes first, then the amount for the month. */
+const alarm = ({ use, ais }) => {
+  const low = Object.entries(use.credit).filter(([, c]) => c.level).sort((a, b) => a[1].left - b[1].left)[0];
+  if (low) { const name = ais.find((x) => x.id === low[0])?.name; return { level: low[1].level, text: low[1].level === 'over' ? `The credit of ${name} looks used up. Top it up, or its agents stop.` : `The credit of ${name} is almost used up: about ${money(low[1].left)} left.` }; }
+  return use.level ? { level: use.level, text: `${use.level === 'over' ? 'The API keys went over' : 'The API keys are close to'} ${money(use.warn_at)} this month: about ${money(use.month)} so far.` } : null;
+};
+const KEPT = 'noxdock:office:prompt';      // what you typed survives signing in to Microsoft
+const kept = () => { try { return sessionStorage.getItem(KEPT) || ''; } catch { return ''; } };
+
 /* Always there in the office: pick who, type what, send. Pinning and planning open the window above with what you typed. */
-export function PromptBar({ refresh, onMore, onAgents, onStarted }) {
+export function PromptBar({ refresh, onMore, onAgents, onUse, onStarted }) {
   const [ai, load] = useAi(true);
   const [who, setWho] = useState('agent');
-  const [text, setText] = useState('');
-  const [pick, setPick] = useState(false);
+  const [text, setText] = useState(kept);
+  const [menu, setMenu] = useState('');          // '', 'who', 'tips'
   const [busy, setBusy] = useState(false);
-  useEffect(() => { load(); }, [refresh, load]);      // an agent or an AI may have been added
+  const [priv, setPriv] = useState(false);
+  const input = useRef(null);
+  useEffect(() => { load(true); }, [refresh, load]);      // an agent or an AI may have been added
+  useEffect(() => { const t = setInterval(() => !document.hidden && load(true), 60000); return () => clearInterval(t); }, [load]);
+  useEffect(() => {
+    try { sessionStorage.setItem(KEPT, text); } catch { /* private window */ }
+    const el = input.current;                    // as high as what is in it
+    if (el) { el.style.height = '0px'; el.style.height = `${Math.min(el.scrollHeight, 180)}px`; }
+  }, [text, !ai]);      // eslint-disable-line react-hooks/exhaustive-deps
   if (!ai) return null;
   const agent = ai.agents.find((a) => a.id === who) || ai.agents[0];
   const why = needs(ai, agent);
-  const send = async (e) => {
-    e.preventDefault();
-    if (why) { if (ai.manager || agent.ai === 'copilot') onAgents('connect'); else toast.error(`${why} The Manager can do that.`); return; }
-    setBusy(true);
-    try { const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt: text, when: 'once' }); setText(''); onStarted(data.run_id); }
-    catch (err) { toast.error(errText(err)); } finally { setBusy(false); }
+  const high = alarm(ai);
+  const written = text.trim().length > 1;
+  const start = async () => {
+    setBusy(true); setMenu('');
+    try { const { data } = await api.post('/ai/work', { agent_id: agent.id, prompt: text, when: 'once', private: priv }); setText(''); onStarted(data.run_id); }
+    catch (err) { toast.error(errText(err)); load(true); } finally { setBusy(false); }
   };
+  const send = async (e) => {
+    e?.preventDefault();
+    if (busy || !written) return;
+    if (why) {           // perhaps solved in the meantime; if not, the notice above the text says what to do
+      const now = await load(); const a = now?.agents.find((x) => x.id === agent.id);
+      if (!a || needs(now, a)) return;
+    }
+    start();
+  };
+  const take = (t) => {
+    flushSync(() => { setText(t.prompt); setMenu(''); });
+    const gap = t.prompt.match(/\[[^\]]+\]/);      // the first thing to fill in is selected
+    const el = input.current;
+    el.focus();
+    if (gap) el.setSelectionRange(gap.index, gap.index + gap[0].length);
+  };
+  const keys = (e) => {
+    if (e.key === 'Escape') setMenu('');
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
+  };
+  const can = agent.can || { with: [], tips: [] };
+  const panel = 'absolute left-0 bottom-full mb-2 overflow-y-auto rounded-[22px] bg-white clara-soft shadow-[0_24px_60px_rgba(15,23,42,0.22)] p-2 z-10';
+  const small = 'w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center';
   return (
-    <form onSubmit={send} className="relative pointer-events-auto w-full max-w-[680px] h-[54px] p-1.5 rounded-full bg-white clara-soft shadow-[0_18px_50px_rgba(16,24,40,0.2)] flex items-center gap-1" data-testid="prompt-bar">
-      <button type="button" className="h-full pl-2 pr-3 rounded-full bg-zinc-100 hover:bg-zinc-200 text-[13px] font-medium text-zinc-800 inline-flex items-center gap-2 max-w-[40%]" onClick={() => setPick(!pick)} aria-haspopup="menu" aria-expanded={pick} title="Who does it?" data-testid="prompt-who">
-        <AiIcon ai={agent.ai} className="w-3.5 h-3.5" /><span className="truncate">{agent.name}</span><ChevronDown className="w-3.5 h-3.5 shrink-0 text-zinc-400" /></button>
-      <input className="flex-1 min-w-0 h-full px-3 bg-transparent outline-none text-[14px] text-zinc-900 placeholder:text-zinc-400" value={text} onChange={(e) => setText(e.target.value)} maxLength={5000} placeholder={`What should ${agent.name} do?`} aria-label={`What should ${agent.name} do?`} data-testid="prompt-text" />
-      <button type="button" className="w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center text-zinc-500 hover:bg-zinc-100" onClick={() => { onMore({ agent: agent.id, prompt: text.trim() }); setText(''); }} title="Pin or plan it" aria-label="Pin or plan it" data-testid="prompt-pin"><PushPin className="w-[18px] h-[18px]" /></button>
-      <button type="submit" className="w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center bg-[#7380b6] hover:bg-[#5f6ca3] text-white disabled:opacity-40" disabled={busy || text.trim().length < 2} title="Send" aria-label="Send" data-testid="prompt-send">{busy ? <Loader2 className="w-[18px] h-[18px] animate-spin" /> : <Send className="w-[18px] h-[18px]" />}</button>
-      {pick && (<>
-        <div className="fixed inset-0" onClick={() => setPick(false)} />
-        <div className="absolute left-0 bottom-[62px] w-[270px] max-h-[50vh] overflow-y-auto rounded-[22px] bg-white clara-soft shadow-[0_24px_60px_rgba(15,23,42,0.22)] p-2" role="menu" data-testid="prompt-agents">
-          {ai.agents.map((a) => <button key={a.id} type="button" role="menuitem" className="w-full min-h-[44px] px-2.5 rounded-xl flex items-center gap-3 text-left hover:bg-zinc-100" onClick={() => { setWho(a.id); setPick(false); }} data-testid={`prompt-pick-${a.id}`}><AiIcon ai={a.ai} className="w-3.5 h-3.5" />
+    <div className="relative pointer-events-auto w-full max-w-[720px]">
+      {menu && <div className="fixed inset-0" onClick={() => setMenu('')} />}
+      {menu === 'who' && (
+        <div className={`${panel} w-[270px] max-h-[50vh]`} role="menu" data-testid="prompt-agents">
+          {ai.agents.map((a) => <button key={a.id} type="button" role="menuitem" className="w-full min-h-[44px] px-2.5 rounded-xl flex items-center gap-3 text-left hover:bg-zinc-100" onClick={() => { setWho(a.id); setMenu(''); }} data-testid={`prompt-pick-${a.id}`}><AiIcon ai={a.ai} className="w-3.5 h-3.5" />
             <span className="flex-1 min-w-0"><span className="block text-[13px] text-zinc-900 truncate">{a.name}</span>{needs(ai, a) && <span className="block text-[11px] text-amber-700 truncate">{needs(ai, a)}</span>}</span>{a.id === agent.id && <Check className="w-4 h-4 text-[#7380b6]" />}</button>)}
-          <button type="button" role="menuitem" className="w-full h-11 px-2.5 rounded-xl flex items-center gap-3 text-[13px] text-zinc-700 hover:bg-zinc-100" onClick={() => { setPick(false); onAgents('new'); }}><span className="w-6 h-6 inline-flex items-center justify-center"><Plus className="w-4 h-4" /></span>New agent</button>
-        </div></>)}
-    </form>
+          <button type="button" role="menuitem" className="w-full h-11 px-2.5 rounded-xl flex items-center gap-3 text-[13px] text-zinc-700 hover:bg-zinc-100" onClick={() => { setMenu(''); onAgents('new'); }}><span className="w-6 h-6 inline-flex items-center justify-center"><Plus className="w-4 h-4" /></span>New agent</button>
+        </div>)}
+      {menu === 'tips' && (
+        <div className={`${panel} w-full max-h-[min(52vh,460px)]`} data-testid="prompt-tips">
+          <p className="px-3 pt-2 text-[14px] font-semibold text-zinc-900">What {agent.name} can do</p>
+          <p className="px-3 pb-2 text-[12px] text-zinc-500">{agent.ai === 'copilot' ? 'Reads your own mail, chats and files, and answers with text. Changes nothing.' : can.with.length ? `Works with ${can.with.join(' and ')}. What changes something there waits for your OK.` : 'Writes and explains. Not linked to Clara or VDC yet.'}</p>
+          <ul className="grid sm:grid-cols-2 gap-1 items-start">{can.tips.map((t) => (
+            <li key={t.title}><button type="button" className="w-full px-3 py-2 rounded-xl text-left hover:bg-zinc-100" onClick={() => take(t)} data-testid="prompt-tip">
+              <span className="flex items-center gap-2 text-[13px] font-medium text-zinc-900"><span className="flex-1 min-w-0 truncate">{t.title}</span><span className="text-[11px] font-normal text-zinc-500 shrink-0">{t.on}{t.asks && ', asks first'}</span></span>
+              <span className="block mt-0.5 text-[12px] leading-snug text-zinc-500">{t.prompt}</span></button></li>))}</ul>
+        </div>)}
+      <form onSubmit={send} className="relative rounded-[27px] bg-white clara-soft shadow-[0_18px_50px_rgba(16,24,40,0.2)] overflow-hidden" data-testid="prompt-bar">
+        <Missing ai={ai} agent={agent} load={load} onAgents={onAgents} and={written ? ' and send' : ''} onReady={written ? start : undefined} className="border-0 border-b" />
+        {high && (
+          <button type="button" className={`w-full text-left px-4 min-h-[44px] flex items-center gap-3 text-[13px] border-b ${high.level === 'over' ? 'bg-red-600 border-red-600 text-white' : 'bg-amber-50 border-amber-200 text-amber-900'}`} onClick={onUse} data-testid="use-high">
+            <AlertTriangle className="w-[18px] h-[18px] shrink-0" /><span className="flex-1">{high.text}</span><span className="underline shrink-0">Show</span></button>)}
+        <div className="p-1.5 flex items-end gap-1">
+          <button type="button" className="h-[42px] pl-2 pr-3 rounded-full bg-zinc-100 hover:bg-zinc-200 text-[13px] font-medium text-zinc-800 inline-flex items-center gap-2 max-w-[34%] shrink-0" onClick={() => setMenu(menu === 'who' ? '' : 'who')} aria-haspopup="menu" aria-expanded={menu === 'who'} title="Who does it?" data-testid="prompt-who">
+            <AiIcon ai={agent.ai} className="w-3.5 h-3.5" /><span className="truncate">{agent.name}</span><ChevronDown className="w-3.5 h-3.5 shrink-0 text-zinc-400" /></button>
+          <textarea ref={input} rows={1} className="flex-1 min-w-0 min-h-[42px] px-3 py-[11px] bg-transparent outline-none resize-none text-[14px] leading-5 text-zinc-900 placeholder:text-zinc-400 placeholder:truncate" value={text} onChange={(e) => { setText(e.target.value); if (menu) setMenu(''); }} onKeyDown={keys} onClick={() => !text && setMenu('tips')}
+            maxLength={5000} placeholder={`What should ${agent.name} do?`} aria-label={`What should ${agent.name} do?`} data-testid="prompt-text" />
+          <button type="button" className={`${small} ${menu === 'tips' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-100'}`} onClick={() => setMenu(menu === 'tips' ? '' : 'tips')} title={`What can ${agent.name} do?`} aria-label="Tips" aria-expanded={menu === 'tips'} data-testid="prompt-tips-open"><Lightbulb className="w-[18px] h-[18px]" /></button>
+          <button type="button" className={`h-10 min-w-[40px] shrink-0 rounded-full inline-flex items-center justify-center gap-1.5 text-[12px] ${priv ? 'px-3 bg-zinc-900 text-white' : 'px-2.5 text-zinc-500 hover:bg-zinc-100'}`} onClick={() => setPriv(!priv)} aria-pressed={priv} title={seen(priv, agent)} aria-label="Private" data-testid="prompt-private">{priv ? <Lock className="w-4 h-4" /> : <Eye className="w-4 h-4" />}<span className="hidden sm:inline">{priv ? 'Private' : 'Colleagues'}</span></button>
+          <button type="button" className={`${small} text-zinc-500 hover:bg-zinc-100 hidden sm:inline-flex`} onClick={() => { onMore({ agent: agent.id, prompt: text.trim(), hide: priv }); setText(''); }} title="Pin or plan it" aria-label="Pin or plan it" data-testid="prompt-pin"><PushPin className="w-[18px] h-[18px]" /></button>
+          <button type="submit" className={`${small} bg-[#7380b6] hover:bg-[#5f6ca3] text-white disabled:opacity-40`} disabled={busy || !written} title="Send" aria-label="Send" data-testid="prompt-send">{busy ? <Loader2 className="w-[18px] h-[18px] animate-spin" /> : <Send className="w-[18px] h-[18px]" />}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/* What the API keys use. An estimate of ours; the bill of the maker counts. */
+const count = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+const AI_TONE = { claude: 'bg-[#d97757]', openai: 'bg-[#10a37f]' };
+function Credit({ x, c, manager, reload }) {
+  const [edit, setEdit] = useState(null);
+  const save = async (e) => { e.preventDefault(); try { await api.put(`/ai/usage/credit/${x.id}`, { usd: Number(edit) }); setEdit(null); toast.success('Saved'); reload(); } catch (err) { toast.error(errText(err)); } };
+  const page = <a className="text-[#5f6ca3] hover:underline" href={x.billing} target="_blank" rel="noopener noreferrer">page of {x.maker}</a>;
+  if (edit !== null) return (
+    <form onSubmit={save} className="mt-3 pt-3 border-t border-zinc-200"><label><span className={label}>What does the {page} say you have left, in dollars?</span>
+      <span className="flex gap-2"><input autoFocus className={`${field} bg-white`} type="number" min="0" step="0.01" value={edit} onChange={(e) => setEdit(e.target.value)} required data-testid={`credit-${x.id}`} /><button type="submit" className={primary}>Save</button><button type="button" className={softBtn} onClick={() => setEdit(null)}>Cancel</button></span></label></form>);
+  return (
+    <div className="mt-3 pt-3 border-t border-zinc-200 flex items-center gap-3 text-[13px]">
+      <span className="flex-1 text-zinc-600">{c ? <><strong className={`font-semibold tabular-nums ${c.level ? 'text-red-600' : 'text-zinc-900'}`}>About {money(c.left)} left</strong><span className="block text-[12px] text-zinc-500">{money(c.filled)} filled in {ago(c.at)}, minus what Noxdock used since</span></>
+        : <>Credit left: {manager ? 'not filled in yet' : 'the Manager can fill this in'}</>}</span>
+      {manager && <button type="button" className={`${softBtn} shrink-0`} onClick={() => setEdit('')} data-testid={`credit-edit-${x.id}`}>{c ? 'Topped up' : 'Fill in'}</button>}
+    </div>);
+}
+export function UseDialog({ open, onClose }) {
+  const [use, setUse] = useState(null);
+  const [limit, setLimit] = useState('');
+  const load = useCallback(() => api.get('/ai/usage').then(({ data }) => { setUse(data); setLimit(String(data.warn_at)); }).catch((e) => toast.error(errText(e))), []);
+  useEffect(() => { if (open) load(); }, [open, load]);
+  const save = async (e) => { e.preventDefault(); try { await api.put('/ai/usage/limit', { usd: Number(limit) }); toast.success('Saved'); load(); } catch (err) { toast.error(errText(err)); } };
+  const top = use ? Math.max(0.01, ...use.days.map((d) => d.claude + d.openai)) : 1;
+  const part = use ? Math.min(100, (use.month / use.warn_at) * 100) : 0;
+  const Sum = ({ name, t }) => <div><p className="text-[12px] text-zinc-500">{name}</p><p className="text-[20px] font-semibold text-zinc-900 tabular-nums">{money(t.usd)}</p><p className="text-[12px] text-zinc-500 tabular-nums">{count(t.input)} in, {count(t.output)} out</p></div>;
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className={box} data-testid="use-dialog">
+        <DialogHeader><DialogTitle className="font-display text-xl">Use of the API keys</DialogTitle>
+          <DialogDescription className="text-zinc-500">Tokens and what they cost, counted by Noxdock. An estimate: the bill of Anthropic or OpenAI is what counts.</DialogDescription></DialogHeader>
+        {!use ? <div className="h-48 rounded-2xl clara-skel mt-2" /> : (
+          <div className="space-y-4 mt-2">
+            <div className={`rounded-2xl px-4 py-3 ${use.level === 'over' ? 'bg-red-600 text-white' : use.level ? 'bg-amber-50 border border-amber-200 text-amber-900' : 'bg-zinc-50 vdc-soft-panel text-zinc-700'}`} role="status">
+              <p className="text-[13.5px] font-medium flex items-center gap-2">{use.level && <AlertTriangle className="w-[18px] h-[18px]" />}{use.level === 'over' ? 'Over the amount for this month' : use.level ? 'Close to the amount for this month' : 'This month, all keys together'}<span className="flex-1" /><span className="tabular-nums">{money(use.month)} of {money(use.warn_at)}</span></p>
+              <div className="mt-2 h-2 rounded-full bg-black/10 overflow-hidden"><div className={`h-full rounded-full ${use.level === 'over' ? 'bg-white' : use.level ? 'bg-amber-500' : 'bg-[#7380b6]'}`} style={{ width: `${part}%` }} /></div>
+            </div>
+            {use.ais.map((x) => (
+              <section key={x.id} className="rounded-2xl bg-zinc-50 vdc-soft-panel p-4" data-testid={`use-${x.id}`}>
+                <div className="flex items-center gap-2.5"><AiIcon ai={x.id} /><p className="flex-1 text-[14px] font-semibold text-zinc-900">{x.name}</p>{x.connected ? <a className="text-[12px] text-[#5f6ca3] hover:underline inline-flex items-center gap-1" href={x.page} target="_blank" rel="noopener noreferrer">At {x.maker}<ExternalLink className="w-3 h-3" /></a> : <span className="text-[12px] text-zinc-500">No key linked</span>}</div>
+                {(x.connected || x.month.calls > 0) && <div className="mt-3 grid grid-cols-2 gap-3"><Sum name="Today" t={x.today} /><Sum name="This month" t={x.month} /></div>}
+                {x.connected && <Credit x={x} c={use.credit[x.id]} manager={use.manager} reload={load} />}
+                {x.models.length > 1 && <ul className="mt-3 text-[12.5px] text-zinc-600">{x.models.map((m) => <li key={m.name} className="flex justify-between py-0.5"><span>{m.name}</span><span className="tabular-nums">{money(m.usd)}</span></li>)}</ul>}
+                {x.month.unpriced > 0 && <p className="mt-2 text-[12px] text-amber-700">{x.month.unpriced} answers came from a model whose price Noxdock doesn't know. Their cost is not in here.</p>}
+              </section>))}
+            {use.since && (
+              <div><p className={label}>Last 14 days</p>
+                <div className="h-20 flex items-end gap-1" role="img" aria-label={`Cost per day, highest ${money(top)}`}>{use.days.map((d) => (
+                  <div key={d.day} className="flex-1 h-full flex flex-col justify-end gap-[2px]" title={`${d.day}: Claude ${money(d.claude)}, ChatGPT ${money(d.openai)}`}>
+                    {d.openai > 0 && <div className={AI_TONE.openai} style={{ borderRadius: 3, height: `${Math.max(3, (d.openai / top) * 90)}%` }} />}{d.claude > 0 && <div className={AI_TONE.claude} style={{ borderRadius: 3, height: `${Math.max(3, (d.claude / top) * 90)}%` }} />}<div className="h-px bg-zinc-200" /></div>))}</div>
+                <p className="mt-1.5 text-[11.5px] text-zinc-500 flex gap-3">{use.ais.map((x) => <span key={x.id} className="inline-flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${AI_TONE[x.id]}`} />{x.name}</span>)}</p></div>)}
+            {use.manager && (
+              <form onSubmit={save} className="flex items-end gap-2"><label className="flex-1"><span className={label}>Warn when the month gets close to (US dollar)</span><input className={field} type="number" min="1" max="100000" step="1" value={limit} onChange={(e) => setLimit(e.target.value)} required data-testid="use-limit" /></label><button type="submit" className={softBtn} disabled={Number(limit) === use.warn_at}>Save</button></form>)}
+            <p className="text-[12px] text-zinc-500">{use.since ? `Counted since ${use.since}` : 'Nothing counted yet'}, prices of {use.prices_of}. Anthropic and OpenAI don't let Noxdock ask how much credit is left, so that is a sum too. The warning doesn't stop the agents; a hard limit is set at Anthropic or OpenAI. Microsoft 365 Copilot has a licence per person, so there is nothing to count.</p>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -230,8 +368,7 @@ export function AgentsDialog({ open, start, onClose, onWork }) {
           </form>
         ) : (
           <div className="space-y-5 mt-2">
-            {!ai.on && <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-center gap-3 text-[13px] text-amber-900"><span className="flex-1">The agents are switched off.{ai.manager ? '' : ' The Manager can switch them on.'}</span>
-              {ai.manager && <button type="button" className={softBtn} onClick={async () => { try { await api.put('/agent/settings', { enabled: true }); load(); } catch (e) { toast.error(errText(e)); } }}>Switch on</button>}</div>}
+            {!ai.on && <Missing ai={ai} agent={ai.agents[0]} load={load} className="rounded-2xl" />}
             <ul className="space-y-2">{ai.agents.map((a) => (
               <li key={a.id} className="rounded-2xl bg-zinc-50 vdc-soft-panel px-3.5 py-2.5 flex items-center gap-3">
                 <AiIcon ai={a.ai} /><span className="flex-1 min-w-0"><span className="block text-[14px] font-medium text-zinc-900 truncate">{a.name}{a.chief && <Pill className="ml-2">Noxdock agent</Pill>}</span>
@@ -245,5 +382,34 @@ export function AgentsDialog({ open, start, onClose, onWork }) {
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/* Your town, for the daylight and the weather in the office. Everyone chooses one before they come in. */
+export function PlacePicker({ place, onDone, onClose }) {
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (q.trim().length < 2) { setHits(null); return undefined; }
+    let old = false;
+    const t = setTimeout(() => api.get('/office/places', { params: { q } }).then(({ data }) => !old && setHits(data.places)).catch((e) => toast.error(errText(e))), 200);
+    return () => { old = true; clearTimeout(t); };
+  }, [q]);
+  const choose = async (p) => { setBusy(true); try { const { data } = await api.put('/office/place', { id: p.id }); onDone(data); } catch (e) { toast.error(errText(e)); } finally { setBusy(false); } };
+  const where = (p) => [p.region !== p.name && p.region, p.country].filter(Boolean).join(', ');
+  return (
+    <div className="absolute inset-0 flex items-center justify-center p-4 bg-black/45" data-testid="place-picker">
+      <form className="w-full max-w-md bg-white clara-soft rounded-[28px] p-6 text-zinc-900" onSubmit={(e) => { e.preventDefault(); if (hits?.[0] && !busy) choose(hits[0]); }}>
+        <h2 className="font-display text-xl font-semibold">{place ? 'Your location' : 'Where do you work?'}</h2>
+        <p className="mt-1 text-[13px] text-zinc-500">The office gets the daylight and the weather of your town. Only you see which town it is.</p>
+        <input autoFocus className={`${field} mt-4`} value={q} onChange={(e) => setQ(e.target.value)} placeholder={place ? `Now: ${place.name}` : 'Type your town'} aria-label="Your town" maxLength={60} data-testid="place-q" />
+        <ul className="mt-2 max-h-[300px] overflow-y-auto">
+          {(hits || []).map((p) => <li key={p.id}><button type="button" disabled={busy} className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-left hover:bg-zinc-100" onClick={() => choose(p)} data-testid="place-hit"><MapPin className="w-[18px] h-[18px] text-zinc-400" /><span className="flex-1 text-[14px]">{p.name}</span><span className="text-[12px] text-zinc-500">{where(p)}</span></button></li>)}
+          {hits?.length === 0 && <li className="px-3 py-3 text-[13px] text-zinc-500">No town found. Try a bigger one nearby.</li>}
+        </ul>
+        <div className="mt-3 flex items-center justify-between gap-3"><p className="text-[11px] text-zinc-400">Weather: Deutscher Wetterdienst. Towns: GeoNames.</p>{place && <button type="button" className={softBtn} onClick={onClose}>Cancel</button>}</div>
+      </form>
+    </div>
   );
 }

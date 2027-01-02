@@ -299,14 +299,7 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z),
   FRONT = 0,
   /** Who is there: looks, best first, and where. seat: on a chair or sofa. walk: the round of the caretaker. */
   POSTS = [
-    { who: ['Business_Female_04', 'Business_Female_01', 'Business_Female_03'], at: [8.45, -6.2, FRONT], seat: 'sit', type: true, does: ['sit', 'sit', 'sitLook'] },
-    { who: ['Business_Male_07', 'Business_Male_04', 'Business_Male_02'], at: [10.2, -6.25, FRONT], does: ['idle', 'look', 'phone', 'idle2', 'talk'] },
-    { who: ['Chef_Female_01'], at: [3.0, -5.75, FRONT], spots: [[3.0, -5.75, FRONT], [1.95, -5.95, Math.PI], [4.1, -5.75, FRONT]], does: ['idle', 'look', 'talk', 'idle2'] },
-    { who: ['Wood_Male_01', 'Gardener_Male_01', 'Female_Adult_17'], at: [11.95, -5.9, FRONT], spots: [[11.95, -5.9, Math.PI], [11.95, -1.0, FRONT], [6.35, -1.0, FRONT], [6.35, -3.95, Math.PI]], round: true, does: ['idle', 'look', 'think'] },
-    { who: ['Business_Male_03', 'Male_Adult_03', 'Male_Adult_07'], at: [8.02, -2.25, Math.PI / 2], seat: 'sofa', does: ['sofa', 'sofa2'] },
-    { who: ['Female_Adult_11', 'Female_Adult_07', 'Female_Adult_13'], at: [4.0, -2.2, Math.PI / 2], seat: 'sit', does: ['sitTalk', 'sitLook', 'sit'] },
-    { who: ['Male_Adult_17', 'Male_Adult_20', 'Male_Adult_18'], at: [5.4, -2.2, -Math.PI / 2], seat: 'sit', does: ['sit', 'sitTalk', 'sitThink'] },
-    { who: ['Female_Adult_03', 'Female_Adult_12', 'Female_Adult_08'], at: [14.2, -5.55, FRONT], seat: 'sit', type: true, does: ['sit', 'sit', 'sitThink'] },
+    { who: ['Chef_Female_01'], at: [3.0, -5.75, FRONT], spots: [[3.0, -5.75, FRONT], [1.95, -5.95, Math.PI], [4.1, -5.75, FRONT]], does: ['idle', 'look', 'talk', 'idle2'] }, // Noxdock: only the chef
   ];
 export class Staff {
   /** used: the looks people upstairs have, or are about to get. */

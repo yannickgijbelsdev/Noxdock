@@ -184,9 +184,9 @@ export async function loadRoom(scene, onBytes, base = '', full = false) {
     sg,
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
-      uniforms: { day: { value: 1 }, cloud: { value: 0 }, t: { value: 0 }, disc: { value: 1 }, bare: { value: 0 }, hole: { value: new THREE.Vector4() }, S: { value: SUN.clone().negate() } },
+      uniforms: { day: { value: 1 }, cloud: { value: 0 }, t: { value: 0 }, disc: { value: 1 }, bare: { value: 0 }, fog: { value: 0 }, hazeC: { value: new THREE.Vector3() }, hole: { value: new THREE.Vector4() }, S: { value: SUN.clone().negate() } },
       vertexShader: 'varying vec3 d; void main(){ d=(modelMatrix*vec4(position,1.)).xyz-cameraPosition; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-      fragmentShader: `varying vec3 d; uniform float day,cloud,t,disc,bare; uniform vec3 S; ${HOLE}
+      fragmentShader: `varying vec3 d; uniform float day,cloud,t,disc,bare,fog; uniform vec3 S,hazeC; ${HOLE}
       float h(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
       float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
       float fb(vec2 p){ float s=0.,a=.5; for(int i=0;i<5;i++){ s+=a*n2(p); p=mat2(1.6,1.2,-1.2,1.6)*p; a*=.5; } return s; }
@@ -214,6 +214,8 @@ export async function loadRoom(scene, onBytes, base = '', full = false) {
       low=mix(low,vec3(.42,.55,.68),1.-smoothstep(-.4,.02,e.y));
       vec3 deep=mix(c,vec3(.012,.017,.034),1.-smoothstep(-.3,.02,e.y));
       c=mix(c,mix(deep,low,day),bare);
+      // Noxdock: in fog, and less in rain or snow, the sky fades into the air above the street
+      c=mix(c,hazeC,fog*(1.-.35*smoothstep(.1,.9,e.y)));
       gl_FragColor=vec4(c,1.); }`,
     }),
   );

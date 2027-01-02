@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, addEdge, useNodesState, useEdgesState, useReactFlow, MarkerType, useNodesInitialized,
@@ -423,8 +423,8 @@ export function RunsPanel({ flowId, onClose, isAdmin }) {
   );
 }
 
-export default function FlowsPage() {
-  const { id } = useParams();
+/* Lies over the office (OfficePage.js), at /office/flows. */
+export default function FlowsPage({ id }) {
   const navigate = useNavigate();
   const { staff } = useAuth();
   const isAdmin = ['owner', 'admin'].includes(staff?.role) || staff?.manager;
@@ -432,7 +432,7 @@ export default function FlowsPage() {
   const load = useCallback(() => api.get('/flows').then(({ data }) => setFlows(data.flows)).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
   const add = async () => {
-    try { const { data } = await api.post('/flows', { name: 'New flow', enabled: false, nodes: [], edges: [] }); await load(); navigate(`/flows/${data.id}`); } catch (e) { toast.error(errText(e)); }
+    try { const { data } = await api.post('/flows', { name: 'New flow', enabled: false, nodes: [], edges: [] }); await load(); navigate(`/office/flows/${data.id}`); } catch (e) { toast.error(errText(e)); }
   };
   return (
     <div data-testid="flows-page">
@@ -440,7 +440,7 @@ export default function FlowsPage() {
         actions={isAdmin && <button type="button" className={primary} onClick={add} data-testid="flow-new"><Plus className="w-4 h-4" />Flow</button>} />
       <div className="flex gap-2 mb-4 flex-wrap">
         {!flows ? null : flows.filter((f) => !f.archived).length === 0 ? null : flows.filter((f) => !f.archived).map((f) => (
-          <button key={f.id} type="button" onClick={() => navigate(`/flows/${f.id}`)} className={`h-10 px-4 rounded-full text-[13px] inline-flex items-center gap-2 ${f.id === id ? 'bg-zinc-900 text-white' : 'bg-white clara-soft text-zinc-700 hover:bg-zinc-50'}`}>
+          <button key={f.id} type="button" onClick={() => navigate(`/office/flows/${f.id}`)} className={`h-10 px-4 rounded-full text-[13px] inline-flex items-center gap-2 ${f.id === id ? 'bg-zinc-900 text-white' : 'bg-white clara-soft text-zinc-700 hover:bg-zinc-50'}`}>
             <span className={`w-2 h-2 rounded-full ${f.enabled ? 'bg-emerald-500' : 'bg-zinc-300'}`} />{f.name}
             <span className={`text-[11px] ${f.id === id ? 'text-white/60' : 'text-zinc-400'}`}>{EVENTS[f.trigger?.event] || ''}</span>
           </button>
