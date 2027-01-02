@@ -299,7 +299,7 @@ export function outside(scene, T, facade, panes, name, makeChair) {
         airy[i].copy(dusk).lerp(day, d);
         warm[i].set(1.15, 0.94, 0.7).multiplyScalar([0.5, 0.5, 0.75, 0.4, 0.55, 0.5][i] * (0.8 + 0.2 * d));
       });
-      things.light();
+      things.light(d);
       OUT.day = airy;
       OUT.warm = warm;
       for (const o of glow) o.material.color.setRGB(1, 0.72, 0.42).multiplyScalar(o.userData.k * (1 - d));

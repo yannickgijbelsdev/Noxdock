@@ -213,10 +213,10 @@ export class Lab {
     const T = this.T;
     // x, z, width, which way it is read from, and how wide the logo is and where: along the width from the middle
     for (const [x, z, w, ry, size, off, seed] of [
-      [2.1, -5.985, 4.2, 0, 0.9, 1.4, 3],
-      [5.415, -8.5, 5, half, 0.9, 0.63, 11],
+      [2.1, -5.985, 4.2, 0, 0.98, 1.4, 3],
+      [5.415, -8.5, 5, half, 1.02, 0.63, 11],
       [17.985, -1, 1.8, -half, 0, -0.46, 23], // the words next to the door are here
-      [17.985, -3.845, 1.81, -half, 0.62, -0.41, 31],
+      [17.985, -3.845, 1.81, -half, 0.74, -0.41, 31],
     ]) {
       const S = 256,
         h = 2.6,
@@ -236,7 +236,7 @@ export class Lab {
           const up = rnd(n + 500) < 0.2,
             a = i * step + step * 0.2,
             b = j * step + step * 0.3;
-          c.strokeStyle = `rgba(${rnd(n + 90) < 0.5 ? '176,205,252' : '200,219,252'},${(0.1 + 0.34 * rnd(n + 900)).toFixed(3)})`;
+          c.strokeStyle = `rgba(${rnd(n + 90) < 0.5 ? '140,178,248' : '176,203,250'},${(0.1 + 0.34 * rnd(n + 900)).toFixed(3)})`;
           c.beginPath();
           c.moveTo(a + (up ? step : 0), b);
           c.lineTo(a + (up ? 0 : step), b + step);
@@ -258,16 +258,18 @@ export class Lab {
         c.save();
         c.translate(X - 205 * k, Y - 42 * k);
         c.scale(k, k);
-        // white reads on the dark racks, its blue edge on a light wall
-        c.shadowColor = 'rgba(38,70,150,.75)';
-        c.shadowBlur = 5;
-        wordmark(c, 'rgba(236,242,255,.97)');
+        // the meeting room has light walls behind it, so there it is dark blue. In front of the dark racks it is white
+        const dark = x < 9;
+        c.shadowColor = dark ? 'rgba(240,245,255,.9)' : 'rgba(38,70,150,.75)';
+        c.shadowBlur = dark ? 9 : 5;
+        for (let i = 0; i < 2; i++) wordmark(c, dark ? '#1f3f94' : '#f2f6ff');
         c.restore();
       }
       const t = new THREE.CanvasTexture(cv);
       t.colorSpace = THREE.SRGBColorSpace;
       t.anisotropy = 8;
       const g = T.group(x, z, 1.4);
+      T.R.floors?.scene.add(g); // the same glass is on every storey
       g.rotation.y = ry;
       const m = T.add(g, new THREE.PlaneGeometry(w, h), T.mat(g, { map: t, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.9 }), 0, 1.35, 0);
       m.castShadow = m.receiveShadow = false;

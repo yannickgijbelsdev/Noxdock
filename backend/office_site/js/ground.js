@@ -3,6 +3,7 @@
 // they do touches a session. If a session's person has the same look, the one down here changes.
 import { closed } from './hours.js';
 import { logo } from './mark.js';
+import { mossWall } from './moss.js';
 import * as THREE from 'three';
 import { GROUND as G } from './street.js';
 import { Person } from './people.js';
@@ -228,10 +229,10 @@ export function furnish(g, { box, flat, mat, M, warm, T, name, makeChair }) {
     o.position.set(7.85, F + 1.28, -5.18);
     g.add(o);
   }
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 0.57), new THREE.MeshBasicMaterial({ map: name, transparent: true, depthWrite: false, color: 0xfff2dc }));
-  sign.position.set(9.3, F + 2.4, -6.9);
-  sign.renderOrder = 1;
-  g.add(sign);
+  // the wall behind it, of moss with the lit logo
+  const moss = mossWall({ w: 6.3, h: 3.56, at: [-0.1, 0.62], size: [3.3, 0.7], name, mat: (k, o) => mat(k, o, warm) });
+  moss.group.position.set(9.4, F + 1.84, -6.915);
+  g.add(moss.group);
   // ---- the lounge: two sofas across a low table, on a rug
   flat(g, m.rug, 7.3, -3.95, 11.4, -1.35, F + 0.008, 1);
   for (const [x, s, k] of [[7.95, 1, m.green], [10.75, -1, m.rust]]) {
@@ -330,7 +331,7 @@ export function furnish(g, { box, flat, mat, M, warm, T, name, makeChair }) {
     under(x, z, 0.62, 0.62);
     return o;
   });
-  return { spot: dim, thin: [sign], light: () => chairs.forEach((o) => o.userData.ac.forEach((v, k) => v.copy(warm[k]))) };
+  return { spot: dim, thin: moss.thin, light: (d) => moss.light(d) || chairs.forEach((o) => o.userData.ac.forEach((v, k) => v.copy(warm[k]))) };
 }
 function spot() {
   const c = document.createElement('canvas');
