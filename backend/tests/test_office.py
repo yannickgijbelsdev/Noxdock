@@ -914,3 +914,156 @@ def test_the_agent_sits_down_first(monkeypatch):
         assert not A._seats
     asyncio.run(go())
     assert "hold" not in see(c)[0]["agent"] and mia.post("/api/office/seated/r1").json() == {"ok": False}
+
+
+def odoo_of(monkeypatch, c):
+    """An Odoo in memory: one product per hour, 21% VAT. Returns what was made, sent and removed."""
+    import odoo
+    book = {"made": {}, "mails": [], "gone": [], "vat": 1.21, "email": "els@smets.be", "state": {}}
+
+    async def rpc(url, service, method, args):
+        if service == "common":
+            return 7
+        model, meth, a = args[3], args[4], args[5]
+        if model in ("account.move", "sale.order"):
+            if meth == "create":
+                rid = 100 + len(book["made"]) + len(book["gone"])
+                v = a[0][0] if isinstance(a[0], list) else a[0]
+                line = (v.get("order_line") or v.get("invoice_line_ids"))[0][2]
+                net = round(line.get("product_uom_qty", line.get("quantity")) * line["price_unit"], 2)
+                book["made"][rid] = {"id": rid, "model": model, "name": f"S{rid}" if model == "sale.order" else "/", "state": "draft", "line": line, "move_type": v.get("move_type"),
+                                     "amount_untaxed": net, "amount_total": round(net * book["vat"], 2), "amount_tax": round(net * (book["vat"] - 1), 2)}
+                return rid
+            if meth == "unlink":
+                book["gone"].append(book["made"].pop(a[0][0])); return True
+            if meth == "action_post":
+                book["made"][a[0][0]].update(state="posted", name="FAC/2027/1"); return True
+            if meth == "read":
+                return [book["made"][a[0][0]]]
+            if meth == "write":
+                return True
+            return []
+        if model == "res.partner":
+            return [{"id": 900, "email": book["email"]}] if meth == "read" else 900 if meth == "create" else [21]
+        if model == "res.country":
+            return [21]
+        if model == "ir.model.data":
+            return [{"res_id": 5}]
+        if model == "mail.compose.message":
+            if meth == "action_send_mail":
+                if book.get("broken"):
+                    raise odoo.OdooError("The mail server is away")
+                book["mails"].append(args[6]["context"]["default_res_id"])
+            return 1
+        return []
+    monkeypatch.setattr(odoo, "_rpc", rpc)
+    c.put("/api/odoo/settings", json={"url": "https://koodh.odoo.com", "db": "koodh", "login": "n@koodh.com", "api_key": "k", "enabled": True})
+    put("products", {"odoo_id": 11, "name": "Support", "price": 80.0, "uom": "Hours", "active": True}, {"odoo_id": 12, "name": "Hosting", "price": 20.0, "uom": "Units", "active": True})
+    put("customers", {"id": "smets", "name": "Bakkerij Smets", "email": "els@smets.be", "odoo_partner_id": 900, "created_at": ago()})
+    return book
+
+
+def test_work_for_a_customer_waits_for_its_price(monkeypatch):
+    import ai
+    import office_bill
+    c = setup_owner()
+    connected(c, monkeypatch, "claude")
+    book, asked = odoo_of(monkeypatch, c), []
+
+    async def ask(s, system, tools, messages):
+        asked.append((system, tools))
+        text = '{"minutes": 90, "why": "Twee pagina\'s nakijken", "text": "Website nakijken"}' if "You estimate" in system else "Klaar"
+        return {"content": [{"type": "text", "text": text}], "usage": {}, "usd": 0.01}
+    monkeypatch.setattr(ai, "ask", ask)
+    r = c.post("/api/ai/work", json={"prompt": "Kijk de website na", "customer_id": "smets"}).json()
+    bid, task = r["bill_id"], r["task_id"]
+    assert r["run_id"] is None and not asked
+    # no way around it: not at the task, and not before something was sent
+    assert c.post(f"/api/tasks/{task}/run").status_code == 409 and c.post(f"/api/ai/bills/{bid}/start").status_code == 409
+    assert c.post("/api/ai/work", json={"prompt": "Elke dag", "customer_id": "smets", "when": "daily", "time": "08:00"}).status_code == 400
+    b = c.post(f"/api/ai/bills/{bid}/estimate").json()
+    assert (b["minutes"], b["text"], b["price"], [x["odoo_id"] for x in b["rates"]]) == (90, "Website nakijken", 80.0, [11]) and asked[0][1] == []
+    form = {"customer_id": "smets", "kind": "quote", "minutes": 90, "product": 11, "price": 80, "text": "Website nakijken"}
+    b = c.post(f"/api/ai/bills/{bid}/check", json=form).json()
+    assert (b["check"]["untaxed"], b["check"]["tax"], b["check"]["total"], b["check"]["email"]) == (120.0, 25.2, 145.2, "els@smets.be")
+    assert not book["made"] and not book["mails"]                      # only looked: nothing stays, nothing is sent
+    assert c.post(f"/api/ai/bills/{bid}/send", json={"check": "old"}).status_code == 409
+    # Odoo comes to another total than the one on the screen: nothing goes out
+    book["vat"] = 1.06
+    assert c.post(f"/api/ai/bills/{bid}/send", json={"check": b["check"]["id"]}).status_code == 502 and not book["made"] and not book["mails"]
+    b = c.post(f"/api/ai/bills/{bid}/check", json=form).json()
+    b = c.post(f"/api/ai/bills/{bid}/send", json={"check": b["check"]["id"]}).json()
+    q = b["doc"]
+    assert b["status"] == "sent" and book["mails"] == [q["odoo_id"]] and "geschatte tijd" in book["made"][q["odoo_id"]]["line"]["name"]
+    assert c.post(f"/api/ai/bills/{bid}/send", json={"check": b["check"]["id"]}).status_code == 409 and len(book["mails"]) == 1
+    asyncio.run(office_bill.tick())
+    assert len(asked) == 1 and c.post(f"/api/tasks/{task}/run").status_code == 409
+
+    async def sign():
+        await core.db().quotes.update_one({"id": q["id"]}, {"$set": {"state": "signed"}})
+        await office_bill.tick()
+        await office_bill.tick()
+    asyncio.run(sign())
+    runs = c.get("/api/agent/mine").json()["runs"]
+    assert len(asked) == 2 and len(runs) == 1 and runs[0]["status"] == "done" and runs[0]["bill"]["doc"]["name"] == q["name"]
+    assert c.get("/api/ai/bills").json()["bills"] == [] and c.post(f"/api/ai/bills/of-run/{runs[0]['id']}").status_code == 409
+
+
+def test_invoice_first_and_charging_afterwards(monkeypatch):
+    import ai
+    c = setup_owner()
+    connected(c, monkeypatch, "claude")
+    book = odoo_of(monkeypatch, c)
+
+    async def ask(s, system, tools, messages):
+        return {"content": [{"type": "text", "text": "NOT_DONE: answer" if "mislukt" in str(messages) else "Klaar"}], "usage": {}, "usd": 0.01}
+    monkeypatch.setattr(ai, "ask", ask)
+    form = {"customer_id": "smets", "kind": "invoice", "minutes": 20, "product": 11, "price": 80, "text": "Website nakijken"}
+    bid = c.post("/api/ai/work", json={"prompt": "Kijk na", "customer_id": "smets"}).json()["bill_id"]
+    assert c.post(f"/api/ai/bills/{bid}/estimate").status_code == 502          # no number: you fill it in yourself
+    b = c.post(f"/api/ai/bills/{bid}/check", json=form).json()
+    book["broken"] = True
+    assert c.post(f"/api/ai/bills/{bid}/send", json={"check": b["check"]["id"]}).status_code == 502
+    b = c.get(f"/api/ai/bills/{bid}").json()
+    assert b["status"] == "draft" and "FAC/2027/1 is in Odoo" in b["error"] and not c.get("/api/agent/mine").json()["runs"]
+    assert c.post(f"/api/ai/bills/{bid}/check", json=form).status_code == 409
+    book["broken"] = False
+    assert c.post(f"/api/ai/bills/{bid}/send", json={"check": b["check"]["id"]}).json()["status"] == "started"
+    assert len(book["made"]) == 1 and len(book["mails"]) == 1                   # the same invoice, not a second one
+    # afterwards, for work that had no customer yet. Not for work that failed
+    done, bad = (c.post("/api/ai/work", json={"prompt": p}).json()["run_id"] for p in ("Gewoon werk", "Dit mislukt"))
+    assert c.post(f"/api/ai/bills/of-run/{bad}").status_code == 409
+    b = c.post(f"/api/ai/bills/of-run/{done}").json()
+    assert b["customer_id"] is None and b["worked"] is not None and c.post(f"/api/ai/bills/of-run/{done}").json()["id"] == b["id"]
+    b = c.post(f"/api/ai/bills/{b['id']}/check", json=form).json()
+    assert c.post(f"/api/ai/bills/{b['id']}/send", json={"check": b["check"]["id"]}).json()["status"] == "closed"
+    assert len(book["mails"]) == 2 and c.post(f"/api/ai/bills/of-run/{done}").status_code == 409
+
+
+def test_a_colleague_needs_the_manager_for_a_quote(monkeypatch):
+    import ai
+    import office_bill
+    boss = setup_owner()
+    connected(boss, monkeypatch, "claude")
+    book, mia = odoo_of(monkeypatch, boss), colleague(boss)
+
+    async def ask(s, system, tools, messages):
+        return {"content": [{"type": "text", "text": "Klaar"}], "usage": {}, "usd": 0.01}
+    monkeypatch.setattr(ai, "ask", ask)
+    form = {"customer_id": "smets", "kind": "quote", "minutes": 60, "product": 11, "price": 80, "text": "Nakijken"}
+    bid = mia.post("/api/ai/work", json={"prompt": "Kijk na", "customer_id": "smets"}).json()["bill_id"]
+    assert boss.get(f"/api/ai/bills/{bid}").status_code == 404
+    assert mia.post(f"/api/ai/bills/{bid}/check", json={**form, "kind": "invoice"}).status_code == 403
+    b = mia.post(f"/api/ai/bills/{bid}/check", json=form).json()
+    b = mia.post(f"/api/ai/bills/{bid}/send", json={"check": b["check"]["id"]}).json()
+    assert b["status"] == "manager" and not book["mails"]
+    assert boss.post(f"/api/quotes/{b['doc']['id']}/approve", json={"approve": True, "send": True}).json()["sent"] is True
+    asyncio.run(office_bill.tick())
+    assert mia.get("/api/ai/bills").json()["bills"][0]["status"] == "sent" and len(book["mails"]) == 1
+    assert mia.post(f"/api/ai/bills/{bid}/start").status_code == 200            # anyway, before the signature
+    assert mia.get("/api/agent/mine").json()["runs"][0]["status"] == "done"
+
+    async def late(cid):
+        raise office_bill.HTTPException(402, "Invoice 12 is too late")
+    monkeypatch.setattr(office_bill, "guard", late)
+    assert mia.post("/api/ai/work", json={"prompt": "Nog iets", "customer_id": "smets"}).status_code == 402

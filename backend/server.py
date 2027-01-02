@@ -49,6 +49,7 @@ import clock as clock_mod
 import printing as printing_mod
 import office as office_mod
 import places as places_mod
+import office_bill as bill_mod
 import usage as usage_mod
 import sonos as sonos_mod
 from tickets import router as tickets_router
@@ -88,7 +89,7 @@ async def gate(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_credentials=False,
                    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
-for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, programs_mod.router, rights_mod.router, ai_mod.router, usage_mod.router, copilot_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, accounts_mod.router, contacts_mod.router, dns_mod.router, detect_mod.router, billing_mod.router, subs_mod.router, orders_mod.router, templates_mod.router, xink_mod.router, flows_mod.router, clock_mod.router, printing_mod.router, office_mod.router, places_mod.router, sonos_mod.router, tickets_router, integrations_router, widget_router, extras_router):
+for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, programs_mod.router, rights_mod.router, ai_mod.router, usage_mod.router, bill_mod.router, copilot_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, accounts_mod.router, contacts_mod.router, dns_mod.router, detect_mod.router, billing_mod.router, subs_mod.router, orders_mod.router, templates_mod.router, xink_mod.router, flows_mod.router, clock_mod.router, printing_mod.router, office_mod.router, places_mod.router, sonos_mod.router, tickets_router, integrations_router, widget_router, extras_router):
     app.include_router(r)
 app.mount("/api/office/app", office_mod.site)
 

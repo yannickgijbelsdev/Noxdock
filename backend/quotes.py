@@ -74,7 +74,7 @@ async def _customer(cid: str) -> dict:
 
 
 async def _lines(products: list) -> list:
-    """[{odoo_id, qty}] → order lines, only products Noxdock knows from Odoo."""
+    """[{odoo_id, qty, price?, text?}] → order lines, only products Noxdock knows from Odoo."""
     out = []
     for p in products or []:
         pid = int(p.get("odoo_id") or 0)
@@ -83,34 +83,39 @@ async def _lines(products: list) -> list:
             continue
         if not await C.db().products.find_one({"odoo_id": pid}):
             raise QuoteError(f"Product {pid} is not in Odoo's product list")
-        out.append((pid, qty, p.get("price")))
+        out.append((pid, qty, p.get("price"), str(p.get("text") or "")[:2000]))
     if not out:
         raise QuoteError("No products chosen")
     return out
 
 
+def _own(price, text: str) -> dict:
+    """What differs from the product in Odoo: another price, another description."""
+    return {**({"price_unit": float(price)} if price is not None else {}), **({"name": text} if text else {})}
+
+
 # ── quotes ────────────────────────────────────────────────────────────────
-async def create_quote(cid: str, products: list, by: str, validity_days: int = 30, note: str = "") -> dict:
+async def create_quote(cid: str, products: list, by: str, validity_days: int = 30, note: str = "", ask: bool = True) -> dict:
     c = await _customer(cid)
     lines = await _lines(products)
-    vals = {"partner_id": c["odoo_partner_id"], "order_line": [[0, 0, {"product_id": pid, "product_uom_qty": qty, **({"price_unit": float(price)} if price is not None else {})}]
-                                                               for pid, qty, price in lines]}
+    vals = {"partner_id": c["odoo_partner_id"], "order_line": [[0, 0, {"product_id": pid, "product_uom_qty": qty, **_own(price, text)}] for pid, qty, price, text in lines]}
     if validity_days:
         vals["validity_date"] = (C.now() + timedelta(days=int(validity_days))).strftime("%Y-%m-%d")
     if note:
         vals["note"] = note[:4000]
     oid = _id(await _call("sale.order", "create", [vals]))
     o = (await _call("sale.order", "read", [[oid]], {"fields": QUOTE_FIELDS}))[0]
-    names = {p["odoo_id"]: p for p in await C.db().products.find({"odoo_id": {"$in": [pid for pid, _, _ in lines]}}, {"_id": 0}).to_list(200)}
+    names = {p["odoo_id"]: p for p in await C.db().products.find({"odoo_id": {"$in": [pid for pid, *_ in lines]}}, {"_id": 0}).to_list(200)}
     q = {"id": C.new_id(), "odoo_id": oid, "name": o.get("name"), "customer_id": cid, "customer_name": c["name"], "partner_id": c["odoo_partner_id"],
          "lines": [{"odoo_id": pid, "name": names.get(pid, {}).get("name", str(pid)), "qty": qty, "price": price if price is not None else names.get(pid, {}).get("price")}
-                   for pid, qty, price in lines],
+                   for pid, qty, price, _ in lines],
          "amount": o.get("amount_total") or 0, "currency": (o.get("currency_id") or [None, "EUR"])[1], "state": STATE.get(o.get("state"), "draft"),
          "validity": o.get("validity_date") or None, "signed_by": None, "signed_on": None, "sent_at": None, "messages": [], "files": [],
          "seen_message_ids": [], "invoice_ids": [], "created_by": by, "created_at": C.iso(), "updated_at": C.iso(),
          "approval": {"state": "pending", "amount": o.get("amount_total") or 0, "asked_at": C.iso()}}
     await C.db().quotes.insert_one(dict(q))
-    await ask_manager(q, "new")
+    if ask:          # not when the Manager makes and sends it at once
+        await ask_manager(q, "new")
     import conversations
     await conversations.track(cid, "sale.order", oid, q["name"])
     return public(q)
@@ -191,7 +196,7 @@ async def create_invoice(*, by: str, quote_id: str = "", customer_id: str = "", 
         c = await _customer(customer_id)
         lines = await _lines(products or [])
         mid = _id(await _call("account.move", "create", [{"move_type": "out_invoice", "partner_id": c["odoo_partner_id"],
-                                                          "invoice_line_ids": [[0, 0, {"product_id": pid, "quantity": qty}] for pid, qty in lines]}]))
+                                                          "invoice_line_ids": [[0, 0, {"product_id": pid, "quantity": qty, **_own(price, text)}] for pid, qty, price, text in lines]}]))
         cid, cname = c["id"], c["name"]
     if post:
         await _call("account.move", "action_post", [[mid]])

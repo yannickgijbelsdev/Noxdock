@@ -4,6 +4,7 @@ import Answer from './Answer';
 import BrandMark from './BrandMark';
 import { primary, softBtn } from './bits';
 import { money, onDay } from './OfficeWork';
+import { Charge } from './OfficeBill';
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { AlertTriangle, Check, ChevronDown, Clock, Copy, Loader2, Plug, X } from '../lib/icons';
@@ -86,7 +87,7 @@ function Talk({ r }) {
     </div>);
 }
 
-export default function Results({ refresh, manager, onOpen, onConnect, onUse, onTalk }) {
+export default function Results({ refresh, manager, onOpen, onConnect, onUse, onTalk, onBill, mayBill }) {
   const [runs, setRuns] = useState([]);
   const [credit, setCredit] = useState({});
   const [open, setOpen] = useState(null);       // null: the newest one
@@ -132,6 +133,7 @@ export default function Results({ refresh, manager, onOpen, onConnect, onUse, on
                 {bad && !asks(r) && <button type="button" className={r.fix ? softBtn : primary} disabled={trying} onClick={() => again(r)} data-testid="result-again">{trying && <Loader2 className="w-4 h-4 animate-spin" />}Try again</button>}
                 {!bad && <button type="button" className={softBtn} onClick={() => copy(r)} data-testid="result-copy"><Copy className="w-4 h-4" />Copy</button>}
                 <button type="button" className={softBtn} onClick={() => onOpen(r.id)} data-testid="result-steps">What it did</button>
+                {mayBill && <Charge r={r} onBill={onBill} />}
               </div></>)}
           </section>);
       })}

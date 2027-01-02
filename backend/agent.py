@@ -288,7 +288,7 @@ async def set_task_agent(task_id: str, body: TaskAgentIn, request: Request):
     if any(cid not in known for cid in body.connector_ids):
         raise HTTPException(400, "Unknown connector")
     agent = {"enabled": body.enabled, "connector_ids": body.connector_ids, "schedule": body.schedule, "time": body.time, "weekday": body.weekday,
-             "set_by": staff["name"], "as_id": staff["id"], "set_at": C.iso(), **({"agent_id": t["agent"]["agent_id"], "hidden": bool(t["agent"].get("hidden"))} if (t.get("agent") or {}).get("agent_id") else {})}
+             "set_by": staff["name"], "as_id": staff["id"], "set_at": C.iso(), **({"agent_id": t["agent"]["agent_id"], "hidden": bool(t["agent"].get("hidden")), **{k: t["agent"][k] for k in ("customer_id", "customer_name", "bill_id") if t["agent"].get(k)}} if (t.get("agent") or {}).get("agent_id") else {})}
     agent["next_run_at"] = next_run(agent, t.get("due_at")) if body.enabled else None
     await C.db().tasks.update_one({"id": task_id}, {"$set": {"agent": agent, "updated_at": C.iso()}})
     await C.audit(staff, "task.agent", "Private work" if agent.get("hidden") else t["title"], **{k: v for k, v in agent.items() if k != "set_at"})
@@ -351,6 +351,8 @@ async def start_run(task_id: str, by: str, starter: Optional[dict] = None, seat:
     boss = starter or await R.person((t.get("agent") or {}).get("as_id") or t.get("created_by_id"))
     R.check(boss, ai=who["ai"])
     await billing.guard_task(t)          # an overdue invoice: nothing starts for that customer until it's paid
+    import office_bill
+    bill = await office_bill.cleared(t)          # work for a customer waits for its quote or invoice
     await ready(who, t.get("created_by_id"))
     talk, old = [], (t.get("agent") or {}).get("reply_to")
     if old and (old := await C.db().agent_runs.find_one({"id": old, "staff_id": t.get("created_by_id")}, {"_id": 0, "messages": 0, "log": 0})):
@@ -359,7 +361,8 @@ async def start_run(task_id: str, by: str, starter: Optional[dict] = None, seat:
            "agent_id": who["id"] if (t.get("agent") or {}).get("agent_id") else None, "agent_name": who["name"], "ai": who["ai"], "model": who["model"],
            "staff_id": t.get("created_by_id"), "as_id": (boss or {}).get("id"), "hidden": bool((t.get("agent") or {}).get("hidden")), "prompt": (t.get("notes") or t["title"]) if (t.get("agent") or {}).get("agent_id") else None, "private": who["ai"] == "copilot", "private_to": t.get("created_by") if who["ai"] == "copilot" else None, "by": by, "created_at": C.iso(),
            "started_at": None, "ended_at": None, "steps": 0, "log": [], "messages": [], "pending": None, "summary": None,
-           "usage": {"input_tokens": 0, "output_tokens": 0}}
+           "usage": {"input_tokens": 0, "output_tokens": 0},
+           **({"customer_id": bill["customer_id"], "customer_name": bill["customer_name"], "bill_id": bill["id"]} if bill else {})}
     if seat:
         run["seat"] = True
         _seats[run["id"]] = asyncio.Event()
@@ -766,11 +769,14 @@ async def my_work(request: Request):
     q = {"staff_id": staff["id"], "by": staff.get("name", ""), "seen": {"$ne": True},
          "$or": [{"status": {"$in": list(ACTIVE)}}, {"created_at": {"$gte": C.iso(C.now() - timedelta(hours=24))}}]}
     rows = await C.db().agent_runs.find(q, {"_id": 0, "messages": 0}).sort("created_at", -1).to_list(5)
-    out = []
+    out, bills = [], {}
+    async for b in C.db().office_bills.find({"staff_id": staff["id"], "$or": [{"run_id": {"$in": [r["id"] for r in rows]}}, {"id": {"$in": [r["bill_id"] for r in rows if r.get("bill_id")]}}]}, {"_id": 0}):
+        bills[b.get("run_id") or b["id"]] = {k: b.get(k) for k in ("id", "status", "kind", "minutes", "customer_name", "doc")}
     for r in rows:
         last = next((e for e in reversed(r.get("log") or []) if e.get("kind") in ("tool_call", "tool_result", "text", "start")), {})
         x = {k: r.get(k) for k in ("id", "task_id", "task_title", "status", "agent_id", "agent_name", "ai", "created_at", "ended_at", "steps", "summary", "fix", "why", "prompt", "talk", "hidden")}
         x["usd"] = price(r)
+        x["worked"], x["bill"] = round(worked(r)), bills.get(r["id"]) or bills.get(r.get("bill_id"))
         x["doing"] = last.get("tool") if last.get("kind") == "tool_call" else None
         if r["status"] in ACTIVE:
             x["progress"] = {"worked": round(worked(r), 1), "usual": round(await usual(r), 1)}
@@ -822,6 +828,11 @@ async def loop():
             await tick()
         except Exception:  # noqa: BLE001
             logger.exception("agent schedule")
+        try:
+            import office_bill
+            await office_bill.tick()
+        except Exception:  # noqa: BLE001
+            logger.exception("office bills")
         await asyncio.sleep(30)
 
 

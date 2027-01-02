@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, SpeakerHifi, Stop, Users, Volume2, VolumeX, Walk } from '../lib/icons';
 import { softBtn } from '../components/bits';
 import Results from '../components/OfficeResults';
+import { BillDialog, Bills } from '../components/OfficeBill';
 import OfficeLook from '../components/OfficeLook';
 import SonosDialog, { useRadio } from '../components/OfficeSonos';
 import { RunsDialog, RunView } from './AgentPage';
@@ -64,6 +65,8 @@ export default function OfficePage() {
   const [team, setTeam] = useState(null);             // 'list' | 'new' | 'connect'
   const [history, setHistory] = useState(false);
   const [started, setStarted] = useState(0);          // more work given: shown above the prompt
+  const [bill, setBill] = useState(null);             // { id } or { run }: the price of work for a customer
+  const [billed, setBilled] = useState(0);
   const [use, setUse] = useState(false);              // what the API keys use
   const [waits, setWaits] = useState({ runs: 0, flows: 0 });      // what waits for an OK
   const [sky, setSky] = useState(null);               // { place, weather }; null: not known yet
@@ -78,6 +81,7 @@ export default function OfficePage() {
   at.current = sky?.place ? [sky.place.lat, sky.place.lon] : null;
   const { pathname } = useLocation();
   const flowPath = pathname.match(/^\/office\/flows(?:\/([\w-]{1,40}))?\/?$/);
+  const mayBill = !staff?.pages || staff.pages.includes('customers');
   const mayFlows = !staff?.pages || staff.pages.includes('flows');
   const mayWork = !staff?.pages || staff.pages.includes('agent');
   const isAdmin = ['owner', 'admin'].includes(staff?.role) || staff?.manager;
@@ -174,8 +178,10 @@ export default function OfficePage() {
     if (q.get('error')) { toast.error(`Microsoft: ${(q.get('error_description') || q.get('error')).split('\n')[0].slice(0, 200)}`); return; }
     api.post('/ai/copilot/finish', { code: q.get('code'), state: q.get('state') }).then(() => { toast.success('Copilot is connected to your account'); setTeam('list'); }).catch((e) => toast.error(errText(e)));
   }, []);
-  useEffect(() => { if ((open?.kind === 'agent' || work || team || history || use || speakers || pathname !== '/office') && document.fullscreenElement) document.exitFullscreen(); }, [open, work, team, history, use, speakers, pathname]);   // its window can't show over a full screen
+  useEffect(() => { if ((open?.kind === 'agent' || bill || work || team || history || use || speakers || pathname !== '/office') && document.fullscreenElement) document.exitFullscreen(); }, [open, bill, work, team, history, use, speakers, pathname]);   // its window can't show over a full screen
 
+  const onStarted = useCallback(() => { look(); setStarted((n) => n + 1); }, [look]);
+  const onBill = useCallback((id) => { setBill({ id }); setBilled((n) => n + 1); }, []);
   const closeDress = useCallback(() => setDress(''), []);
   const full = !!document.fullscreenElement;
   return (
@@ -193,8 +199,9 @@ export default function OfficePage() {
         {now.ready && dress && <OfficeLook who={dress} people={people} cast={cast} tell={tell} hear={dressed} top={edges.top} onWho={setDress} onClose={closeDress} onSaved={look} />}
         {now.ready && !dress && (
           <div className="absolute flex flex-col items-center gap-2 pointer-events-none" style={{ left: edges.left + 12, right: edges.right + 12, bottom: edges.bottom - PROMPT + 14 }}>
-            {mayWork && <Results refresh={started} manager={!!staff?.manager} onTalk={setTalk} onOpen={(id) => setOpen({ kind: 'agent', id })} onConnect={() => setTeam('connect')} onUse={() => setUse(true)} />}
-            {mayWork && <PromptBar talk={talk} refresh={`${!!work}${!!team}${use}`} onMore={(w) => setWork(w)} onAgents={setTeam} onUse={() => setUse(true)} onStarted={() => { look(); setStarted((n) => n + 1); }} />}
+            {mayWork && <Bills refresh={billed} onOpen={(id) => setBill({ id })} onStarted={onStarted} />}
+            {mayWork && <Results onBill={setBill} mayBill={mayBill} refresh={started} manager={!!staff?.manager} onTalk={setTalk} onOpen={(id) => setOpen({ kind: 'agent', id })} onConnect={() => setTeam('connect')} onUse={() => setUse(true)} />}
+            {mayWork && <PromptBar talk={talk} refresh={`${!!work}${!!team}${use}`} onMore={(w) => setWork(w)} onAgents={setTeam} onUse={() => setUse(true)} onStarted={onStarted} onBill={onBill} />}
             <nav className="relative pointer-events-auto h-[58px] px-1.5 rounded-full bg-white clara-soft shadow-[0_18px_50px_rgba(16,24,40,0.2)] flex items-center gap-1" aria-label="Office" data-testid="office-bar">
               {mayWork && <Tool icon={Users} label="Agents" onClick={() => setTeam('list')} />}
               {mayWork && <Tool icon={History} label="History" onClick={() => setHistory(true)} waits={waits.runs} />}
@@ -227,9 +234,10 @@ export default function OfficePage() {
         )}
         {sky && (!sky.place || moving) && <PlacePicker place={sky.place} onClose={() => setMoving(false)} onDone={(s) => { setSky(s); setMoving(false); }} />}
       </div>
-      <WorkDialog seat={now.ready} open={!!work} hide={work?.hide} agentId={work?.agent} text={work?.prompt} onClose={() => setWork(null)} onAgents={(s) => { setWork(null); setTeam(s); }} onStarted={() => { setWork(null); look(); setStarted((n) => n + 1); }} />
+      <WorkDialog onBill={(id) => { setWork(null); onBill(id); }} seat={now.ready} open={!!work} hide={work?.hide} agentId={work?.agent} text={work?.prompt} onClose={() => setWork(null)} onAgents={(s) => { setWork(null); setTeam(s); }} onStarted={() => { setWork(null); look(); setStarted((n) => n + 1); }} />
       {mayFlows && <FlowsDialog open={!!flowPath} id={flowPath?.[1]} />}
       <AgentsDialog open={!!team} start={team} onClose={() => setTeam(null)} onWork={(id) => { setTeam(null); setWork({ agent: id || null }); }} />
+      <BillDialog id={bill?.id} runId={bill?.run} onClose={() => { setBill(null); setBilled((n) => n + 1); }} onSent={onStarted} />
       <UseDialog open={use} onClose={() => setUse(false)} />
       <SonosDialog open={speakers} onClose={() => setSpeakers(false)} radio={radio} onChange={hearReal} />
       <RunsDialog open={history} onClose={() => setHistory(false)} onRun={(id) => { setHistory(false); setOpen({ kind: 'agent', id }); }} />

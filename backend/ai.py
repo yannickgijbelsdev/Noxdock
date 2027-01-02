@@ -302,6 +302,7 @@ class WorkIn(BaseModel):
     weekday: Optional[int] = Field(None, ge=0, le=6)
     private: bool = False         # colleagues see the prompt and the answer, unless you say it's private
     seat: bool = False            # given in the office: the agent sits down at its desk before it starts
+    customer_id: Optional[str] = Field(None, max_length=40)   # for a customer: it waits for a quote or an invoice (office_bill.py)
     reply_to: Optional[str] = Field(None, max_length=40)      # a run of yours: the same agent goes on with that conversation
 
 
@@ -318,29 +319,38 @@ async def give_work(body: WorkIn, request: Request):
         raise HTTPException(400, "Write what has to be done")
     old = None
     if body.reply_to:
-        old = await C.db().agent_runs.find_one({"id": body.reply_to, "staff_id": staff["id"]}, {"_id": 0, "id": 1, "agent_id": 1, "status": 1, "hidden": 1})
+        old = await C.db().agent_runs.find_one({"id": body.reply_to, "staff_id": staff["id"]}, {"_id": 0, "id": 1, "agent_id": 1, "status": 1, "hidden": 1, "customer_id": 1, "customer_name": 1, "bill_id": 1})
         if not old or old["status"] in A.ACTIVE:
             raise HTTPException(409, "You can answer when the agent is ready")
         body.agent_id, body.private = old.get("agent_id") or CHIEF, body.private or bool(old.get("hidden"))      # private stays private
     who = await get_agent(body.agent_id)
     R.check(staff, ai=who["ai"], plan=body.when != "once")
+    import office_bill
+    who_for = await office_bill.customer(staff, body.customer_id) if body.customer_id and not old else None
+    if who_for and body.when != "once":
+        raise HTTPException(400, "Work for a customer gets its own price each time. Choose Once")
     now = body.when == "once" or (body.when == "pinned" and body.start)
     if now:
         await A.ready(who, staff["id"])            # before the task exists: nothing is left behind when it can't start
     first = prompt.split("\n")[0].strip()
     ag = {"enabled": True, "agent_id": who["id"], "connector_ids": [], "schedule": "none" if body.when == "once" else body.when, "time": body.time,
-          "weekday": body.weekday, "set_by": staff["name"], "as_id": staff["id"], "set_at": C.iso(), "hidden": body.private, **({"reply_to": old["id"]} if old else {})}
+          "weekday": body.weekday, "set_by": staff["name"], "as_id": staff["id"], "set_at": C.iso(), "hidden": body.private, **({"reply_to": old["id"], **{k: old[k] for k in ("customer_id", "customer_name", "bill_id") if old.get(k)}} if old else {}),
+          **({"customer_id": who_for["id"], "customer_name": who_for["name"]} if who_for else {})}
     ag["next_run_at"] = A.next_run(ag, None)
     task = {"id": C.new_id(), "title": first if len(first) <= 80 else first[:79] + "…", "notes": prompt if prompt != first or len(first) > 80 else "", "status": "todo",
             "assignee_id": staff["id"], "assignee_name": staff["name"], "category_id": None, "category_name": None, "category_color": None, "due_at": None,
             "ticket_id": None, "ticket_number": None, "ticket_subject": None, "created_by_id": staff["id"], "created_by": staff["name"],
             "created_at": C.iso(), "updated_at": C.iso(), "agent": ag}
+    bill = None
+    if who_for:
+        bill = await office_bill.make(staff, agent=who, title=task["title"], prompt=prompt, c=who_for, task_id=task["id"])
+        ag["bill_id"] = bill["id"]
     await C.db().tasks.insert_one(dict(task))
     await C.audit(staff, "ai.work", "Private work" if body.private else task["title"], agent=who["name"], when=body.when)
-    run = await A.start_run(task["id"], staff["name"], staff, seat=body.seat) if now else None
+    run = await A.start_run(task["id"], staff["name"], staff, seat=body.seat) if now and not bill else None
     if old:
         await C.db().agent_runs.update_one({"id": old["id"]}, {"$set": {"seen": True}})      # it's in the conversation of the new one
-    return {"task_id": task["id"], "run_id": run["id"] if run else None}
+    return {"task_id": task["id"], "run_id": run["id"] if run else None, "bill_id": bill and bill["id"]}
 
 
 @router.delete("/work/{task_id}")
