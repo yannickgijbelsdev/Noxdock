@@ -46,7 +46,7 @@ const VIEWS_META = [
   ['lab', 'Lab', 'The electronics lab'],
   ['outside', 'Outside', 'Street and terrace'],
   ['ground', 'Ground floor', 'Café downstairs'],
-  ['robots', 'Robots', 'Robot dock and fleet screen'],
+  ['robots', 'Robots', 'Robot dock and weather screen'],
   ['cctv', 'CCTV', 'All cameras'],
 ];
 

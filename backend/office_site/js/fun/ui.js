@@ -1,3 +1,4 @@
+import { weatherLine } from '../weather.js';
 // The off-duty part of the page: the Off duty card with its settings, your own games, the photo, and a camera that follows the fun.
 import { TUNES } from './sound.js';
 import { Radio } from './radio.js';
@@ -283,7 +284,7 @@ export class FunUI {
   }
   // ---- things in the room
   label(id) {
-    return { tennis: 'Table tennis', arcade: 'Bean Drop', music: 'Record player', robot: 'Tray robot', coffee: 'Coffee robot', fleet: 'Fleet screen', bench: 'Electronics bench', hood: 'Fume hood', probe: 'Test table' }[id];
+    return { tennis: 'Table tennis', arcade: 'Bean Drop', music: 'Record player', robot: 'Tray robot', coffee: 'Coffee robot', fleet: 'Weather', bench: 'Electronics bench', hood: 'Fume hood', probe: 'Test table' }[id];
   }
   thing(id, x, y) {
     const e = $('thing');
@@ -317,7 +318,10 @@ export class FunUI {
           ['Follow', () => this.page.followRobot()],
           [this.set.coffee ? 'Stop service' : 'Start service', () => this.setCoffee(!this.set.coffee)],
         ],
-        fleet: [['Look closer', () => this.page.view('fleet')]],
+        fleet: [
+          ['Look closer', () => this.page.view('fleet')],
+          [window.noxdock?.town().name ? 'Change location' : 'Choose your location', () => window.noxdock?.place()],
+        ],
         bench: [['Look closer', () => this.page.view('bench')]],
         hood: [['Look closer', () => this.page.view('hood')]],
         probe: [['Look closer', () => this.page.view('probe')]],
@@ -372,7 +376,7 @@ export class FunUI {
         .filter(Boolean)
         .join(' ');
     }
-    if (id === 'fleet') return 'Where both robots are and what they do. Simulated, no real robot is connected.';
+    if (id === 'fleet') return weatherLine();
     if (id === 'bench') return this.sim.gear.using ? `${this.sim.gear.using.name} is soldering.` : 'Oscilloscope, signal generator, power supply, spectrum analyser, microscope, soldering and hot air. Nobody is using it.';
     if (id === 'hood') return 'For cleaning boards and other work with fumes. Its pipe leads the air outside.';
     if (id === 'probe') return 'Logic analyser, signal generator and a robot joint under test.';

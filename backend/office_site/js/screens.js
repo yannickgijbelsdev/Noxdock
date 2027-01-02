@@ -681,8 +681,7 @@ function real(c, t, k, a, second, own, th = 'hq') {
 }
 
 // radius, x, height (z is the wall); and radius, x, height, z, height of the ceiling
-const WALL_CLOCK = [0.62, 9.9, 2.72],
-  HANG_CLOCK = [0.46, 10.9, 2.62, -6.35, 3.6];
+const WALL_CLOCK = [0.62, 9.9, 2.72];
 export class Screens {
   constructor(room, scene) {
     this.t = 0;
@@ -848,7 +847,7 @@ export class Screens {
       print(m, t, 0.6);
       this.prints.push({ c: q.getContext('2d'), t, own: null });
     });
-    // Noxdock: a big clock on the back wall, and one under the ceiling that shows the time to both sides
+    // Noxdock: a big clock on the back wall
     this.hands = [];
     const face = (() => {
         const q = document.createElement('canvas'),
@@ -904,15 +903,6 @@ export class Screens {
         this.lit.push([g, ac]);
       };
     clock(WALL_CLOCK[0], WALL_CLOCK[1], WALL_CLOCK[2], -10.93, 0);
-    const [hr, hx, hy, hz, ceil] = HANG_CLOCK,
-      drum = new THREE.Mesh(new THREE.CylinderGeometry(hr, hr, 0.13, 72).rotateZ(Math.PI / 2), dark),
-      rod = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, ceil - hy - hr, 12).translate(0, (ceil + hy + hr) / 2, 0), dark);
-    drum.position.set(hx, hy, hz);
-    rod.position.set(hx, 0, hz);
-    drum.castShadow = true;
-    scene.add(drum, rod);
-    clock(hr, hx + 0.07, hy, hz, Math.PI / 2);
-    clock(hr, hx - 0.07, hy, hz, -Math.PI / 2);
   }
   light(pr) {
     for (const [o, ac] of this.lit) pr.sample(o.position.x + (o.position.x < 9 ? 0.3 : -0.3), o.position.y, o.position.z, ac);

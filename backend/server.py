@@ -27,6 +27,8 @@ from mail import router as mail_router, start_loop as start_mail_loop
 from work import router as work_router
 from avatars import router as avatars_router
 import agent as agent_mod
+import programs as programs_mod
+import rights as rights_mod
 import ai as ai_mod
 import copilot as copilot_mod
 from vault import router as vault_router
@@ -82,7 +84,7 @@ async def gate(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origin_regex=WIDGET_ORIGINS, allow_credentials=False,
                    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
-for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, ai_mod.router, usage_mod.router, copilot_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, accounts_mod.router, contacts_mod.router, detect_mod.router, orders_mod.router, templates_mod.router, xink_mod.router, flows_mod.router, clock_mod.router, printing_mod.router, office_mod.router, places_mod.router, tickets_router, integrations_router, widget_router, extras_router):
+for r in (auth_router, staff_router, sync_router, mail_router, work_router, avatars_router, agent_mod.router, programs_mod.router, rights_mod.router, ai_mod.router, usage_mod.router, copilot_mod.router, vault_router, odoo_mod.router, quotes_mod.router, conv_mod.router, accounts_mod.router, contacts_mod.router, detect_mod.router, orders_mod.router, templates_mod.router, xink_mod.router, flows_mod.router, clock_mod.router, printing_mod.router, office_mod.router, places_mod.router, tickets_router, integrations_router, widget_router, extras_router):
     app.include_router(r)
 app.mount("/api/office/app", office_mod.site)
 

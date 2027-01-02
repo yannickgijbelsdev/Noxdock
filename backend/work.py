@@ -228,6 +228,8 @@ async def update_task(task_id: str, body: TaskPatch, request: Request):
         v = getattr(body, k)
         if v is not None:
             upd[k] = v.strip() or None if k == "due_at" else v.strip()
+    if task.get("agent") and any(k in upd and upd[k] != task.get(k) for k in ("title", "notes")):
+        upd["agent.as_id"] = staff["id"]      # other words: from now on the agent does it with the account of who wrote them
     if body.status is not None:
         if body.status not in TASK_STATUSES:
             raise HTTPException(400, "Unknown status")

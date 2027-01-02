@@ -2,7 +2,7 @@
 // Like everything in fun/things.js they take their light from the probes, so nothing has to be baked again.
 import * as THREE from 'three';
 import { patch, cube6 } from '../core.js';
-import { drawFleet } from './fleet.js';
+import { drawWeather } from '../weather.js';
 import { Lab, BENCH, TABLE } from './lab.js';
 const V = THREE.Vector3;
 /** Where they stand, in floor-plan metres. nav.js has the same places as furniture to walk around. */
@@ -70,10 +70,10 @@ export class Gear {
       this.updatePlates(sim);
     }
     const seen = (x, y, z, r) => cam.position.distanceTo(P.set(x, y, z)) < r && P.project(cam).z < 1 && Math.abs(P.x) < 1.4 && Math.abs(P.y) < 1.5;
-    if ((this.mapT = (this.mapT || 0) - dt) < 0 && this.source) {
+    if ((this.mapT = (this.mapT || 0) - dt) < 0) {
       const near = seen(FLEET.x, 1.45, -FLEET.y, 9);
-      this.mapT = near ? 0.2 : 1.5;
-      drawFleet(this.map.c, this.source);
+      this.mapT = near ? 1 : 5;
+      drawWeather(this.map.c);
       this.map.t.needsUpdate = true;
     }
     if ((this.labT = (this.labT || 0) - dt) < 0 && (seen(BENCH.x, 1.3, -BENCH.y, 8) || seen(TABLE.x, 1.1, -TABLE.y, 8))) {
@@ -89,7 +89,7 @@ export class Gear {
       this.drawWorldClocks();
     }
   }
-  // ---- the big screen with the robots on it
+  // ---- the big screen with the weather of your own town (Noxdock)
   fleet() {
     const T = this.T,
       g = T.group(FLEET.x, -FLEET.y, 1.2),

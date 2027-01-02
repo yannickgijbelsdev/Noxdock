@@ -15,6 +15,13 @@ WITH_TOOLS = [
     ("Did the backups work?", "Check the backups in VDC and list what failed or is too old.", ("get_backup_status",)),
     ("Certificates that expire", "Which SSL certificates in VDC expire within 30 days?", ("list_ssl_certificates",)),
     ("Why did it go wrong?", "Read the last deployment log of [application] and explain in plain words what went wrong.", ("get_deployment_logs",)),
+    ("How did the newsletter do?", "Look up the last newsletter of [workspace] in Clara Campaigns and tell me how many people opened it and what they clicked.", ("list_workspaces", "list_campaigns", "get_campaign_stats")),
+    ("Write a newsletter", "Write a newsletter for [workspace] about [subject] and save it as a draft in Clara Campaigns.", ("list_workspaces", "create_draft")),
+    ("Plan a newsletter", "Send the draft [name] of [workspace] on [date and time], and tell me first how many people it reaches.", ("list_campaigns", "get_audience", "schedule_campaign")),
+    ("What is on air?", "Tell me which shows and broadcasts are running in Clara Frames now, and which ones have a problem.", ("list_shows", "list_broadcasts")),
+    ("Messages from listeners", "Read the newest messages in Clara Frames for [project] and choose the five nicest ones for on screen.", ("list_projects", "list_messages")),
+    ("Put a message on screen", "Find the message of [name] in Clara Frames and show it on screen.", ("list_messages", "show_message")),
+    ("Rehearse a show", "Start a rehearsal of the show [name] in Clara Frames and tell me what happens.", ("list_shows", "start_show", "get_show")),
     ("Put a new version online", "Deploy [application] and show me the last lines of its log.", ("deploy_application", "get_deployment_logs")),
 ]
 WRITING = [
@@ -52,4 +59,4 @@ def for_agent(a: dict, connectors: list) -> dict:
 
 
 async def connectors() -> list:
-    return await C.db().connectors.find({"enabled": True}, {"_id": 0, "id": 1, "name": 1, "tools.name": 1, "tools.policy": 1}).sort("name", 1).to_list(50)
+    return await C.db().connectors.find({"enabled": True}, {"_id": 0, "id": 1, "name": 1, "program": 1, "tools.name": 1, "tools.policy": 1}).sort("name", 1).to_list(50)

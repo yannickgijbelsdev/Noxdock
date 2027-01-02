@@ -26,15 +26,14 @@ import ai as AI
 import usage as U
 import core as C
 import mcp_client as M
+import rights as R
 
 router = APIRouter(prefix="/api", tags=["agent"])
 logger = logging.getLogger("noxdock.agent")
 API_URL = C.env("ANTHROPIC_API_URL", "https://api.anthropic.com/v1/messages")
 DEFAULT_MODEL = "claude-sonnet-5-5"
 POLICIES = ("off", "ask", "auto")
-# Runs without asking only when the name STARTS with a reading verb. Endings like _status or _list say nothing:
-# set_status and delete_list end that way too.
-READ_ONLY = re.compile(r"^(get|list|search|read|find|fetch|show|describe|count|view|query)[_\-]", re.I)
+READ_ONLY = R.READ_ONLY        # only these run without asking
 _OLD_READ_ONLY = re.compile(r"^(get|list|search|read|find|fetch|show|check|status|describe|count|view|query)[_\-]|_(status|info|list)$", re.I)
 ACTIVE = ("queued", "running", "waiting_approval")
 _running: Dict[str, asyncio.Task] = {}
@@ -116,7 +115,7 @@ def _check_url(url: str) -> str:
 
 
 def _public_connector(c: dict) -> dict:
-    return {k: c.get(k) for k in ("id", "name", "slug", "url", "enabled", "tools", "refreshed_at", "error", "created_at")} | {"has_token": bool(c.get("token"))}
+    return {k: c.get(k) for k in ("id", "name", "slug", "url", "program", "enabled", "tools", "refreshed_at", "error", "created_at")} | {"has_token": bool(c.get("token"))}
 
 
 @router.get("/connectors")
@@ -136,15 +135,18 @@ async def add_connector(body: ConnectorIn, request: Request):
          "token": C.encrypt(body.token.strip()) if body.token else None, "tools": [], "created_at": C.iso()}
     await C.db().connectors.insert_one(dict(c))
     await C.audit(admin, "connector.added", c["name"], url=c["url"])
-    await refresh_tools(c["id"])
+    await refresh_tools(c["id"], admin)
     return _public_connector(await C.db().connectors.find_one({"id": c["id"]}, {"_id": 0}))
 
 
 @router.put("/connectors/{cid}")
 async def update_connector(cid: str, body: ConnectorIn, request: Request):
     admin = await C.require_manager(request)
-    if not await C.db().connectors.find_one({"id": cid}):
+    c = await C.db().connectors.find_one({"id": cid})
+    if not c:
         raise HTTPException(404, "Not found")
+    if c.get("program") and (body.token or body.url.strip() != c["url"]):
+        raise HTTPException(400, "This one is linked by Noxdock itself: it has no address or token to change")
     upd = {"name": body.name.strip(), "url": _check_url(body.url), "enabled": body.enabled}
     if body.token:
         upd["token"] = C.encrypt(body.token.strip())
@@ -153,20 +155,30 @@ async def update_connector(cid: str, body: ConnectorIn, request: Request):
     return _public_connector(await C.db().connectors.find_one({"id": cid}, {"_id": 0}))
 
 
-async def _session(c: dict) -> M.Session:
-    s = M.Session(c["url"], C.decrypt(c["token"]) if c.get("token") else "")
+async def _session(c: dict, staff: Optional[dict] = None) -> M.Session:
+    """staff: who the agent works for. Koodh's own programs are used with their account; other connectors have one token for everyone."""
+    if c.get("program"):
+        import programs
+        s = await programs.session(c["program"], staff)
+    else:
+        s = M.Session(c["url"], C.decrypt(c["token"]) if c.get("token") else "")
     await s.open()
     return s
 
 
-async def refresh_tools(cid: str) -> dict:
+async def refresh_tools(cid: str, staff: dict) -> dict:
     c = await C.db().connectors.find_one({"id": cid}, {"_id": 0})
-    old = {t["name"]: t for t in c.get("tools") or []}
     try:
-        tools = await (await _session(c)).tools()
+        tools = await (await _session(c, staff)).tools()
     except Exception as e:  # noqa: BLE001
         await C.db().connectors.update_one({"id": cid}, {"$set": {"error": str(e)[:300], "refreshed_at": C.iso()}})
         return {"error": str(e)[:300]}
+    return await keep_tools(cid, tools)
+
+
+async def keep_tools(cid: str, tools: list) -> dict:
+    """The choices per tool stay; a new one asks first, unless it only looks something up."""
+    old = {t["name"]: t for t in (await C.db().connectors.find_one({"id": cid}, {"_id": 0, "tools": 1}) or {}).get("tools") or []}
     out = []
     for t in tools[:200]:
         name = str(t.get("name", ""))[:64]
@@ -181,10 +193,10 @@ async def refresh_tools(cid: str) -> dict:
 
 @router.post("/connectors/{cid}/refresh")
 async def refresh(cid: str, request: Request):
-    await C.require_manager(request)
+    boss = await C.require_manager(request)
     if not await C.db().connectors.find_one({"id": cid}):
         raise HTTPException(404, "Not found")
-    return await refresh_tools(cid)
+    return await refresh_tools(cid, boss)
 
 
 class PolicyIn(BaseModel):
@@ -242,11 +254,12 @@ async def set_task_agent(task_id: str, body: TaskAgentIn, request: Request):
     await AI.owner_only(t, staff["id"])
     if body.schedule not in ("none", "due", "pinned", "daily", "weekly"):
         raise HTTPException(400, "Unknown schedule")
+    R.check(staff, plan=body.enabled and body.schedule != "none")
     known = {c["id"] for c in await C.db().connectors.find({}, {"_id": 0, "id": 1}).to_list(50)}
     if any(cid not in known for cid in body.connector_ids):
         raise HTTPException(400, "Unknown connector")
     agent = {"enabled": body.enabled, "connector_ids": body.connector_ids, "schedule": body.schedule, "time": body.time, "weekday": body.weekday,
-             "set_by": staff["name"], "set_at": C.iso(), **({"agent_id": t["agent"]["agent_id"], "hidden": bool(t["agent"].get("hidden"))} if (t.get("agent") or {}).get("agent_id") else {})}
+             "set_by": staff["name"], "as_id": staff["id"], "set_at": C.iso(), **({"agent_id": t["agent"]["agent_id"], "hidden": bool(t["agent"].get("hidden"))} if (t.get("agent") or {}).get("agent_id") else {})}
     agent["next_run_at"] = next_run(agent, t.get("due_at")) if body.enabled else None
     await C.db().tasks.update_one({"id": task_id}, {"$set": {"agent": agent, "updated_at": C.iso()}})
     await C.audit(staff, "task.agent", "Private work" if agent.get("hidden") else t["title"], **{k: v for k, v in agent.items() if k != "set_at"})
@@ -260,7 +273,7 @@ async def run_task_now(task_id: str, request: Request):
     if AI.hidden(t, staff["id"]):
         raise HTTPException(404, "Task not found")
     await AI.owner_only(t, staff["id"])
-    return await start_run(task_id, staff.get("name", ""))
+    return await start_run(task_id, staff.get("name", ""), staff)
 
 
 # ── runs ──────────────────────────────────────────────────────────────────
@@ -273,17 +286,21 @@ async def ready(who: dict, staff_id: Optional[str] = None):
         raise HTTPException(409, why)
 
 
-async def start_run(task_id: str, by: str) -> dict:
+async def start_run(task_id: str, by: str, starter: Optional[dict] = None) -> dict:
+    """The agent works for who starts it. By itself: for who wrote or planned the work last, so nobody can let it do
+    something with the account of somebody else."""
     t = await C.db().tasks.find_one({"id": task_id}, {"_id": 0})
     if not t:
         raise HTTPException(404, "Task not found")
     if await C.db().agent_runs.find_one({"task_id": task_id, "status": {"$in": list(ACTIVE)}}):
         raise HTTPException(409, "This task is already running")
     who = await AI.get_agent((t.get("agent") or {}).get("agent_id"))
+    boss = starter or await R.person((t.get("agent") or {}).get("as_id") or t.get("created_by_id"))
+    R.check(boss, ai=who["ai"])
     await ready(who, t.get("created_by_id"))
     run = {"id": C.new_id(), "task_id": task_id, "task_title": t["title"], "status": "queued",
            "agent_id": who["id"] if (t.get("agent") or {}).get("agent_id") else None, "agent_name": who["name"], "ai": who["ai"], "model": who["model"],
-           "staff_id": t.get("created_by_id"), "hidden": bool((t.get("agent") or {}).get("hidden")), "prompt": (t.get("notes") or t["title"]) if (t.get("agent") or {}).get("agent_id") else None, "private": who["ai"] == "copilot", "private_to": t.get("created_by") if who["ai"] == "copilot" else None, "by": by, "created_at": C.iso(),
+           "staff_id": t.get("created_by_id"), "as_id": (boss or {}).get("id"), "hidden": bool((t.get("agent") or {}).get("hidden")), "prompt": (t.get("notes") or t["title"]) if (t.get("agent") or {}).get("agent_id") else None, "private": who["ai"] == "copilot", "private_to": t.get("created_by") if who["ai"] == "copilot" else None, "by": by, "created_at": C.iso(),
            "started_at": None, "ended_at": None, "steps": 0, "log": [], "messages": [], "pending": None, "summary": None,
            "usage": {"input_tokens": 0, "output_tokens": 0}}
     await C.db().agent_runs.insert_one(dict(run))
@@ -374,21 +391,28 @@ async def _finish(run_id: str, status: str, summary: str, fix: Optional[str] = N
                                                 **({"text": answer[:200]} if run.get("staff_id") == t["assignee_id"] else {})})
 
 
-async def _toolset(task: dict, who: dict) -> tuple:
-    """The tools for this task: only connectors chosen for the task or its agent (or all), only tools not switched off."""
+async def _toolset(task: dict, who: dict, boss: Optional[dict]) -> tuple:
+    """The tools for this task: only connectors chosen for the task or its agent (or all), only tools not switched off, and only what
+    the person it works for may do. Also the names of linked programs where that person has no account."""
     ids = (task.get("agent") or {}).get("connector_ids") or who.get("connector_ids") or []
     q = {"enabled": True, **({"id": {"$in": ids}} if ids else {})}
-    tools, index = [], {}
+    tools, index, without, r = [], {}, [], R.of(boss)
     for c in await C.db().connectors.find(q, {"_id": 0}).to_list(20):
+        if c.get("program") and R.has(r, "programs", c["id"]):
+            import programs
+            if not programs.account(boss, c["program"]):
+                without.append(c["name"])
+                continue
         for t in c.get("tools") or []:
-            if t.get("policy") not in ("ask", "auto"):
+            policy = R.policy(r, c["id"], t["name"], t.get("policy"))
+            if policy == "off":
                 continue
             name = f"{c['slug']}__{t['name']}"[:64]
             name = re.sub(r"[^a-zA-Z0-9_-]", "_", name)
-            index[name] = {"connector_id": c["id"], "connector": c["name"], "tool": t["name"], "policy": t["policy"]}
+            index[name] = {"connector_id": c["id"], "connector": c["name"], "tool": t["name"], "policy": policy}
             tools.append({"name": name, "description": f"[{c['name']}] {t.get('description', '')}"[:1000],
                           "input_schema": t.get("input_schema") or {"type": "object"}})
-    return tools, index
+    return tools, index, without
 
 
 async def claude(s: dict, system: str, tools: list, messages: list) -> dict:
@@ -412,10 +436,15 @@ async def claude(s: dict, system: str, tools: list, messages: list) -> dict:
 
 async def _exec(run_id: str, call: dict, meta: dict) -> dict:
     c = await C.db().connectors.find_one({"id": meta["connector_id"]}, {"_id": 0})
+    boss = await R.person((await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "as_id": 1}) or {}).get("as_id"))
     try:
         if not c or not c.get("enabled"):
             raise M.MCPError("Connector is switched off")
-        res = await (await _session(c)).call(meta["tool"], call.get("input") or {})
+        # once more: it may have been switched off while it waited for an OK
+        chosen = next((t.get("policy") for t in c.get("tools") or [] if t["name"] == meta["tool"]), "off")
+        if R.policy(R.of(boss), c["id"], meta["tool"], chosen) == "off":
+            raise M.MCPError("This is no longer allowed")
+        res = await (await _session(c, boss)).call(meta["tool"], call.get("input") or {})
         text, err = M.result_text(res), bool(res.get("isError"))
     except Exception as e:  # noqa: BLE001
         text, err = f"Error: {str(e)[:300]}", True
@@ -443,7 +472,9 @@ async def advance(run_id: str, decision: Optional[dict] = None):
     if use["ai"] == "copilot":
         system, tools, index = who["instructions"], [], {}
     else:
-        tools, index = await _toolset(task, who)
+        tools, index, without = await _toolset(task, who, await R.person(run.get("as_id")))
+        if without:
+            system += f"\n\nThe colleague you work for has no account in {', '.join(without)}, so you can't use that. Say so if the task needs it; an admin can link their account in Noxdock under Koodh Support staff → Accounts."
     messages = run.get("messages") or []
     if not messages:
         ticket = ""
@@ -517,12 +548,15 @@ async def _process_calls(run_id: str, calls: list, metas: list, results: list) -
         elif meta["policy"] == "ask":
             await C.db().agent_runs.update_one({"id": run_id}, {"$set": {"status": "waiting_approval", "pending": {
                 "calls": calls[i:], "metas": metas[i:], "results": results, "asked_at": C.iso()}}})
-            run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "task_id": 1, "task_title": 1})
+            run = await C.db().agent_runs.find_one({"id": run_id}, {"_id": 0, "task_id": 1, "task_title": 1, "as_id": 1})
             task = await C.db().tasks.find_one({"id": run["task_id"]}, {"_id": 0, "assignee_id": 1})
             from realtime import hub
             msg = {"t": "agent.approval", "run_id": run_id, "task": run["task_title"], "tool": f"{meta['connector']} · {meta['tool']}"}
-            if task and task.get("assignee_id"):
-                await hub.to_staff(task["assignee_id"], msg)
+            tell = {task["assignee_id"]} if task and task.get("assignee_id") else set()
+            if R.of(await R.person(run.get("as_id")))["changes"] == "admin":
+                tell |= {x["id"] for x in await C.db().staff.find({"role": {"$in": ["owner", "admin"]}, "disabled": {"$ne": True}}, {"_id": 0, "id": 1}).to_list(50)}
+            for sid in tell:
+                await hub.to_staff(sid, msg)
             return False
         else:
             results.append({"type": "tool_result", "tool_use_id": call["id"], "is_error": True, "content": "This tool is not allowed."})
@@ -543,6 +577,8 @@ async def decide(run_id: str, body: DecisionIn, request: Request):
     task = await C.db().tasks.find_one({"id": run["task_id"]}, {"_id": 0, "assignee_id": 1})
     if staff["id"] != (task or {}).get("assignee_id") and staff.get("role") not in ("owner", "admin") and not C.is_manager(staff):
         raise HTTPException(403, "Only the person responsible for the task, or an admin, decides")
+    if body.approve:
+        R.check_decision(staff, await R.person(run.get("as_id")))
     # one decision per question, even when two people click at the same time
     r = await C.db().agent_runs.update_one({"id": run_id, "status": "waiting_approval", "pending.decided": {"$ne": True}},
                                            {"$set": {"pending.decided": True}})

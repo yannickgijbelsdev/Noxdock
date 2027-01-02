@@ -123,7 +123,7 @@ export function ConnectorsCard() {
         <div key={c.id} className="rounded-2xl bg-zinc-50 vdc-soft-panel p-3.5 mb-3">
           <div className="flex items-center gap-2 flex-wrap">
             <p className="text-[14px] font-semibold text-zinc-900">{c.name}</p>
-            <span className="text-[12px] text-zinc-400 truncate">{c.url}</span>
+            <span className="text-[12px] text-zinc-400 truncate">{c.program ? 'with the account of who the agent works for' : c.url}</span>
             {!c.enabled && <Pill>off</Pill>}{c.error && <Pill tone="red">{c.error}</Pill>}
             <span className="flex-1" />
             <span className="text-[11.5px] text-zinc-400">{c.tools?.length || 0} tools · {c.refreshed_at ? `checked ${ago(c.refreshed_at)}` : 'not checked'}</span>
@@ -156,9 +156,9 @@ export function ConnectorsCard() {
           {edit && (
             <form onSubmit={save} className="space-y-3 mt-2">
               <input className={field} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="Name, e.g. Clara" required minLength={2} />
-              <input className={field} value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} placeholder="https://clr.koodh.com/api/mcp" required />
+              {!edit.program && <><input className={field} value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} placeholder="https://clr.koodh.com/api/mcp" required />
               <input className={field} type="password" autoComplete="new-password" value={edit.token} onChange={(e) => setEdit({ ...edit, token: e.target.value })}
-                placeholder={edit.has_token ? '•••••••• keep the current token' : 'Token (stored encrypted)'} />
+                placeholder={edit.has_token ? '•••••••• keep the current token' : 'Token (stored encrypted)'} /></>}
               <label className="flex items-center justify-between text-[13px] text-zinc-700 px-1">In use<Switch checked={edit.enabled} onCheckedChange={(v) => setEdit({ ...edit, enabled: v })} /></label>
               <div className="flex justify-end gap-2"><button type="button" className={softBtn} onClick={() => setEdit(null)}>Cancel</button>
                 <button type="submit" className={primary} disabled={busy === 'save'}><Check className="w-4 h-4" />Save</button></div>

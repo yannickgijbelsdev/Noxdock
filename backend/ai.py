@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 import copilot as P
 import core as C
+import rights as R
 import tips as T
 import usage as U
 
@@ -161,15 +162,18 @@ PINNED = {"agent.agent_id": {"$exists": True}, "agent.enabled": True, "agent.sch
 async def overview(request: Request):
     from agent import agent_settings
     staff = await C.require_page(request, "agent")
-    s, d, links = await agent_settings(), C.db(), await T.connectors()
+    import programs
+    s, d, r = await agent_settings(), C.db(), R.of(staff)
+    links = [{**c, "tools": [{**t, "policy": R.policy(r, c["id"], t["name"], t.get("policy"))} for t in c.get("tools") or []]} for c in await T.connectors()
+             if R.has(r, "programs", c["id"]) and (not c.get("program") or programs.account(staff, c["program"]))]
     chief = {**await get_agent(CHIEF, s), "name": first_name(staff), "chief": True, "can_change": C.is_manager(staff)}
-    own = [{**a, "can_change": _may_change(staff, a)} for a in await d.agents.find({}, {"_id": 0}).sort("created_at", 1).to_list(MAX_AGENTS)]
+    own = [{**a, "can_change": r["make"] and _may_change(staff, a)} for a in await d.agents.find({}, {"_id": 0}).sort("created_at", 1).to_list(MAX_AGENTS)]
     pins = await d.tasks.find(PINNED, {"_id": 0, "id": 1, "title": 1, "notes": 1, "status": 1, "agent": 1, "agent_last": 1, "created_by": 1, "created_by_id": 1}).sort("created_at", 1).to_list(200)
     busy = {r["task_id"]: r["id"] for r in await d.agent_runs.find({"status": {"$in": ["queued", "running", "waiting_approval"]}}, {"_id": 0, "id": 1, "task_id": 1}).to_list(200)}
     ms = await P.state(staff["id"])
-    return {"on": s["enabled"], "manager": C.is_manager(staff), "use": await U.short(),
-            "agents": [{**a, "can": T.for_agent(a, links)} for a in (chief, *own)],
-            "ais": [{"id": k, "name": a["name"], "maker": a["maker"], "hint": a.get("hint"), "url": a.get("url"), "personal": k not in KEYED,
+    return {"on": s["enabled"], "manager": C.is_manager(staff), "rights": r, "programs": await programs.state(staff), "use": await U.short(),
+            "agents": [{**a, "can": T.for_agent(a, links), "allowed": r["use"] and R.has(r, "ais", a["ai"])} for a in (chief, *own)],
+            "ais": [{"id": k, "allowed": R.has(r, "ais", k), "name": a["name"], "maker": a["maker"], "hint": a.get("hint"), "url": a.get("url"), "personal": k not in KEYED,
                      "connected": bool(key_of(s, k)) if k in KEYED else bool(ms["account"]), **({"ready": ms["ready"], "account": ms["account"]} if k not in KEYED else {}),
                      "models": [{"id": m, "name": n} for m, n in a["models"]]} for k, a in AIS.items()],
             "connectors": [{"id": c["id"], "name": c["name"]} for c in links],
@@ -227,7 +231,10 @@ async def _connectors(ids: List[str]):
         raise HTTPException(400, "Unknown connector")
 
 
-async def _checked(body: AgentIn) -> dict:
+async def _checked(body: AgentIn, staff: dict) -> dict:
+    R.check(staff, ai=body.ai, make=True)
+    if any(not R.has(R.of(staff), "programs", i) for i in body.connector_ids):
+        raise HTTPException(403, "You may not use this program with agents. The Manager can change that")
     if body.ai not in AIS or not AIS[body.ai]["model"].match(body.model):
         raise HTTPException(400, "Unknown AI or model")
     await _connectors(body.connector_ids)
@@ -237,7 +244,7 @@ async def _checked(body: AgentIn) -> dict:
 @router.post("/agents")
 async def add_agent(body: AgentIn, request: Request):
     staff = await C.require_page(request, "agent")
-    new = await _checked(body)
+    new = await _checked(body, staff)
     if await C.db().agents.count_documents({}) >= MAX_AGENTS:
         raise HTTPException(409, f"The office has room for {MAX_AGENTS} agents of your own")
     a = {"id": C.new_id(), **new, "created_by_id": staff["id"], "created_by": staff["name"], "created_at": C.iso()}
@@ -249,7 +256,7 @@ async def add_agent(body: AgentIn, request: Request):
 @router.put("/agents/{aid}")
 async def change_agent(aid: str, body: AgentIn, request: Request):
     staff = await C.require_page(request, "agent")
-    new = await _checked(body)
+    new = await _checked(body, staff)
     if aid == CHIEF:          # its name is yours; its AI and model are settings of the whole team
         await C.require_manager(request)
         if new["ai"] not in KEYED:
@@ -271,6 +278,7 @@ async def remove_agent(aid: str, request: Request):
     if aid == CHIEF:
         raise HTTPException(400, "The Noxdock agent stays")
     a = await get_agent(aid)
+    R.check(staff, make=True)
     if not _may_change(staff, a):
         raise HTTPException(403, "Only who made this agent, or an admin, can remove it")
     if await C.db().agent_runs.find_one({"agent_id": aid, "status": {"$in": list(ACTIVE)}}):
@@ -304,12 +312,13 @@ async def give_work(body: WorkIn, request: Request):
     if len(prompt) < 2:
         raise HTTPException(400, "Write what has to be done")
     who = await get_agent(body.agent_id)
+    R.check(staff, ai=who["ai"], plan=body.when != "once")
     now = body.when == "once" or (body.when == "pinned" and body.start)
     if now:
         await A.ready(who, staff["id"])            # before the task exists: nothing is left behind when it can't start
     first = prompt.split("\n")[0].strip()
     ag = {"enabled": True, "agent_id": who["id"], "connector_ids": [], "schedule": "none" if body.when == "once" else body.when, "time": body.time,
-          "weekday": body.weekday, "set_by": staff["name"], "set_at": C.iso(), "hidden": body.private}
+          "weekday": body.weekday, "set_by": staff["name"], "as_id": staff["id"], "set_at": C.iso(), "hidden": body.private}
     ag["next_run_at"] = A.next_run(ag, None)
     task = {"id": C.new_id(), "title": first if len(first) <= 80 else first[:79] + "…", "notes": prompt if prompt != first or len(first) > 80 else "", "status": "todo",
             "assignee_id": staff["id"], "assignee_name": staff["name"], "category_id": None, "category_name": None, "category_color": None, "due_at": None,
@@ -317,7 +326,7 @@ async def give_work(body: WorkIn, request: Request):
             "created_at": C.iso(), "updated_at": C.iso(), "agent": ag}
     await C.db().tasks.insert_one(dict(task))
     await C.audit(staff, "ai.work", "Private work" if body.private else task["title"], agent=who["name"], when=body.when)
-    run = await A.start_run(task["id"], staff["name"]) if now else None
+    run = await A.start_run(task["id"], staff["name"], staff) if now else None
     return {"task_id": task["id"], "run_id": run["id"] if run else None}
 
 

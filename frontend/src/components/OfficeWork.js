@@ -7,7 +7,7 @@ import BrandMark from './BrandMark';
 import { softBtn, primary, field, Pill } from './bits';
 import { Switch } from './ui/switch';
 import { api, ago, errText } from '../lib/api';
-import { AlertTriangle, Check, ChevronDown, ExternalLink, Eye, Lightbulb, Loader2, Lock, MapPin, Pencil, Play, Plus, PushPin, Send, Trash2, X } from '../lib/icons';
+import { AlertTriangle, Check, ChevronDown, ExternalLink, Eye, Lightbulb, Loader2, Lock, MapPin, Pencil, Play, Plug, Plus, PushPin, Send, Trash2, X } from '../lib/icons';
 
 /* Giving work to an agent, and the agents themselves with the AI behind them (backend/ai.py, copilot.py). Opened from the 3D office. */
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -27,6 +27,8 @@ export function useAi(active) {
 const seen = (priv, a) => (priv ? 'Only you see this prompt and the answer.' : a?.ai === 'copilot' ? 'Colleagues see your prompt. Only you see what Copilot answers.' : 'Colleagues see your prompt and the answer.');
 const needs = (ai, a) => {        // what has to happen before this agent can work
   const x = ai.ais.find((i) => i.id === a.ai);
+  if (!ai.rights.use) return 'You may not give work to agents.';
+  if (!a.allowed) return `You may not use ${x?.name || 'this AI'}.`;
   if (!ai.on) return 'The agents are switched off.';
   if (!x || x.connected) return '';
   return x.personal ? 'Sign in to Microsoft first, to use Copilot.' : `${x.name} isn't connected yet.`;
@@ -37,12 +39,13 @@ function Missing({ ai, agent, load, onAgents, and = '', onReady, className = '' 
   const [busy, setBusy] = useState(false);
   const why = agent ? needs(ai, agent) : '';
   if (!why) return null;
-  const mine = ai.manager || (ai.on && agent.ai === 'copilot');
+  const may = ai.rights.use && agent.allowed;
+  const mine = may && (ai.manager || (ai.on && agent.ai === 'copilot'));
   const on = async () => { setBusy(true); const now = await switchOn(load); setBusy(false); const a = now?.agents.find((x) => x.id === agent.id); if (a && !needs(now, a)) onReady?.(); };
   return (
     <div className={`bg-amber-50 border border-amber-200 pl-4 pr-2 py-2 min-h-[48px] flex items-center gap-3 text-[13px] text-amber-900 ${className}`} role="status" data-testid="agents-missing">
       <AlertTriangle className="w-[18px] h-[18px] shrink-0 text-amber-600" />
-      <span className="flex-1">{why}{!mine && ` The Manager can ${ai.on ? 'do that' : 'switch them on'}.`}{and && ' Your text stays here.'}</span>
+      <span className="flex-1">{why}{!mine && ` The Manager can ${!may ? 'change that' : ai.on ? 'do that' : 'switch them on'}.`}{and && may && ' Your text stays here.'}</span>
       {mine && (ai.on ? <button type="button" className={`${softBtn} shrink-0`} onClick={() => onAgents('connect')}>{agent.ai === 'copilot' ? 'Sign in' : 'Connect'}</button>
         : <button type="button" className={`${primary} shrink-0`} disabled={busy} onClick={on} data-testid="switch-on">{busy && <Loader2 className="w-4 h-4 animate-spin" />}Switch on{and}</button>)}
     </div>
@@ -60,7 +63,7 @@ export function WorkDialog({ open, agentId, text, hide, onClose, onAgents, onSta
   const [time, setTime] = useState('08:00');
   const [weekday, setWeekday] = useState(0);
   const [busy, setBusy] = useState('');
-  useEffect(() => { if (!open) return; setWho(agentId || 'agent'); setPriv(!!hide); if (text) { setPrompt(text); setWhen('pinned'); } }, [open, agentId, text, hide]);
+  useEffect(() => { if (!open) return; setWho(agentId || 'agent'); setPriv(!!hide); setWhen('once'); if (text) { setPrompt(text); setWhen('pinned'); } }, [open, agentId, text, hide]);
   const agent = ai?.agents.find((a) => a.id === who) || ai?.agents[0];
   const why = agent ? needs(ai, agent) : '';
   const pins = (ai?.pinned || []).filter((t) => t.agent.agent_id === agent?.id);
@@ -86,16 +89,16 @@ export function WorkDialog({ open, agentId, text, hide, onClose, onAgents, onSta
             <div><span className={label}>Who does it?</span>
               <div className="flex flex-wrap gap-2">
                 {ai.agents.map((a) => <button key={a.id} type="button" className={chip(a.id === agent.id)} aria-pressed={a.id === agent.id} onClick={() => setWho(a.id)} data-testid={`who-${a.id}`}><AiIcon ai={a.ai} className="w-3.5 h-3.5" />{a.name}</button>)}
-                <button type="button" className={`${chip(false)} pl-3.5`} onClick={() => onAgents('new')} data-testid="who-new"><Plus className="w-4 h-4" />New agent</button>
+                {ai.rights.make && <button type="button" className={`${chip(false)} pl-3.5`} onClick={() => onAgents('new')} data-testid="who-new"><Plus className="w-4 h-4" />New agent</button>}
               </div></div>
             <Missing ai={ai} agent={agent} load={load} onAgents={onAgents} className="rounded-2xl" />
             <label className="block"><span className={label}>What has to be done?</span>
               <textarea className={`${field} h-auto py-3 min-h-[120px] leading-relaxed resize-y`} value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={5000} required minLength={2}
                 placeholder={agent.ai === 'copilot' ? 'e.g. Summarise the mails about the office move that I got this week' : 'e.g. Check which sites have no show planned tonight and list them'} data-testid="work-prompt" />
             </label>
-            {agent.ai === 'copilot' && <p className="text-[12px] text-zinc-500 px-1">Copilot reads your own mail, chats and files, and answers with text. Only you see the answer. It can't use Clara or VDC.</p>}
+            {agent.ai === 'copilot' && <p className="text-[12px] text-zinc-500 px-1">Copilot reads your own mail, chats and files, and answers with text. Only you see the answer. It can't use Clara, Frames, Campaigns or VDC.</p>}
             <div><span className={label}>When?</span>
-              <div className="inline-flex flex-wrap p-1 rounded-full bg-zinc-100">{WHEN.map(([k, l]) => <button key={k} type="button" className={seg(when === k)} aria-pressed={when === k} onClick={() => setWhen(k)} data-testid={`when-${k}`}>{l}</button>)}</div>
+              <div className="inline-flex flex-wrap p-1 rounded-full bg-zinc-100">{WHEN.filter(([k]) => k === 'once' || ai.rights.plan).map(([k, l]) => <button key={k} type="button" className={seg(when === k)} aria-pressed={when === k} onClick={() => setWhen(k)} data-testid={`when-${k}`}>{l}</button>)}</div>
               {when === 'pinned' && <label className="mt-2 flex items-center justify-between text-[13px] text-zinc-700 px-1">Also do it now<Switch checked={now} onCheckedChange={setNow} /></label>}
               {(when === 'daily' || when === 'weekly') && (
                 <div className="mt-2 flex gap-2">
@@ -190,12 +193,12 @@ export function PromptBar({ refresh, onMore, onAgents, onUse, onStarted }) {
         <div className={`${panel} w-[270px] max-h-[50vh]`} role="menu" data-testid="prompt-agents">
           {ai.agents.map((a) => <button key={a.id} type="button" role="menuitem" className="w-full min-h-[44px] px-2.5 rounded-xl flex items-center gap-3 text-left hover:bg-zinc-100" onClick={() => { setWho(a.id); setMenu(''); }} data-testid={`prompt-pick-${a.id}`}><AiIcon ai={a.ai} className="w-3.5 h-3.5" />
             <span className="flex-1 min-w-0"><span className="block text-[13px] text-zinc-900 truncate">{a.name}</span>{needs(ai, a) && <span className="block text-[11px] text-amber-700 truncate">{needs(ai, a)}</span>}</span>{a.id === agent.id && <Check className="w-4 h-4 text-[#7380b6]" />}</button>)}
-          <button type="button" role="menuitem" className="w-full h-11 px-2.5 rounded-xl flex items-center gap-3 text-[13px] text-zinc-700 hover:bg-zinc-100" onClick={() => { setMenu(''); onAgents('new'); }}><span className="w-6 h-6 inline-flex items-center justify-center"><Plus className="w-4 h-4" /></span>New agent</button>
+          {ai.rights.make && <button type="button" role="menuitem" className="w-full h-11 px-2.5 rounded-xl flex items-center gap-3 text-[13px] text-zinc-700 hover:bg-zinc-100" onClick={() => { setMenu(''); onAgents('new'); }}><span className="w-6 h-6 inline-flex items-center justify-center"><Plus className="w-4 h-4" /></span>New agent</button>}
         </div>)}
       {menu === 'tips' && (
         <div className={`${panel} w-full max-h-[min(52vh,460px)]`} data-testid="prompt-tips">
           <p className="px-3 pt-2 text-[14px] font-semibold text-zinc-900">What {agent.name} can do</p>
-          <p className="px-3 pb-2 text-[12px] text-zinc-500">{agent.ai === 'copilot' ? 'Reads your own mail, chats and files, and answers with text. Changes nothing.' : can.with.length ? `Works with ${can.with.join(' and ')}. What changes something there waits for your OK.` : 'Writes and explains. Not linked to Clara or VDC yet.'}</p>
+          <p className="px-3 pb-2 text-[12px] text-zinc-500">{agent.ai === 'copilot' ? 'Reads your own mail, chats and files, and answers with text. Changes nothing.' : can.with.length ? `Works with ${new Intl.ListFormat('en').format(can.with)}, with your own account. ${ai.rights.changes === 'look' ? 'It only looks things up.' : ai.rights.changes === 'admin' ? 'What changes something there waits for the OK of an admin.' : 'What changes something there waits for your OK.'}` : 'Writes and explains. Not linked to a program yet, see Agents.'}</p>
           <ul className="grid sm:grid-cols-2 gap-1 items-start">{can.tips.map((t) => (
             <li key={t.title}><button type="button" className="w-full px-3 py-2 rounded-xl text-left hover:bg-zinc-100" onClick={() => take(t)} data-testid="prompt-tip">
               <span className="flex items-center gap-2 text-[13px] font-medium text-zinc-900"><span className="flex-1 min-w-0 truncate">{t.title}</span><span className="text-[11px] font-normal text-zinc-500 shrink-0">{t.on}{t.asks && ', asks first'}</span></span>
@@ -213,7 +216,7 @@ export function PromptBar({ refresh, onMore, onAgents, onUse, onStarted }) {
             maxLength={5000} placeholder={`What should ${agent.name} do?`} aria-label={`What should ${agent.name} do?`} data-testid="prompt-text" />
           <button type="button" className={`${small} ${menu === 'tips' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-100'}`} onClick={() => setMenu(menu === 'tips' ? '' : 'tips')} title={`What can ${agent.name} do?`} aria-label="Tips" aria-expanded={menu === 'tips'} data-testid="prompt-tips-open"><Lightbulb className="w-[18px] h-[18px]" /></button>
           <button type="button" className={`h-10 min-w-[40px] shrink-0 rounded-full inline-flex items-center justify-center gap-1.5 text-[12px] ${priv ? 'px-3 bg-zinc-900 text-white' : 'px-2.5 text-zinc-500 hover:bg-zinc-100'}`} onClick={() => setPriv(!priv)} aria-pressed={priv} title={seen(priv, agent)} aria-label="Private" data-testid="prompt-private">{priv ? <Lock className="w-4 h-4" /> : <Eye className="w-4 h-4" />}<span className="hidden sm:inline">{priv ? 'Private' : 'Colleagues'}</span></button>
-          <button type="button" className={`${small} text-zinc-500 hover:bg-zinc-100 hidden sm:inline-flex`} onClick={() => { onMore({ agent: agent.id, prompt: text.trim(), hide: priv }); setText(''); }} title="Pin or plan it" aria-label="Pin or plan it" data-testid="prompt-pin"><PushPin className="w-[18px] h-[18px]" /></button>
+          {ai.rights.plan && <button type="button" className={`${small} text-zinc-500 hover:bg-zinc-100 hidden sm:inline-flex`} onClick={() => { onMore({ agent: agent.id, prompt: text.trim(), hide: priv }); setText(''); }} title="Pin or plan it" aria-label="Pin or plan it" data-testid="prompt-pin"><PushPin className="w-[18px] h-[18px]" /></button>}
           <button type="submit" className={`${small} bg-[#7380b6] hover:bg-[#5f6ca3] text-white disabled:opacity-40`} disabled={busy || !written} title="Send" aria-label="Send" data-testid="prompt-send">{busy ? <Loader2 className="w-[18px] h-[18px] animate-spin" /> : <Send className="w-[18px] h-[18px]" />}</button>
         </div>
       </form>
@@ -327,6 +330,21 @@ function Connect({ x, manager, reload }) {
   );
 }
 
+/* Clara, Clara Frames, Clara Campaigns and VDC: linked once by the Manager; an agent works there with the account of who it works for. */
+function Program({ p, manager, rights, reload }) {
+  const [busy, setBusy] = useState(false);
+  const off = p.linked && rights.programs && !rights.programs.includes(p.connector_id);
+  const link = async () => { setBusy(true); try { const { data } = await api.post(`/connectors/programs/${p.id}`); toast.success(`${p.name} is linked, with ${data.tools} tools`); await reload(); } catch (e) { toast.error(errText(e), { duration: 12000 }); } finally { setBusy(false); } };
+  return (
+    <div className="rounded-2xl bg-zinc-50 vdc-soft-panel px-3.5 py-2.5 min-h-[56px] flex items-center gap-3" data-testid={`program-${p.id}`}>
+      <span className="w-6 h-6 inline-flex items-center justify-center shrink-0 text-zinc-500"><Plug className="w-[18px] h-[18px]" /></span><span className="flex-1 min-w-0"><span className="block text-[14px] font-medium text-zinc-900">{p.name}</span>
+        <span className="block text-[12px] text-zinc-500 break-words">{!p.account ? `You have no ${p.name} account here. The Manager adds it under Koodh Support staff, Accounts.` : off ? 'Your agents may not use this. The Manager can change that.' : p.linked ? `Your agents work there as ${p.account}` : manager ? `Will use the account ${p.account} for you` : 'Not linked yet. The Manager can do that.'}</span></span>
+      {p.linked && p.account && !off && <Pill tone="green">Linked</Pill>}
+      {manager && !p.linked && <button type="button" className={`${softBtn} shrink-0`} disabled={busy || !p.account} onClick={link} data-testid={`link-${p.id}`}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}Link</button>}
+    </div>
+  );
+}
+
 export function AgentsDialog({ open, start, onClose, onWork }) {
   const confirm = useConfirm();
   const [ai, load] = useAi(open);
@@ -334,7 +352,7 @@ export function AgentsDialog({ open, start, onClose, onWork }) {
   const [busy, setBusy] = useState(false);
   const fresh = (x) => ({ name: '', ai: x.id, model: x.models[0].id, instructions: '', connector_ids: [] });
   useEffect(() => { if (!open) setEdit(null); }, [open]);
-  useEffect(() => { if (open && start === 'new' && ai) setEdit((e) => e || fresh(ai.ais.find((x) => x.connected) || ai.ais[0])); }, [open, start, ai]);
+  useEffect(() => { if (open && start === 'new' && ai?.rights.make) setEdit((e) => e || fresh(ai.ais.find((x) => x.connected && x.allowed) || ai.ais.find((x) => x.allowed) || ai.ais[0])); }, [open, start, ai]);
   const x = edit && ai?.ais.find((i) => i.id === edit.ai);
   const save = async (e) => {
     e.preventDefault(); setBusy(true);
@@ -357,7 +375,7 @@ export function AgentsDialog({ open, start, onClose, onWork }) {
           <form onSubmit={save} className="space-y-4 mt-2">
             {!edit.chief && <label className="block"><span className={label}>Name</span><input className={field} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} required minLength={2} maxLength={30} placeholder="e.g. Nora" data-testid="agent-name" /></label>}
             <div><span className={label}>AI</span><div className="flex flex-wrap gap-2">
-              {ai.ais.filter((i) => !edit.chief || !i.personal).map((i) => <button key={i.id} type="button" className={chip(i.id === edit.ai)} aria-pressed={i.id === edit.ai} onClick={() => setEdit({ ...edit, ai: i.id, model: i.models[0].id })} data-testid={`pick-${i.id}`}><AiIcon ai={i.id} className="w-3.5 h-3.5" />{i.name}</button>)}</div>
+              {ai.ais.filter((i) => i.allowed && (!edit.chief || !i.personal)).map((i) => <button key={i.id} type="button" className={chip(i.id === edit.ai)} aria-pressed={i.id === edit.ai} onClick={() => setEdit({ ...edit, ai: i.id, model: i.models[0].id })} data-testid={`pick-${i.id}`}><AiIcon ai={i.id} className="w-3.5 h-3.5" />{i.name}</button>)}</div>
               {!x.connected && <p className="mt-1.5 px-1 text-[12px] text-amber-700">{needs({ ...ai, on: true }, edit)} You can save the agent already.</p>}</div>
             {x.models.length > 1 && <label className="block"><span className={label}>Model</span><select className={field} value={edit.model} onChange={(e) => setEdit({ ...edit, model: e.target.value })}>{models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
             {!edit.chief && <label className="block"><span className={label}>Always keep in mind (optional)</span><textarea className={`${field} h-auto py-3 min-h-[90px] resize-y`} value={edit.instructions} onChange={(e) => setEdit({ ...edit, instructions: e.target.value })} maxLength={4000} placeholder="e.g. You look after the websites. Answer in Dutch, short." /></label>}
@@ -376,7 +394,8 @@ export function AgentsDialog({ open, start, onClose, onWork }) {
                 <button type="button" className={softBtn} onClick={() => onWork(a.id)}>Give work</button>
                 {a.can_change && <button type="button" className="w-9 h-9 rounded-full inline-flex items-center justify-center text-zinc-400 hover:text-zinc-800" onClick={() => setEdit(a)} title="Change" aria-label={`Change ${a.name}`}><Pencil className="w-4 h-4" /></button>}
               </li>))}</ul>
-            <button type="button" className={softBtn} onClick={() => setEdit(fresh(ai.ais.find((i) => i.connected) || ai.ais[0]))} data-testid="agent-new"><Plus className="w-4 h-4" />New agent</button>
+            {ai.rights.make && <button type="button" className={softBtn} onClick={() => setEdit(fresh(ai.ais.find((i) => i.connected && i.allowed) || ai.ais.find((i) => i.allowed) || ai.ais[0]))} data-testid="agent-new"><Plus className="w-4 h-4" />New agent</button>}
+            <div data-testid="programs"><span className={label}>Programs the agents work with</span><div className="space-y-2">{ai.programs.map((p) => <Program key={p.id} p={p} manager={ai.manager} rights={ai.rights} reload={load} />)}</div></div>
             <div><span className={label}>Connected AIs</span><div className="space-y-2">{ai.ais.map((i) => <Connect key={i.id} x={i} manager={ai.manager} reload={load} />)}</div></div>
           </div>
         )}

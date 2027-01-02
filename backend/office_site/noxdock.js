@@ -32,6 +32,7 @@
   var edges = function (e) { ['left', 'top', 'mid', 'right', 'bottom'].forEach(function (k) { document.documentElement.style.setProperty('--nx-' + k, (Number(e && e[k]) || 0) + 'px'); }); };
   edges(given.edges);
   var weather = given.weather || null;   // of your own town
+  var town = '', asked = false;   // asked: Noxdock has said whether you chose a town
   var sun = given.sun || null;   // { rise, set } of today in ms, or { polar }
   // Noxdock's own bar (OfficePage.js) has the buttons; here they are pressed. Only these, and nothing that decides something.
   var press = function (id) { var b = document.getElementById(id); if (b) b.click(); },
@@ -59,7 +60,7 @@
     if (e.data.t === 'do') return act(e.data);
     if (e.data.t === 'edges') return edges(e.data.edges);
     if (e.data.t === 'picture' && e.data.sun) sun = e.data.sun;
-    if (e.data.t === 'sky') { sun = e.data.sun || sun; weather = e.data.weather || null; return; }
+    if (e.data.t === 'sky') { sun = e.data.sun || sun; weather = e.data.weather || null; town = String(e.data.town || '').slice(0, 60); asked = !!e.data.known; return; }
     if (e.data.t === 'lost') lost = true;
     if (e.data.t === 'picture') { lost = false; last = e.data.picture; }
     ears.forEach(function (f) { f(last, lost); });
@@ -68,6 +69,8 @@
     name: String(given.name || '').slice(0, 40),
     sun: function () { return sun; },
     weather: function () { return weather; },
+    town: function () { return { name: town, known: asked }; },
+    place: function () { tell({ t: 'place' }); },
     hear: function (f) { ears.push(f); if (last) f(last, lost); },
     first: function () { return new Promise(function (ok) { window.noxdock.hear(function (p) { if (p) ok(p); }); }); },
     work: function (d) { if (d && d.work) tell({ t: 'work', agent: d.work }); },

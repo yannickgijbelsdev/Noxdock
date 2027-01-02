@@ -27,6 +27,7 @@ logger = logging.getLogger("noxdock.places")
 router = APIRouter(prefix="/api/office", tags=["office"])
 URL = "https://api.brightsky.dev/weather"
 FRESH, RETRY, OLDEST = 1800, 300, 3 * 3600      # seconds: ask again after, try again after a failure, show at most this old
+DAYS = 6                                        # of forecast, for the weather screen in the office
 NEAR = ("BE", "NL", "LU")                       # listed first
 _sky: dict = {}                                 # (lat, lon) -> {"at", "tried", "weather"}
 _locks: dict = {}
@@ -62,19 +63,30 @@ def find(q: str) -> list:
     return [_place(h[-1]) for h in sorted(hits)[:8]]
 
 
-def _read(rows: list, now: datetime) -> Optional[dict]:
-    """What the office shows, from the hour closest to now."""
-    best = None
-    for r in rows:
-        try:
-            off = abs((datetime.fromisoformat(r["timestamp"]) - now).total_seconds())
-        except (KeyError, TypeError, ValueError):
-            continue
-        if off <= 5400 and (best is None or off < best[0]):
-            best = (off, r)
-    if not best:
+def _time(r) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(r["timestamp"])
+    except (KeyError, TypeError, ValueError):
         return None
-    r = best[1]
+
+
+def _read(rows: list, now: datetime) -> Optional[dict]:
+    """What the office shows: the hour closest to now, with the hours after it for the weather screen ([seconds, temperature, kind, mm])."""
+    timed = [(t, r) for r in rows if isinstance(r, dict) and (t := _time(r))]
+    near = min(timed, key=lambda x: abs((x[0] - now).total_seconds()), default=None)
+    if not near or abs((near[0] - now).total_seconds()) > 5400:
+        return None
+    out, wind = _words(near[1]), near[1].get("wind_speed")
+    hours = []
+    for t, r in timed:
+        w = _words(r)
+        if w["temp"] is not None:
+            hours.append([int(t.timestamp()), w["temp"], w["kind"], round(float(r.get("precipitation") or 0), 1)])
+    return {**out, "wind": round(wind) if wind is not None else None, "hours": hours}
+
+
+def _words(r: dict) -> dict:
+    """One hour of the forecast in the words of the office."""
     icon, cond, wet = r.get("icon") or "", r.get("condition") or "", float(r.get("precipitation") or 0)
     cloud = r.get("cloud_cover")
     cloud = float(cloud) / 100 if cloud is not None else 1.0 if icon == "cloudy" else .5 if icon.startswith("partly") else 0.0 if icon.startswith("clear") else .8
@@ -101,7 +113,7 @@ def _read(rows: list, now: datetime) -> Optional[dict]:
 async def _ask(lat: float, lon: float) -> Optional[dict]:
     now = datetime.now(timezone.utc)
     hour = now.replace(minute=0, second=0, microsecond=0)
-    q = {"lat": lat, "lon": lon, "date": hour.isoformat(), "last_date": (hour + timedelta(hours=1)).isoformat(), "max_dist": 150000}
+    q = {"lat": lat, "lon": lon, "date": hour.isoformat(), "last_date": (hour + timedelta(days=DAYS)).isoformat(), "max_dist": 150000}
     async with httpx.AsyncClient(timeout=8) as c:
         r = await c.get(URL, params=q)
     r.raise_for_status()

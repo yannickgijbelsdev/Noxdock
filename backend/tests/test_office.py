@@ -437,3 +437,127 @@ def test_results_stay_above_the_prompt_until_put_away(monkeypatch):
     assert abs(A.worked(was) - 40) < 1
     asyncio.run(core.db().agent_runs.insert_one(dict(was)))
     assert abs(asyncio.run(A.usual({"task_id": "t", "ai": "claude"})) - 40) < 1
+
+
+def linked_up(monkeypatch, secret_refused=False):
+    """Clara and VDC that answer; returns what was called with the pass it came with."""
+    import jwt
+    import mcp_client as M
+    calls = []
+
+    async def opened(self):
+        if secret_refused:
+            raise M.MCPError("The connector refused the token")
+        return {}
+
+    async def tools(self):
+        return [{"name": n, "inputSchema": {"type": "object"}} for n in ("list_sites", "create_draft", "publish_article")]
+
+    async def call(self, name, args):
+        calls.append((name, self.url, self.token))
+        return {"content": [{"type": "text", "text": "ok"}]}
+    for n, f in (("open", opened), ("tools", tools), ("call", call)):
+        monkeypatch.setattr(M.Session, n, f)
+    return calls, lambda t: jwt.decode(t[4:], options={"verify_signature": False})
+
+
+def says(monkeypatch, *tools):
+    """Claude calls these tools one by one and is then done. Returns what it was offered."""
+    import ai
+    offered = []
+
+    async def ask(s, system, offer, messages):
+        offered.append(([t["name"] for t in offer], system))
+        n = sum(1 for m in messages if m["role"] == "assistant")
+        if n < len(tools):
+            return {"content": [{"type": "tool_use", "id": f"u{n}", "name": tools[n], "input": {}}], "usage": {}}
+        return {"content": [{"type": "text", "text": "Done."}], "usage": {}}
+    monkeypatch.setattr(ai, "ask", ask)
+    return offered
+
+
+def test_programs_are_used_with_your_own_account(monkeypatch):
+    c = setup_owner()
+    mia = colleague(c)
+    ids = {s["name"]: s["id"] for s in c.get("/api/staff").json()["staff"]}
+    me = ids["Yannick Gijbels"]
+    with monkeypatch.context() as m:
+        linked_up(m, secret_refused=True)
+        c.post("/api/platforms", json={"id": "clara", "name": "Clara", "base_url": "https://clr.koodh.com"})
+        r = c.post("/api/connectors/programs/clara")
+        assert r.status_code == 409 and "Accounts" in r.json()["detail"]              # the Manager has no account there yet
+        c.patch(f"/api/staff/{me}", json={"links": {"clara": "yannick@koodh.com"}})
+        r = c.post("/api/connectors/programs/clara")
+        assert r.status_code == 409 and "Noxdock link" in r.json()["detail"] and not c.get("/api/connectors").json()["connectors"]
+    calls, pas = linked_up(monkeypatch)
+    old = c.post("/api/connectors", json={"name": "Clara oud", "url": "https://clr.koodh.com/api/mcp", "token": "x" * 20}).json()
+    c.put(f"/api/connectors/{old['id']}/tools/publish_article", json={"policy": "off"})
+    assert mia.post("/api/connectors/programs/clara").status_code == 403
+    assert c.post("/api/connectors/programs/clara").json()["id"] == old["id"]         # the one with a token becomes the link, choices stay
+    con = c.get("/api/connectors").json()["connectors"]
+    assert len(con) == 1 and not con[0]["has_token"] and {t["name"]: t["policy"] for t in con[0]["tools"]} == {"list_sites": "auto", "create_draft": "ask", "publish_article": "off"}
+    assert c.put(f"/api/connectors/{old['id']}", json={"name": "Clara", "url": "https://evil.example/api/mcp"}).status_code == 400
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    slug = con[0]["slug"]
+    offered = says(monkeypatch, f"{slug}__list_sites")
+    c.post("/api/ai/work", json={"prompt": "Which sites?"})
+    claims = pas(calls[-1][2])
+    assert claims["email"] == "yannick@koodh.com" and claims["app"] == "clara" and claims["exp"] - claims["iat"] == 120 and claims["aud"] == "noxdock-agent"
+    # Mia has no account in Clara: the agent doesn't get it, and is told why
+    mia.post("/api/ai/work", json={"prompt": "Which sites?"})
+    assert offered[-1][0] == [] and "no account in Clara" in offered[-1][1] and len(calls) == 1
+    assert not mia.get("/api/ai").json()["agents"][0]["can"]["with"] and c.get("/api/ai").json()["agents"][0]["can"]["with"] == ["Clara"]
+    # her own work runs with her account, also when Yannick's work is changed by her
+    c.patch(f"/api/staff/{ids['Mia']}", json={"links": {"clara": "mia@koodh.com"}})
+    t = c.post("/api/ai/work", json={"prompt": "Which sites?", "when": "daily", "time": "08:00"}).json()["task_id"]
+    assert mia.patch(f"/api/tasks/{t}", json={"notes": "Something else"}).status_code == 200
+
+    async def due():
+        import agent
+        await core.db().tasks.update_one({"id": t}, {"$set": {"agent.next_run_at": ago(minutes=1)}})
+        await agent.tick()
+    asyncio.run(due())
+    assert pas(calls[-1][2])["email"] == "mia@koodh.com"
+
+
+def test_manager_decides_what_a_colleague_may_do_with_agents(monkeypatch):
+    c = setup_owner()
+    mia, lotte = colleague(c), colleague(c, "Lotte")
+    ids = {s["name"]: s["id"] for s in c.get("/api/staff").json()["staff"]}
+    calls, _ = linked_up(monkeypatch)
+    con = c.post("/api/connectors", json={"name": "Clara", "url": "https://x.example/api/mcp", "token": "x" * 20}).json()
+    c.put("/api/agent/settings", json={"enabled": True, "api_key": "sk-ant-test"})
+    url, base = f"/api/staff/{ids['Mia']}/agent-rights", {"use": True, "ais": None, "programs": None, "make": True, "plan": True, "changes": "own"}
+    assert c.get(url).json()["rights"] == base and mia.get(url).status_code == 403 and mia.put(url, json=base).status_code == 403
+    assert c.put(f"/api/staff/{ids['Yannick Gijbels']}/agent-rights", json={**base, "use": False}).status_code == 400
+    assert c.put(url, json={**base, "changes": "all"}).status_code == 400 and c.put(url, json={**base, "programs": ["nope"]}).status_code == 400
+    offered = says(monkeypatch, "clara__create_draft")
+    work = {"prompt": "Write something"}
+    # only looking things up
+    c.put(url, json={**base, "changes": "look", "ais": ["claude"], "make": False, "plan": False})
+    mia.post("/api/ai/work", json=work)
+    assert offered[0][0] == ["clara__list_sites"] and not calls
+    assert mia.post("/api/ai/work", json={**work, "when": "daily", "time": "08:00"}).status_code == 403
+    nora = {"name": "Nora", "ai": "claude", "model": "claude-opus-5-6"}
+    assert mia.post("/api/ai/agents", json=nora).status_code == 403
+    gpt = c.post("/api/ai/agents", json={"name": "Gus", "ai": "openai", "model": "gpt-6.2-sol"}).json()
+    assert mia.post("/api/ai/work", json={**work, "agent_id": gpt["id"]}).status_code == 403
+    assert [a["allowed"] for a in mia.get("/api/ai").json()["agents"]] == [True, False]
+    # changes wait for an admin, also the ones that run by themselves for others
+    c.put(f"/api/connectors/{con['id']}/tools/create_draft", json={"policy": "auto"})
+    c.put(url, json={**base, "changes": "admin"})
+    r = mia.post("/api/ai/work", json=work).json()["run_id"]
+    assert c.get(f"/api/agent/runs/{r}").json()["status"] == "waiting_approval" and not calls
+    assert mia.post(f"/api/agent/runs/{r}/decide", json={"approve": True}).status_code == 403
+    assert lotte.post(f"/api/agent/runs/{r}/decide", json={"approve": True}).status_code == 403
+    assert c.post(f"/api/agent/runs/{r}/decide", json={"approve": True}).status_code == 200 and calls[-1][0] == "create_draft"
+    # taken away while it waited: an OK no longer helps
+    r = mia.post("/api/ai/work", json=work).json()["run_id"]
+    c.put(url, json={**base, "programs": []})
+    c.post(f"/api/agent/runs/{r}/decide", json={"approve": True})
+    assert len(calls) == 1
+    mia.post("/api/ai/work", json=work)
+    assert offered[-1][0] == [] or offered[-2][0] == []
+    c.put(url, json={**base, "use": False})
+    assert mia.post("/api/ai/work", json=work).status_code == 403
+    assert lotte.post("/api/ai/work", json=work).status_code == 200 and len(calls) == 2       # nothing changed for Lotte

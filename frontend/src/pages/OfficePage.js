@@ -4,11 +4,11 @@ import { api, API } from '../lib/api';
 import { useLive } from '../lib/live';
 import { sunTimes, useTheme } from '../lib/theme';
 import { useAuth } from '../contexts/AuthContext';
-import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, Users, Volume2, VolumeX, Walk, X } from '../lib/icons';
+import { ArrowsIn, ArrowsOut, BarChart3, Buildings, Check, Coffee, Couch, Desk, Door, ExternalLink, Flask, FlowIcon, History, ListChecks, MapPin, Office, Presentation, Pulse, Robot, SecurityCamera, Settings, Users, Volume2, VolumeX, Walk } from '../lib/icons';
 import { softBtn } from '../components/bits';
 import Results from '../components/OfficeResults';
 import { RunsDialog, RunView } from './AgentPage';
-import FlowsPage, { RunsPanel } from './FlowsPage';
+import FlowsDialog, { RunsPanel } from './FlowsPage';
 import { AgentsDialog, PlacePicker, PromptBar, UseDialog, WorkDialog } from '../components/OfficeWork';
 import { toast } from 'sonner';
 import { errText } from '../lib/api';
@@ -67,7 +67,8 @@ export default function OfficePage() {
   const [moving, setMoving] = useState(false);        // choosing another town
   const at = useRef(null);
   at.current = sky?.place ? [sky.place.lat, sky.place.lon] : null;
-  const flowPath = useLocation().pathname.match(/^\/office\/flows(?:\/([\w-]{1,40}))?\/?$/);
+  const { pathname } = useLocation();
+  const flowPath = pathname.match(/^\/office\/flows(?:\/([\w-]{1,40}))?\/?$/);
   const mayFlows = !staff?.pages || staff.pages.includes('flows');
   const mayWork = !staff?.pages || staff.pages.includes('agent');
   const isAdmin = ['owner', 'admin'].includes(staff?.role) || staff?.manager;
@@ -80,7 +81,7 @@ export default function OfficePage() {
   }, [tell]);
   useEffect(() => { const t = setInterval(look, EVERY); document.addEventListener('visibilitychange', look); return () => { clearInterval(t); document.removeEventListener('visibilitychange', look); }; }, [look]);
   useLive(useCallback((m) => { if (['agent.run', 'agent.approval', 'flow.run', 'flow.approval'].includes(m.t)) look(); }, [look]));
-  const tellSky = useCallback((s) => tell({ t: 'sky', weather: s?.weather || null, sun: sunNow(s?.place ? [s.place.lat, s.place.lon] : null) }), [tell]);
+  const tellSky = useCallback((s) => tell({ t: 'sky', known: !!s, town: s?.place?.name || '', weather: s?.weather || null, sun: sunNow(s?.place ? [s.place.lat, s.place.lon] : null) }), [tell]);
   const skyNow = useRef(null);
   skyNow.current = sky;
   useEffect(() => { tellSky(sky); }, [sky, tellSky]);
@@ -98,6 +99,7 @@ export default function OfficePage() {
       const m = e.data;
       if (m.t === 'ready') { ready.current = true; tell({ t: 'edges', edges: room() }); tellSky(skyNow.current); look(); }
       if (m.t === 'work' && mayWork && isId(m.agent)) setWork({ agent: m.agent });
+      if (m.t === 'place') setMoving(true);
       if (m.t === 'state' && m.state && typeof m.state === 'object') setNow({ view: String(m.state.view || ''), walk: !!m.state.walk, sound: !!m.state.sound, ready: !!m.state.ready });
       if (m.t === 'open' && ['agent', 'flow'].includes(m.what?.kind) && isId(m.what.id)) setOpen({ kind: m.what.kind, id: m.what.id });
       if (m.t === 'keep' && m.choices && typeof m.choices === 'object') {
@@ -133,12 +135,12 @@ export default function OfficePage() {
     if (q.get('error')) { toast.error(`Microsoft: ${(q.get('error_description') || q.get('error')).split('\n')[0].slice(0, 200)}`); return; }
     api.post('/ai/copilot/finish', { code: q.get('code'), state: q.get('state') }).then(() => { toast.success('Copilot is connected to your account'); setTeam('list'); }).catch((e) => toast.error(errText(e)));
   }, []);
-  useEffect(() => { if ((open?.kind === 'agent' || work || team || history || use) && document.fullscreenElement) document.exitFullscreen(); }, [open, work, team, history, use]);   // its window can't show over a full screen
+  useEffect(() => { if ((open?.kind === 'agent' || work || team || history || use || pathname !== '/office') && document.fullscreenElement) document.exitFullscreen(); }, [open, work, team, history, use, pathname]);   // its window can't show over a full screen
 
   const full = !!document.fullscreenElement;
   return (
     <div data-testid="office-page">
-      <div ref={box} className="fixed inset-0 bg-[#121619]">
+      <div ref={box} className={`fixed inset-0 ${theme === 'dark' ? 'bg-[#121619]' : 'bg-[#f4f4f6]'}`}>
         <iframe ref={frame} title="Office" src={src} sandbox="allow-scripts allow-pointer-lock allow-downloads" allow="autoplay; fullscreen 'none'; camera 'none'; microphone 'none'; geolocation 'none'"
           className="absolute inset-0 w-full h-full border-0" data-testid="office-frame" />
         {open?.kind === 'flow' && (
@@ -180,14 +182,9 @@ export default function OfficePage() {
           </div>
         )}
         {sky && (!sky.place || moving) && <PlacePicker place={sky.place} onClose={() => setMoving(false)} onDone={(s) => { setSky(s); setMoving(false); }} />}
-        {flowPath && mayFlows && (
-          <section className="absolute rounded-[28px] bg-[#f4f4f6] clara-soft shadow-[0_24px_60px_rgba(15,23,42,0.35)] overflow-y-auto p-5 sm:p-7" style={{ left: edges.left + 16, right: 16, top: edges.top + 16, bottom: 16 }} aria-label="Flows" data-testid="office-flows">
-            <button type="button" className={`${softBtn} float-right relative z-10 ml-2`} onClick={() => navigate('/office')} data-testid="flows-close"><X className="w-4 h-4" />Back to the office</button>
-            <FlowsPage id={flowPath[1]} />
-          </section>
-        )}
       </div>
       <WorkDialog open={!!work} hide={work?.hide} agentId={work?.agent} text={work?.prompt} onClose={() => setWork(null)} onAgents={(s) => { setWork(null); setTeam(s); }} onStarted={() => { setWork(null); look(); setStarted((n) => n + 1); }} />
+      {mayFlows && <FlowsDialog open={!!flowPath} id={flowPath?.[1]} />}
       <AgentsDialog open={!!team} start={team} onClose={() => setTeam(null)} onWork={(id) => { setTeam(null); setWork({ agent: id || null }); }} />
       <UseDialog open={use} onClose={() => setUse(false)} />
       <RunsDialog open={history} onClose={() => setHistory(false)} onRun={(id) => { setHistory(false); setOpen({ kind: 'agent', id }); }} />

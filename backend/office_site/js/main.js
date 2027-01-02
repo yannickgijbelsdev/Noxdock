@@ -62,7 +62,6 @@ import { Body } from './robot/body.js';
 import { Gear } from './robot/gear.js';
 import { Coffee } from './robot/coffee.js';
 import { Tray } from './robot/tray.js';
-import { Simulated } from './robot/fleet.js';
 import { roleName } from './roles.js';
 
 const $ = (i) => document.getElementById(i),
@@ -1571,7 +1570,6 @@ function open() {
   sim.tray.onOffer = (who, tray) => sim.fun?.snack(who, tray);
   if (body) serve();
   else for (const c of gear.cups) c.g.visible = false; // it brings them along
-  gear.source = new Simulated(sim);
   sim.fun = new Fun(sim, things, sound);
   sim.fun.cam = camera;
   sim.fun.cap = innerWidth < 760 ? 7 : 10;
