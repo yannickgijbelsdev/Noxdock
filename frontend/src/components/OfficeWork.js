@@ -127,11 +127,11 @@ export function WorkDialog({ open, agentId, text, hide, onClose, onAgents, onSta
   );
 }
 
-const money = (v) => (v > 0 && v < 0.01 ? '< $0.01' : `$${v.toFixed(2)}`);
+export const money = (v) => (v > 0 && v < 0.01 ? '< $0.01' : `$${v.toFixed(2)}`);
 /* The one thing about the API keys that needs attention: credit that runs out comes first, then the amount for the month. */
 const alarm = ({ use, ais }) => {
   const low = Object.entries(use.credit).filter(([, c]) => c.level).sort((a, b) => a[1].left - b[1].left)[0];
-  if (low) { const name = ais.find((x) => x.id === low[0])?.name; return { level: low[1].level, text: low[1].level === 'over' ? `The credit of ${name} looks used up. Top it up, or its agents stop.` : `The credit of ${name} is almost used up: about ${money(low[1].left)} left.` }; }
+  if (low) { const name = ais.find((x) => x.id === low[0])?.name; return { level: low[1].level, text: low[1].level === 'over' ? `The credit of ${name} looks used up. Buy credit, or its agents stop${low[1].renews ? ` until ${onDay(low[1].renews)}` : ''}.` : `The credit of ${name} is almost used up: about ${money(low[1].left)} left.` }; }
   return use.level ? { level: use.level, text: `${use.level === 'over' ? 'The API keys went over' : 'The API keys are close to'} ${money(use.warn_at)} this month: about ${money(use.month)} so far.` } : null;
 };
 const KEPT = 'noxdock:office:prompt';      // what you typed survives signing in to Microsoft
@@ -227,20 +227,44 @@ export function PromptBar({ refresh, onMore, onAgents, onUse, onStarted }) {
 /* What the API keys use. An estimate of ours; the bill of the maker counts. */
 const count = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 const AI_TONE = { claude: 'bg-[#d97757]', openai: 'bg-[#10a37f]' };
-function Credit({ x, c, manager, reload }) {
+export const onDay = (d) => new Date(`${d}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+/* How an AI is paid, and about what is left: bought credit, and the credit that comes with a subscription (backend/usage.py, PLANS). */
+function Credit({ x, plans, c, manager, reload, className = 'mt-3 pt-3 border-t border-zinc-200' }) {
   const [edit, setEdit] = useState(null);
-  const save = async (e) => { e.preventDefault(); try { await api.put(`/ai/usage/credit/${x.id}`, { usd: Number(edit) }); setEdit(null); toast.success('Saved'); reload(); } catch (err) { toast.error(errText(err)); } };
-  const page = <a className="text-[#5f6ca3] hover:underline" href={x.billing} target="_blank" rel="noopener noreferrer">page of {x.maker}</a>;
-  if (edit !== null) return (
-    <form onSubmit={save} className="mt-3 pt-3 border-t border-zinc-200"><label><span className={label}>What does the {page} say you have left, in dollars?</span>
-      <span className="flex gap-2"><input autoFocus className={`${field} bg-white`} type="number" min="0" step="0.01" value={edit} onChange={(e) => setEdit(e.target.value)} required data-testid={`credit-${x.id}`} /><button type="submit" className={primary}>Save</button><button type="button" className={softBtn} onClick={() => setEdit(null)}>Cancel</button></span></label></form>);
+  const [busy, setBusy] = useState(false);
+  const open = () => setEdit({ plan: c?.plan || '', usd: c ? c.bought.toFixed(2) : '', included: c?.per ? c.included.toFixed(2) : '', standard: c?.standard || '', premium: c?.premium || '', yearly: c?.months === 12, renews: c?.renews || '' });
+  const p = edit && plans.list.find((i) => i.id === edit.plan);
+  const per = !p ? 0 : (p.seats ? Math.min(p.most, edit.standard * p.seats[0] + edit.premium * p.seats[1]) : p.usd) * (p.yearly && edit.yearly ? 12 : 1);
+  const set = (v) => setEdit({ ...edit, ...v });
+  const run = async (f, ok) => { setBusy(true); try { await f(); setEdit(null); toast.success(ok); await reload(); } catch (err) { toast.error(errText(err)); } finally { setBusy(false); } };
+  const save = (e) => { e.preventDefault(); run(() => api.put(`/ai/usage/credit/${x.id}`, { plan: p.id, usd: Number(edit.usd) || 0, standard: Number(edit.standard) || 0, premium: Number(edit.premium) || 0, yearly: !!(p.yearly && edit.yearly), ...(per ? { renews: edit.renews || null, included: edit.included === '' ? null : Number(edit.included) } : {}) }), 'Saved'); };
+  const go = (url, t) => <a className="text-[#5f6ca3] hover:underline" href={url} target="_blank" rel="noopener noreferrer">{t}</a>;
+  const num = (k, t, more) => <label className="block flex-1 min-w-[140px]"><span className={label}>{t}</span><input className={`${field} bg-white`} type="number" min="0" step="0.01" value={edit[k]} onChange={(e) => set({ [k]: e.target.value })} {...more} data-testid={`credit-${k}-${x.id}`} /></label>;
+  if (edit) return (
+    <form onSubmit={save} className={`${className} space-y-3`}>
+      <label className="block"><span className={label}>Which subscription do you have?</span>
+        <select className={`${field} bg-white`} value={edit.plan} onChange={(e) => set({ plan: e.target.value, included: '' })} required data-testid={`credit-plan-${x.id}`}><option value="" disabled>Choose</option>{plans.list.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></label>
+      {p && p.id !== 'prepaid' && !p.seats && !p.usd && <p className="text-[12.5px] text-amber-700 px-1">{p.name} has no credit for an API key. The agents only use credit that you buy apart from it.</p>}
+      {p?.seats && <div className="flex flex-wrap gap-2">{num('standard', `Standard seats ($${p.seats[0]} each)`, { step: 1 })}{num('premium', `Premium seats ($${p.seats[1]} each)`, { step: 1 })}</div>}
+      {p?.yearly && <label className="flex items-center justify-between text-[13px] text-zinc-700 px-1">Paid per year<Switch checked={edit.yearly} onCheckedChange={(v) => set({ yearly: v })} /></label>}
+      {per > 0 && (<>
+        <p className="text-[12.5px] text-zinc-600 px-1">{p.name} comes with {money(per)} a {p.yearly && edit.yearly ? 'year' : 'month'} for the API. You have to claim it once: {go(plans.url, plans.where)}. Link it to the organization your key is from.</p>
+        <div className="flex flex-wrap gap-2">{num('included', 'Left of it now, in dollars', { placeholder: per.toFixed(2), max: per })}
+          <label className="block flex-1 min-w-[140px]"><span className={label}>Starts again on</span><input className={`${field} bg-white`} type="date" value={edit.renews} onChange={(e) => set({ renews: e.target.value })} required data-testid={`credit-renews-${x.id}`} /></label></div></>)}
+      {p && num('usd', 'Bought credit that is left now, in dollars', { placeholder: '0.00', required: p.id === 'prepaid' })}
+      {p && <p className="text-[12px] text-zinc-500 px-1">You find both on the {go(x.billing, `billing page of ${x.maker}`)}.</p>}
+      <div className="flex gap-2 items-center">{c && <button type="button" className="text-[12.5px] text-zinc-500 hover:underline" onClick={() => run(() => api.delete(`/ai/usage/credit/${x.id}`), 'Noxdock doesn’t keep track any more')}>Don't keep track</button>}<span className="flex-1" />
+        <button type="button" className={softBtn} onClick={() => setEdit(null)}>Cancel</button><button type="submit" className={primary} disabled={busy || !p} data-testid={`credit-save-${x.id}`}>Save</button></div>
+    </form>);
   return (
-    <div className="mt-3 pt-3 border-t border-zinc-200 flex items-center gap-3 text-[13px]">
-      <span className="flex-1 text-zinc-600">{c ? <><strong className={`font-semibold tabular-nums ${c.level ? 'text-red-600' : 'text-zinc-900'}`}>About {money(c.left)} left</strong><span className="block text-[12px] text-zinc-500">{money(c.filled)} filled in {ago(c.at)}, minus what Noxdock used since</span></>
-        : <>Credit left: {manager ? 'not filled in yet' : 'the Manager can fill this in'}</>}</span>
-      {manager && <button type="button" className={`${softBtn} shrink-0`} onClick={() => setEdit('')} data-testid={`credit-edit-${x.id}`}>{c ? 'Topped up' : 'Fill in'}</button>}
+    <div className={`${className} flex items-center gap-3 text-[13px]`} data-testid={`credit-${x.id}`}>
+      <span className="flex-1 min-w-0 text-zinc-600">{c ? <><strong className={`font-semibold tabular-nums ${c.level ? 'text-red-600' : 'text-zinc-900'}`}>About {money(c.left)} left</strong>
+        <span className="block text-[12px] text-zinc-500">{c.plan_name || 'Bought credit'}{c.per > 0 && `, ${money(c.included)} of ${money(c.per)}, starts again on ${onDay(c.renews)}`}{c.per > 0 && c.bought > 0 && `, and ${money(c.bought)} bought`}{!c.per && c.plan_name && ', only bought credit counts'}</span></>
+        : <>Subscription and credit: {manager ? 'not filled in yet' : 'the Manager can fill this in'}</>}</span>
+      {manager && <button type="button" className={`${softBtn} shrink-0`} onClick={open} data-testid={`credit-edit-${x.id}`}>{c ? 'Change' : 'Fill in'}</button>}
     </div>);
 }
+
 export function UseDialog({ open, onClose }) {
   const [use, setUse] = useState(null);
   const [limit, setLimit] = useState('');
@@ -265,7 +289,7 @@ export function UseDialog({ open, onClose }) {
               <section key={x.id} className="rounded-2xl bg-zinc-50 vdc-soft-panel p-4" data-testid={`use-${x.id}`}>
                 <div className="flex items-center gap-2.5"><AiIcon ai={x.id} /><p className="flex-1 text-[14px] font-semibold text-zinc-900">{x.name}</p>{x.connected ? <a className="text-[12px] text-[#5f6ca3] hover:underline inline-flex items-center gap-1" href={x.page} target="_blank" rel="noopener noreferrer">At {x.maker}<ExternalLink className="w-3 h-3" /></a> : <span className="text-[12px] text-zinc-500">No key linked</span>}</div>
                 {(x.connected || x.month.calls > 0) && <div className="mt-3 grid grid-cols-2 gap-3"><Sum name="Today" t={x.today} /><Sum name="This month" t={x.month} /></div>}
-                {x.connected && <Credit x={x} c={use.credit[x.id]} manager={use.manager} reload={load} />}
+                {x.connected && <Credit x={x} plans={use.plans[x.id]} c={use.credit[x.id]} manager={use.manager} reload={load} />}
                 {x.models.length > 1 && <ul className="mt-3 text-[12.5px] text-zinc-600">{x.models.map((m) => <li key={m.name} className="flex justify-between py-0.5"><span>{m.name}</span><span className="tabular-nums">{money(m.usd)}</span></li>)}</ul>}
                 {x.month.unpriced > 0 && <p className="mt-2 text-[12px] text-amber-700">{x.month.unpriced} answers came from a model whose price Noxdock doesn't know. Their cost is not in here.</p>}
               </section>))}
@@ -277,7 +301,7 @@ export function UseDialog({ open, onClose }) {
                 <p className="mt-1.5 text-[11.5px] text-zinc-500 flex gap-3">{use.ais.map((x) => <span key={x.id} className="inline-flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${AI_TONE[x.id]}`} />{x.name}</span>)}</p></div>)}
             {use.manager && (
               <form onSubmit={save} className="flex items-end gap-2"><label className="flex-1"><span className={label}>Warn when the month gets close to (US dollar)</span><input className={field} type="number" min="1" max="100000" step="1" value={limit} onChange={(e) => setLimit(e.target.value)} required data-testid="use-limit" /></label><button type="submit" className={softBtn} disabled={Number(limit) === use.warn_at}>Save</button></form>)}
-            <p className="text-[12px] text-zinc-500">{use.since ? `Counted since ${use.since}` : 'Nothing counted yet'}, prices of {use.prices_of}. Anthropic and OpenAI don't let Noxdock ask how much credit is left, so that is a sum too. The warning doesn't stop the agents; a hard limit is set at Anthropic or OpenAI. Microsoft 365 Copilot has a licence per person, so there is nothing to count.</p>
+            <p className="text-[12px] text-zinc-500">{use.since ? `Counted since ${use.since}` : 'Nothing counted yet'}, prices of {use.prices_of}. Anthropic and OpenAI don't let Noxdock ask how much credit is left, so that is a sum too. The warning doesn't stop the agents; a hard limit is set at Anthropic or OpenAI. Microsoft 365 Copilot is in the licence of each person, so there is nothing to count.</p>
           </div>
         )}
       </DialogContent>
@@ -285,7 +309,7 @@ export function UseDialog({ open, onClose }) {
   );
 }
 
-function Connect({ x, manager, reload }) {
+function Connect({ x, c, manager, reload }) {
   const confirm = useConfirm();
   const [key, setKey] = useState('');
   const [app, setApp] = useState(null);
@@ -305,6 +329,8 @@ function Connect({ x, manager, reload }) {
         {x.personal && manager && !app && <button type="button" className={softBtn} disabled={busy} onClick={setup}>{x.ready ? 'Change' : 'Set up'}</button>}
         {!x.personal && x.connected && manager && <button type="button" className={softBtn} disabled={busy} onClick={async () => { if (await confirm({ title: `Disconnect ${x.name}?`, description: 'Agents that work with it stop until you add a key again.', confirmLabel: 'Disconnect' })) run(() => api.delete(`/ai/${x.id}/key`), 'Disconnected'); }}>Disconnect</button>}
       </div>
+      {!x.personal && x.connected && <Credit x={x} plans={x.plans} c={c} manager={manager} reload={reload} />}
+      {x.personal && x.account && <p className="mt-2 text-[12px] text-zinc-500">A prompt costs nothing extra: it's in everyone's Microsoft 365 Copilot licence.</p>}
       {!x.personal && manager && !x.connected && (
         <form className="mt-3" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api.put(`/ai/${x.id}/key`, { key }), `${x.name} is connected`)) setKey(''); }}>
           <div className="flex gap-2"><input className={`${field} bg-white`} type="password" autoComplete="new-password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={x.hint} aria-label={`API key of ${x.maker}`} required minLength={10} />
@@ -396,7 +422,7 @@ export function AgentsDialog({ open, start, onClose, onWork }) {
               </li>))}</ul>
             {ai.rights.make && <button type="button" className={softBtn} onClick={() => setEdit(fresh(ai.ais.find((i) => i.connected && i.allowed) || ai.ais.find((i) => i.allowed) || ai.ais[0]))} data-testid="agent-new"><Plus className="w-4 h-4" />New agent</button>}
             <div data-testid="programs"><span className={label}>Programs the agents work with</span><div className="space-y-2">{ai.programs.map((p) => <Program key={p.id} p={p} manager={ai.manager} rights={ai.rights} reload={load} />)}</div></div>
-            <div><span className={label}>Connected AIs</span><div className="space-y-2">{ai.ais.map((i) => <Connect key={i.id} x={i} manager={ai.manager} reload={load} />)}</div></div>
+            <div><span className={label}>Connected AIs</span><div className="space-y-2">{ai.ais.map((i) => <Connect key={i.id} x={i} c={ai.use.credit[i.id]} manager={ai.manager} reload={load} />)}</div></div>
           </div>
         )}
       </DialogContent>

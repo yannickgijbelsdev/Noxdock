@@ -428,7 +428,7 @@ async def claude(s: dict, system: str, tools: list, messages: list) -> dict:
             msg = ""
         raise RuntimeError(f"Claude API {r.status_code}: {msg[:200]}")
     d = r.json()
-    await U.count("claude", s["model"], d.get("usage"))
+    d["usd"] = await U.count("claude", s["model"], d.get("usage"))
     if d.get("stop_reason") in ("max_tokens", "refusal", "model_context_window_exceeded"):       # half an answer must not count as finished work
         raise RuntimeError("Claude didn't want to do this" if d["stop_reason"] == "refusal" else "Claude's answer was cut off (too long)")
     return d
@@ -522,7 +522,7 @@ async def advance(run_id: str, decision: Optional[dict] = None):
         messages.append({"role": "assistant", "content": content, **({"raw": resp["raw"]} if resp.get("raw") else {})})
         u = resp.get("usage") or {}
         await C.db().agent_runs.update_one({"id": run_id}, {"$set": {"messages": messages}, "$inc": {
-            "steps": 1, "usage.input_tokens": int(u.get("input_tokens") or 0), "usage.output_tokens": int(u.get("output_tokens") or 0)}})
+            "steps": 1, "usd": resp.get("usd") or 0.0, "unpriced": 1 if resp.get("usd") is None and use["ai"] != "copilot" else 0, "usage.input_tokens": int(u.get("input_tokens") or 0), "usage.output_tokens": int(u.get("output_tokens") or 0)}})
         text = "\n".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
         if text:
             await _log(run_id, "text", text=text[:4000])
@@ -631,7 +631,17 @@ def _for(staff: dict, run: dict) -> dict:
     """Copilot answers from somebody's own mail and files: others see that it ran, not what it said."""
     if run.get("private") and run.get("staff_id") != staff["id"]:
         run = {**run, "summary": f"Only {run['private_to']} sees this", "log": [{k: v for k, v in e.items() if k != "text"} for e in run.get("log") or []]}
-    return {**run, "mine": run.get("staff_id") == staff["id"]}
+    return {**run, "usd": price(run), "mine": run.get("staff_id") == staff["id"]}
+
+
+def price(run: dict) -> Optional[float]:
+    """What a run cost, in dollars, an estimate. None: not known, or Copilot (that's in the licence)."""
+    if run.get("ai") == "copilot" or run.get("unpriced"):
+        return None
+    if run.get("usd") is not None:
+        return run["usd"]
+    u = run.get("usage") or {}         # from before this was kept per run
+    return U.cost(run.get("model") or "", int(u.get("input_tokens") or 0), 0, int(u.get("output_tokens") or 0)) if u.get("output_tokens") else None
 
 
 USUAL = 25                       # seconds, before there is anything to compare with
@@ -676,12 +686,13 @@ async def my_work(request: Request):
     for r in rows:
         last = next((e for e in reversed(r.get("log") or []) if e.get("kind") in ("tool_call", "tool_result", "text", "start")), {})
         x = {k: r.get(k) for k in ("id", "task_id", "task_title", "status", "agent_id", "agent_name", "ai", "created_at", "ended_at", "steps", "summary", "fix")}
+        x["usd"] = price(r)
         x["doing"] = last.get("tool") if last.get("kind") == "tool_call" else None
         if r["status"] in ACTIVE:
             x["progress"] = {"worked": round(worked(r), 1), "usual": round(await usual(r), 1)}
             x["asks"] = ((r.get("pending") or {}).get("metas") or [None])[0]
         out.append(x)
-    return {"runs": out}
+    return {"runs": out, "credit": await U.credit(await U.settings()) if out else {}}
 
 
 @router.post("/agent/runs/{run_id}/seen")

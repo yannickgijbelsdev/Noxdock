@@ -3,11 +3,14 @@
 Every answer is counted where it comes in (ai.py), so work of agents, planned tasks and flows all count. The cost is our own sum with
 the list prices below; the bill of the maker is what counts. Microsoft 365 Copilot has a licence per person and no key.
 
-What is left of the credit: neither Anthropic nor OpenAI lets a program ask for it. So the Manager fills in what their page says, and
-we take off what Noxdock uses from then on. Use of the same key elsewhere isn't in it.
+What is left of the credit: neither Anthropic nor OpenAI lets a program ask for it. So the Manager says how it is paid (bought credit,
+or a subscription that comes with credit for the API) and what their page says is left, and we take off what Noxdock uses from then on.
+Credit of a subscription goes first, ends with its period and then starts again. Use of the same key elsewhere isn't in it.
 """
 import logging
+from calendar import monthrange
 from datetime import datetime, timedelta
+from typing import Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
@@ -27,6 +30,18 @@ PRICES = {
     "claude-haiku-5-5": [(.10, .01, .50), (.50, .05, 2.50), 100_000],
     "gpt-6.3-astra": [(8, .40, 40), (16, .80, 60), 272_000], "gpt-6.2-sol": [(2, .10, 10), (4, .20, 15), 272_000],
     "gpt-6.1-terra": [(1, .05, 5), (2, .10, 7.5), 272_000], "gpt-6-luna": [(.10, .01, .50), (.20, .02, .75), 272_000],
+}
+# What comes with a subscription, in dollars a month for the API. Seats: per standard and premium seat together, up to `most`.
+# It has to be claimed once, by linking the subscription to the organization of the key. Checked 2 January 2027:
+# platform.claude.com/docs/en/about-claude/api-credits-for-subscribers and help.openai.com/en/articles/20001626
+PLANS = {
+    "claude": {"where": "claude.ai, Settings, Billing, API credits", "url": "https://claude.ai/settings/billing", "list": [
+        {"id": "prepaid", "name": "No subscription, only bought credit", "usd": 0}, {"id": "pro", "name": "Claude Pro", "usd": 0}, {"id": "max", "name": "Claude Max", "usd": 100},
+        {"id": "ultra", "name": "Claude Ultra", "usd": 200}, {"id": "team", "name": "Claude Team", "seats": [20, 100], "most": 500}, {"id": "enterprise", "name": "Claude Enterprise", "usd": 0}]},
+    "openai": {"where": "ChatGPT, Settings, Billing, API credits", "url": "https://chatgpt.com/#settings/Billing", "list": [
+        {"id": "prepaid", "name": "No subscription, only bought credit", "usd": 0}, {"id": "plus", "name": "ChatGPT Go or Plus", "usd": 0}, {"id": "pro100", "name": "ChatGPT Pro 100", "usd": 100},
+        {"id": "pro200", "name": "ChatGPT Pro 200", "usd": 200}, {"id": "pro500", "name": "ChatGPT Pro 500", "usd": 500},
+        {"id": "business", "name": "ChatGPT Business", "seats": [20, 100], "most": 500, "yearly": True}, {"id": "enterprise", "name": "ChatGPT Enterprise or Edu", "usd": 0}]},
 }
 PAGES = {"claude": "https://platform.claude.com/usage", "openai": "https://platform.openai.com/usage"}
 BILLING = {"claude": "https://platform.claude.com/settings/billing", "openai": "https://platform.openai.com/settings/organization/billing/overview"}
@@ -55,12 +70,13 @@ def today() -> str:
 
 
 async def count(ai: str, model: str, u: dict):
-    """Never in the way of the work itself."""
+    """What this answer cost, in dollars (None: not known). Never in the way of the work itself."""
     try:
         inp, cached, out = tokens(ai, u or {})
         usd = cost(model, inp, cached, out)
         await C.db().ai_usage.update_one({"day": today(), "ai": ai, "model": model}, {"$inc": {
             "calls": 1, "input": inp, "output": out, "usd": usd or 0.0, "unpriced": 1 if usd is None else 0}}, upsert=True)
+        return usd
     except Exception:  # noqa: BLE001
         logger.exception("counting what an AI used")
 
@@ -74,18 +90,49 @@ async def settings() -> dict:
     return {"warn_at": float(s.get("warn_at") or WARN_AT), "credit": s.get("credit") or {}}
 
 
-async def spent(ai: str) -> float:
-    """Ever, with this AI."""
-    return sum(r["usd"] for r in await C.db().ai_usage.find({"ai": ai}, {"_id": 0, "usd": 1}).to_list(50000))
+async def spent(ai: str, before: str = "9") -> float:
+    """Ever with this AI, up to a day (YYYY-MM-DD, not that day itself)."""
+    return sum(r["usd"] for r in await C.db().ai_usage.find({"ai": ai, "day": {"$lt": before}}, {"_id": 0, "usd": 1}).to_list(50000))
+
+
+def plan_of(ai: str, pid: str) -> Optional[dict]:
+    return next((p for p in PLANS.get(ai, {"list": []})["list"] if p["id"] == pid), None)
+
+
+def included(p: dict, standard: int = 0, premium: int = 0, yearly: bool = False) -> float:
+    """The credit that comes with a period of this subscription."""
+    usd = min(p["most"], standard * p["seats"][0] + premium * p["seats"][1]) if p.get("seats") else p["usd"]
+    return float(usd * (12 if yearly and p.get("yearly") else 1))
+
+
+def later(day: str, months: int) -> str:
+    """The same day of the month, or the last one when that month is shorter."""
+    y, m, d = map(int, day.split("-"))
+    y, m = y + (m - 1 + months) // 12, (m - 1 + months) % 12 + 1
+    return f"{y:04d}-{m:02d}-{min(d, monthrange(y, m)[1]):02d}"
+
+
+async def left(ai: str, x: dict) -> dict:
+    """Follows the credit from the moment it was filled in, one period after the other, until today."""
+    p = plan_of(ai, x.get("plan") or "prepaid") or PLANS[ai]["list"][0]
+    bought, per, now = float(x.get("usd") or 0), float(x.get("per") or 0), today()
+    had, mark, renews, n = float(x.get("included") or 0) if per else 0.0, x["spent"], x.get("renews") if per else None, 0
+    while renews and later(x["renews"], n * x["months"]) <= now and n < 600:
+        renews = later(x["renews"], n * x["months"])
+        upto = await spent(ai, renews)                 # days are counted whole: the day it renews belongs to the new period
+        bought -= max(0.0, max(0.0, upto - mark) - had)
+        had, mark, n = per, max(upto, mark), n + 1
+    used = max(0.0, await spent(ai) - mark)
+    inc, bought = max(0.0, had - used), max(0.0, bought - max(0.0, used - had))
+    total, whole = inc + bought, per + float(x.get("usd") or 0)
+    return {"plan": p["id"], "plan_name": None if p["id"] == "prepaid" else p["name"], "per": per, "included": inc, "bought": bought, "left": total, "whole": whole, "at": x["at"],
+            "renews": later(x["renews"], n * x["months"]) if renews else None, "months": x.get("months") or 1, "standard": x.get("standard") or 0, "premium": x.get("premium") or 0,
+            "level": "over" if total <= 0 else "near" if total <= whole * .15 else ""}
 
 
 async def credit(s: dict) -> dict:
-    """{ai: {filled, at, left, level}} for the AIs whose credit was filled in."""
-    out = {}
-    for ai, x in s["credit"].items():
-        used = await spent(ai) - x["spent"]
-        out[ai] = {"filled": x["usd"], "at": x["at"], "left": max(0.0, x["usd"] - used), "level": "over" if used >= x["usd"] else "near" if used >= x["usd"] * .85 else ""}
-    return out
+    """For the AIs of which the Manager filled in how they are paid."""
+    return {ai: await left(ai, x) for ai, x in s["credit"].items() if ai in PLANS}
 
 
 async def short() -> dict:
@@ -116,7 +163,7 @@ async def usage(request: Request):
                     "today": total([r for r in mine if r["day"] == day]), "month": total(month),
                     "models": sorted(({"name": dict(AIS[k]["models"]).get(m, m), **total([r for r in month if r["model"] == m])} for m in {r["model"] for r in month}), key=lambda x: -x["usd"])})
     days = [(datetime.fromisoformat(day) - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(13, -1, -1)]
-    return {**await short(), "ais": out, "since": first[0]["day"] if first else None, "prices_of": CHECKED, "manager": C.is_manager(staff),
+    return {**await short(), "ais": out, "since": first[0]["day"] if first else None, "prices_of": CHECKED, "plans": PLANS, "manager": C.is_manager(staff),
             "days": [{"day": d, **{k: sum(r["usd"] for r in rows if r["day"] == d and r["ai"] == k) for k in KEYED}} for d in days]}
 
 
@@ -133,15 +180,45 @@ async def set_limit(body: LimitIn, request: Request):
 
 
 class CreditIn(BaseModel):
-    usd: float = Field(ge=0, le=1000000)          # 0: don't keep track
+    plan: str = Field("prepaid", max_length=20)
+    usd: float = Field(0, ge=0, le=1000000)               # bought credit that is left now
+    included: Optional[float] = Field(None, ge=0, le=1000000)      # of the credit of the subscription, left now. None: all of it
+    standard: int = Field(0, ge=0, le=5000)
+    premium: int = Field(0, ge=0, le=5000)
+    yearly: bool = False
+    renews: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 @router.put("/credit/{ai}")
 async def set_credit(ai: str, body: CreditIn, request: Request):
     boss = await C.require_manager(request)
-    if ai not in BILLING:
+    if ai not in PLANS:
         raise HTTPException(404, "Unknown AI")
-    key = f"credit.{ai}"
-    await C.db().settings.update_one({"_id": "agent"}, {"$set": {key: {"usd": body.usd, "spent": await spent(ai), "at": C.iso()}}} if body.usd else {"$unset": {key: ""}}, upsert=True)
-    await C.audit(boss, "ai.credit", ai, usd=body.usd)
+    p = plan_of(ai, body.plan)
+    if not p:
+        raise HTTPException(400, "Unknown subscription")
+    per = included(p, body.standard, body.premium, body.yearly)
+    x = {"plan": p["id"], "usd": body.usd, "per": per, "spent": await spent(ai), "at": C.iso()}
+    if p.get("seats") and not per:
+        raise HTTPException(400, "Fill in how many seats you have")
+    if per:
+        try:
+            ok = today() < datetime.fromisoformat(body.renews or "").strftime("%Y-%m-%d") <= later(today(), 12 if body.yearly else 1)
+        except ValueError:
+            ok = False
+        if not ok:
+            raise HTTPException(400, f"Fill in when the subscription is paid next: a day within {'a year' if body.yearly else 'a month'} from now")
+        x.update(included=per if body.included is None else min(per, body.included), renews=body.renews, months=12 if body.yearly and p.get("yearly") else 1, standard=body.standard, premium=body.premium)
+    await C.db().settings.update_one({"_id": "agent"}, {"$set": {f"credit.{ai}": x}}, upsert=True)
+    await C.audit(boss, "ai.credit", ai, plan=p["name"], usd=body.usd)
+    return await short()
+
+
+@router.delete("/credit/{ai}")
+async def forget_credit(ai: str, request: Request):
+    boss = await C.require_manager(request)
+    if ai not in PLANS:
+        raise HTTPException(404, "Unknown AI")
+    await C.db().settings.update_one({"_id": "agent"}, {"$unset": {f"credit.{ai}": ""}})
+    await C.audit(boss, "ai.credit", ai, plan="not kept track of")
     return await short()

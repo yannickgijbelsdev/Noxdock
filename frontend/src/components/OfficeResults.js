@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import Answer from './Answer';
 import BrandMark from './BrandMark';
 import { primary, softBtn } from './bits';
+import { money, onDay } from './OfficeWork';
 import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { AlertTriangle, Check, ChevronDown, Copy, Loader2, X } from '../lib/icons';
@@ -18,7 +19,17 @@ const words = (r, t) => {
   return x > 1.6 ? 'Takes longer than usual, still at work' : x > 0.75 ? 'Almost ready' : r.steps ? 'Working on it' : 'Reading your question';
 };
 
-function Busy({ r, onOpen, reload }) {
+/* What this prompt cost, and right beside it what is left. Our own sum, so always "about". */
+const cents = (v) => (v > 0 && v < 0.1 ? (v < 0.001 ? '< $0.001' : `$${v.toFixed(3)}`) : money(v));
+export function Price({ r, c, onUse }) {
+  if (r.ai === 'copilot') return <p className="text-[12.5px] text-zinc-500" data-testid="result-price">No extra cost, it's in your Copilot licence</p>;
+  const cost = r.usd === null || r.usd === undefined ? 'Cost not known' : busy(r) ? `About ${cents(r.usd)} so far` : `About ${cents(r.usd)} for this prompt`;
+  return (
+    <button type="button" className="min-h-[32px] text-left text-[12.5px] text-zinc-500 hover:text-zinc-800 tabular-nums" onClick={onUse} title="Show what the agents use" data-testid="result-price">{cost}{' · '}
+      {c ? <><strong className={`font-semibold ${c.level ? 'text-red-600' : 'text-zinc-800'}`}>about {money(c.left)} left</strong>{c.plan_name ? ` with ${c.plan_name}` : ' of your credit'}{c.renews ? `, new credit on ${onDay(c.renews)}` : ''}</> : <span className="underline">fill in your subscription to see what is left</span>}</button>);
+}
+
+function Busy({ r, price, onOpen, reload }) {
   const [t, setT] = useState(r.progress.worked);
   const waits = r.status === 'waiting_approval';
   useEffect(() => {
@@ -35,15 +46,17 @@ function Busy({ r, onOpen, reload }) {
       <div className="mt-2.5 flex items-center gap-3 text-[13px] text-zinc-600 min-h-[36px]"><span className="flex-1 min-w-0">{words(r, t)}</span>
         {waits ? <button type="button" className={primary} onClick={() => onOpen(r.id)} data-testid="result-review">Look and decide</button>
           : <button type="button" className={softBtn} onClick={() => api.post(`/agent/runs/${r.id}/stop`).then(reload).catch((e) => toast.error(errText(e)))} data-testid="result-stop">Stop</button>}</div>
+      {r.steps > 0 && price}
     </div>
   );
 }
 
 export default function Results({ refresh, onOpen, onConnect, onUse }) {
   const [runs, setRuns] = useState([]);
+  const [credit, setCredit] = useState({});
   const [open, setOpen] = useState(null);       // null: the newest one
   const [trying, setTrying] = useState(false);
-  const load = useCallback(() => api.get('/agent/mine').then(({ data }) => setRuns(data.runs)).catch(() => {}), []);
+  const load = useCallback(() => api.get('/agent/mine').then(({ data }) => { setRuns(data.runs); setCredit(data.credit || {}); }).catch(() => {}), []);
   useEffect(() => { setOpen(null); load(); }, [refresh, load]);
   useLive(useCallback((m) => { if (['agent.run', 'agent.approval', 'agent.finished'].includes(m.t)) load(); }, [load]));
   const some = runs.some(busy);
@@ -54,7 +67,7 @@ export default function Results({ refresh, onOpen, onConnect, onUse }) {
   const again = async (r) => { setTrying(true); try { await api.post(`/tasks/${r.task_id}/run`); await away(r); setOpen(null); await load(); } catch (e) { toast.error(errText(e)); } finally { setTrying(false); } };
   const copy = (r) => navigator.clipboard.writeText(r.summary || '').then(() => toast.success('Copied')).catch(() => toast.error('Copying isn’t allowed here'));
   return (
-    <div className="pointer-events-auto w-full max-w-[720px] lg:max-w-[clamp(440px,calc(100vw-800px),720px)] rounded-[24px] bg-white clara-soft shadow-[0_18px_50px_rgba(16,24,40,0.2)] overflow-hidden divide-y divide-zinc-200" aria-live="polite" data-testid="office-results">
+    <div className="pointer-events-auto w-full max-w-[720px] lg:max-w-[clamp(440px,calc(100vw-800px),720px)] rounded-[24px] bg-white clara-soft shadow-[0_18px_50px_rgba(16,24,40,0.2)] overflow-hidden divide-y divide-zinc-100" aria-live="polite" data-testid="office-results">
       {runs.slice(0, 3).map((r) => {
         const on = r === now, bad = ['failed', 'stopped'].includes(r.status);
         return (
@@ -70,9 +83,10 @@ export default function Results({ refresh, onOpen, onConnect, onUse }) {
               </button>
               {!busy(r) && <button type="button" className="w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" onClick={() => away(r)} title="Put away (it stays in History)" aria-label="Put away" data-testid="result-away"><X className="w-4 h-4" /></button>}
             </div>
-            {on && busy(r) && <Busy r={r} onOpen={onOpen} reload={load} />}
+            {on && busy(r) && <Busy r={r} price={<Price r={r} c={credit[r.ai]} onUse={onUse} />} onOpen={onOpen} reload={load} />}
             {on && !busy(r) && (<>
               <div className={`px-4 pb-3 overflow-y-auto max-h-[min(38vh,400px)] text-[14px] leading-relaxed ${r.status === 'failed' ? 'text-red-600' : 'text-zinc-800'}`} tabIndex={0} data-testid="result-text"><Answer text={r.summary} /></div>
+              <div className="px-4 pb-2"><Price r={r} c={credit[r.ai]} onUse={onUse} /></div>
               <div className="px-3 pb-3 flex flex-wrap items-center gap-2">
                 {bad && r.fix === 'key' && <button type="button" className={primary} onClick={onConnect}>Open the agents</button>}
                 {bad && r.fix === 'credit' && <button type="button" className={primary} onClick={onUse}>Show the credit</button>}

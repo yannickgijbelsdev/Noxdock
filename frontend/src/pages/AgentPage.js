@@ -9,6 +9,7 @@ import { api, ago, errText } from '../lib/api';
 import { useLive } from '../lib/live';
 import { useAuth } from '../contexts/AuthContext';
 import { ListChecks, Plug, Plus, RotateCcw, Check, X, Loader2 } from '../lib/icons';
+import { money } from '../components/OfficeWork';
 import BrandMark from '../components/BrandMark';
 
 /* The Noxdock agent: runs (with approvals), and for admins the switch, the Claude API key and the connectors. */
@@ -30,7 +31,7 @@ export function RunView({ runId, onClose }) {
     <Dialog open={!!runId} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="bg-white border-0 clara-soft text-zinc-900 max-w-2xl rounded-[28px] p-6 max-h-[88vh] flex flex-col">
         <DialogHeader><DialogTitle className="font-display text-xl flex items-center gap-2"><BrandMark brand={run?.ai || 'claude'} className="w-5 h-5" />{run?.task_title || 'Run'}</DialogTitle>
-          <DialogDescription className="text-zinc-500">{run ? <>Started by {run.by} · {ago(run.created_at)} · {run.steps} steps · {(run.usage?.input_tokens || 0) + (run.usage?.output_tokens || 0)} tokens</> : '…'}</DialogDescription></DialogHeader>
+          <DialogDescription className="text-zinc-500">{run ? <>Started by {run.by} · {ago(run.created_at)} · {run.steps} steps · {run.ai === 'copilot' ? 'in the Copilot licence' : run.usd === null || run.usd === undefined ? 'cost not known' : `about ${money(run.usd)}`}</> : '…'}</DialogDescription></DialogHeader>
         {run && (
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 mt-2 pr-1" data-testid="run-log">
             {run.prompt && <div className="rounded-2xl px-3.5 py-2.5 text-[13px] bg-[#7380b6]/8 border border-[#7380b6]/20" data-testid="run-prompt"><p className="text-[11px] text-zinc-400 mb-0.5">{run.by} asked</p><p className="whitespace-pre-wrap break-words text-zinc-900">{run.prompt}</p></div>}
@@ -194,7 +195,7 @@ export function RunsDialog({ open, onClose, onRun }) {
                 <li key={r.id}><button type="button" className="w-full text-left py-3 px-2 flex items-center gap-3 hover:bg-zinc-50 rounded-xl" onClick={() => onRun(r.id)} data-testid={`run-${r.id}`}>
                   <BrandMark brand={r.ai || 'claude'} className="w-4 h-4" />
                   <span className="flex-1 min-w-0"><span className="block text-[13.5px] text-zinc-900 truncate">{r.task_title}</span>
-                    <span className="block text-[11.5px] text-zinc-400 truncate">{r.agent_id && r.agent_id !== 'agent' ? `${r.agent_name} · ` : ''}{r.by} · {r.hidden ? 'private · ' : ''}{ago(r.created_at)} · {r.steps} steps{r.summary ? ` · ${r.summary}` : ''}</span></span>
+                    <span className="block text-[11.5px] text-zinc-400 truncate">{r.agent_id && r.agent_id !== 'agent' ? `${r.agent_name} · ` : ''}{r.by} · {r.hidden ? 'private · ' : ''}{ago(r.created_at)} · {r.steps} steps{r.usd ? ` · about ${money(r.usd)}` : ''}{r.summary ? ` · ${r.summary}` : ''}</span></span>
                   <Pill tone={RUN_STATUS[r.status]?.[1]}>{RUN_STATUS[r.status]?.[0]}</Pill></button></li>
               ))}
             </ul>

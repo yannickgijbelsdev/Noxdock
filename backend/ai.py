@@ -76,7 +76,7 @@ async def openai(s: dict, system: str, tools: list, messages: list) -> dict:
     if r.status_code >= 400:
         raise RuntimeError(f"OpenAI API {r.status_code}: {_why(r)}")
     d = r.json()
-    await U.count("openai", s["model"], d.get("usage"))      # also when its answer turns out to be no use
+    usd = await U.count("openai", s["model"], d.get("usage"))      # also when its answer turns out to be no use
     content = []
     for it in d.get("output") or []:
         if it.get("type") == "message":
@@ -93,7 +93,7 @@ async def openai(s: dict, system: str, tools: list, messages: list) -> dict:
         raise RuntimeError("ChatGPT's answer was cut off (" + str((d.get("incomplete_details") or {}).get("reason") or "too long") + ")")
     if not content:
         raise RuntimeError("ChatGPT gave no answer")
-    return {"content": content, "usage": d.get("usage") or {}, "raw": d["output"]}
+    return {"content": content, "usage": d.get("usage") or {}, "raw": d["output"], "usd": usd}
 
 
 def _why(r: httpx.Response) -> str:
@@ -173,7 +173,7 @@ async def overview(request: Request):
     ms = await P.state(staff["id"])
     return {"on": s["enabled"], "manager": C.is_manager(staff), "rights": r, "programs": await programs.state(staff), "use": await U.short(),
             "agents": [{**a, "can": T.for_agent(a, links), "allowed": r["use"] and R.has(r, "ais", a["ai"])} for a in (chief, *own)],
-            "ais": [{"id": k, "allowed": R.has(r, "ais", k), "name": a["name"], "maker": a["maker"], "hint": a.get("hint"), "url": a.get("url"), "personal": k not in KEYED,
+            "ais": [{"id": k, "allowed": R.has(r, "ais", k), "name": a["name"], "maker": a["maker"], "hint": a.get("hint"), "url": a.get("url"), "billing": U.BILLING.get(k), "plans": U.PLANS.get(k), "personal": k not in KEYED,
                      "connected": bool(key_of(s, k)) if k in KEYED else bool(ms["account"]), **({"ready": ms["ready"], "account": ms["account"]} if k not in KEYED else {}),
                      "models": [{"id": m, "name": n} for m, n in a["models"]]} for k, a in AIS.items()],
             "connectors": [{"id": c["id"], "name": c["name"]} for c in links],

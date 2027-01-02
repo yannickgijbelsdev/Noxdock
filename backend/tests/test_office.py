@@ -386,7 +386,7 @@ def test_what_the_keys_use(monkeypatch):
     put("ai_usage", {"day": day, "ai": "claude", "model": "claude-sonnet-5-6", "calls": 1, "input": 1, "output": 1, "usd": 9.0, "unpriced": 0})
     left = c.get("/api/ai/usage").json()["credit"]["claude"]
     assert left["left"] == 1 and left["level"] == "near"
-    assert c.put("/api/ai/usage/credit/claude", json={"usd": 0}).json()["credit"] == {} and c.put("/api/ai/usage/credit/copilot", json={"usd": 5}).status_code == 404
+    assert c.delete("/api/ai/usage/credit/claude").json()["credit"] == {} and c.put("/api/ai/usage/credit/copilot", json={"usd": 5}).status_code == 404
     assert c.put("/api/ai/usage/limit", json={"usd": 20}).json()["level"] == "over" and c.get("/api/ai").json()["use"]["level"] == "over"
 
 
@@ -561,3 +561,32 @@ def test_manager_decides_what_a_colleague_may_do_with_agents(monkeypatch):
     c.put(url, json={**base, "use": False})
     assert mia.post("/api/ai/work", json=work).status_code == 403
     assert lotte.post("/api/ai/work", json=work).status_code == 200 and len(calls) == 2       # nothing changed for Lotte
+
+
+def test_credit_of_a_subscription_goes_first_and_starts_again(monkeypatch):
+    import usage as U
+    c = setup_owner()
+    day = ["2027-01-10"]
+    monkeypatch.setattr(U, "today", lambda: day[0])
+
+    def use(d, usd):
+        asyncio.run(core.db().ai_usage.insert_one({"day": d, "ai": "claude", "model": "m", "usd": usd}))
+
+    def now():
+        return c.get("/api/ai/usage").json()["credit"]["claude"]
+    use("2027-01-09", 7)
+    put = lambda **b: c.put("/api/ai/usage/credit/claude", json=b)      # noqa: E731
+    assert put(plan="max").status_code == 400 and put(plan="max", renews="2027-03-01").status_code == 400 and put(plan="team", renews="2027-01-20").status_code == 400
+    assert put(plan="max", renews="2027-01-31", included=40, usd=30).status_code == 200
+    assert now()["left"] == 70 and now()["plan_name"] == "Claude Max" and now()["renews"] == "2027-01-31"
+    use("2027-01-10", 50)                                       # 40 of the subscription, 10 bought
+    assert (now()["included"], now()["bought"]) == (0, 20)
+    day[0] = "2027-02-03"
+    use("2027-01-31", 5)                                        # the new period
+    assert (now()["included"], now()["bought"], now()["renews"]) == (95, 20, "2027-02-28")
+    day[0] = "2027-04-01"
+    assert (now()["included"], now()["bought"], now()["renews"]) == (100, 20, "2027-04-30")
+    use("2027-04-01", 110)
+    assert now()["left"] == 10 and now()["level"] == "near"
+    assert put(plan="team", standard=3, premium=2, renews="2027-04-20").json()["credit"]["claude"]["per"] == 260
+    assert U.included(U.plan_of("openai", "business"), 100, 0, True) == 6000 and U.included(U.plan_of("claude", "pro")) == 0
