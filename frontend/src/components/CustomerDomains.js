@@ -1,13 +1,14 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { card, softBtn, primary, field, Pill } from './bits';
+import { card, softBtn, primary, ghostBtn, iconBtn, field, Pill } from './bits';
 import BrandMark from './BrandMark';
 import { Switch } from './ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { useConfirm } from './ConfirmDialog';
 import { api, ago, errText } from '../lib/api';
-import { Plus, Search, Globe, Trash2, Pencil, History, RefreshCw, RotateCcw, AlertTriangle, ChevronDown, ChevronRight, Loader2, Check, X, ArrowRight } from '../lib/icons';
+import { Plus, Search, Globe, Trash2, Pencil, History, RefreshCw, RotateCcw, AlertTriangle, ChevronDown, Loader2, Check, X, ArrowRight, Mail, Cloud, Lock, MoreHorizontal } from '../lib/icons';
 
 /* A customer's domains and DNS records (in Cloudflare, read and changed through VDC), and the link between their websites and the DNS. */
 const TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'NS'];
@@ -16,17 +17,20 @@ const PROXY = ['A', 'AAAA', 'CNAME'];
 const TTL = [[1, 'Automatic'], [60, '1 minute'], [300, '5 minutes'], [3600, '1 hour'], [86400, '1 day']];
 const ttlText = (t) => (TTL.find(([v]) => v === t) || [0, `${t} s`])[1];
 const SITE = {
-  ok: ['DNS is right', 'green'], missing: ['No DNS record yet', 'amber'], wrong: ['Points elsewhere', 'red'], conflict: ['Other records on this name', 'amber'],
-  vpn: ['VPN only', 'zinc'], no_zone: ['Not in our Cloudflare', 'zinc'], unknown: ['Server address unknown', 'zinc'],
+  ok: ['Points to the right server', 'green', Check], missing: ['No DNS record yet', 'amber', AlertTriangle], wrong: ['Points to another server', 'red', AlertTriangle], conflict: ['Other records on this name', 'amber', AlertTriangle],
+  vpn: ['Only reachable through the VPN', 'zinc', Lock], no_zone: ['The domain is not in our Cloudflare', 'zinc', Globe], unknown: ['Server address unknown', 'zinc', Globe],
 };
+const TILE = { green: 'bg-emerald-500/[0.12] text-emerald-700', amber: 'bg-amber-500/15 text-amber-700', red: 'bg-red-500/[0.12] text-red-700', zinc: 'bg-zinc-200/70 text-zinc-500' };
 const day = (v) => new Date(`${v}T12:00:00`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' });
 const short = (name, zone) => (name === zone ? '@' : name.endsWith(`.${zone}`) ? name.slice(0, -zone.length - 1) : name);
 const value = (r) => (r ? `${r.priority !== undefined && r.priority !== null ? `${r.priority} ` : ''}${r.content}` : '');
 
-function Expiry({ d }) {
-  if (!d.expires_at) return null;
+/* When the domain itself runs out: quiet text, a label only when something has to be done. */
+function expiry(d) {
+  if (!d.expires_at) return {};
   const left = Math.ceil((new Date(`${d.expires_at}T12:00:00`) - Date.now()) / 86400000);
-  return <Pill tone={left < 0 ? 'red' : left <= 45 && !d.auto_renew ? 'amber' : 'zinc'}>{left < 0 ? 'Expired' : d.auto_renew ? 'Renews' : 'Expires'} {day(d.expires_at)}</Pill>;
+  const text = `${left < 0 ? 'Expired' : d.auto_renew ? 'Renews' : 'Expires'} ${day(d.expires_at)}`;
+  return { text, tone: left < 0 ? 'red' : left <= 45 && !d.auto_renew ? 'amber' : null };
 }
 
 function Warnings({ list }) {
@@ -197,50 +201,62 @@ function HistoryDialog({ zone, canChange, onClose, onDone }) {
   );
 }
 
+/* Records by what they are for, so a row needs no labels. */
+const GROUPS = [['site', 'Website', Globe, (r) => r.site], ['mail', 'E-mail', Mail, (r) => r.mail && !r.site], ['rest', 'Other', null, (r) => !r.site && !r.mail]];
+
+function RecordRow({ r, zone, canChange, onEdit }) {
+  const name = short(r.name, zone);
+  return (
+    <li className="group -mx-2 px-2 py-1.5 rounded-2xl hover:bg-zinc-50 focus-within:bg-zinc-50 grid grid-cols-[58px_minmax(0,1fr)_auto] md:grid-cols-[58px_minmax(0,1fr)_minmax(0,1.7fr)_auto] gap-x-3 items-center text-[13px]" data-testid="dns-row">
+      <span className="h-6 rounded-lg bg-zinc-100 text-zinc-600 text-[11px] font-semibold inline-flex items-center justify-center">{r.type}</span>
+      <span className="min-w-0 truncate font-medium text-zinc-900" title={r.name}>{name === '@' ? zone : name}</span>
+      <span className="col-start-2 row-start-2 md:col-start-3 md:row-start-1 min-w-0 flex items-center gap-1.5 text-zinc-600">
+        {r.proxied && <span className="shrink-0 inline-flex" title="Traffic goes through Cloudflare"><Cloud className="w-4 h-4 text-[#f6821f]" aria-label="Through Cloudflare" /></span>}
+        <span className="truncate" title={value(r)}>{value(r)}</span>
+      </span>
+      <span className="col-start-3 row-start-1 row-span-2 md:col-start-4 md:row-span-1 flex h-9 min-w-[72px] justify-end md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(hover:none)]:!opacity-100 transition-opacity">
+        {canChange && r.editable && <>
+          <button type="button" className={iconBtn} aria-label={`Change ${r.type} ${r.name}`} title="Change" onClick={() => onEdit({ action: 'change', record: r })} data-testid="dns-edit"><Pencil className="w-4 h-4" /></button>
+          <button type="button" className={`${iconBtn} hover:!text-red-600`} aria-label={`Delete ${r.type} ${r.name}`} title="Delete" onClick={() => onEdit({ action: 'delete', record: r })} data-testid="dns-delete"><Trash2 className="w-4 h-4" /></button>
+        </>}
+      </span>
+    </li>
+  );
+}
+
 function Records({ zone, canChange, onChanged }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState(null);
   const [hist, setHist] = useState(false);
-  const load = useCallback(() => api.get(`/domains/${zone}/records`).then(({ data }) => { setD(data); setErr(''); }).catch((e) => setErr(errText(e))), [zone]);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => { setBusy(true); return api.get(`/domains/${zone}/records`).then(({ data }) => { setD(data); setErr(''); }).catch((e) => setErr(errText(e))).finally(() => setBusy(false)); }, [zone]);
   useEffect(() => { load(); }, [load]);
   if (err) return <p className="text-[13px] text-red-600 py-2">{err}</p>;
-  if (!d) return <div className="h-28 rounded-2xl clara-skel" />;
+  if (!d) return <div className="h-40 rounded-2xl clara-skel" />;
   const words = q.trim().toLowerCase();
   const rows = d.records.filter((r) => !words || `${r.type} ${r.name} ${r.content}`.toLowerCase().includes(words))
-    .sort((a, b) => TYPES.indexOf(a.type) - TYPES.indexOf(b.type) || a.name.localeCompare(b.name));
+    .sort((a, b) => TYPES.indexOf(a.type) - TYPES.indexOf(b.type) || a.name.length - b.name.length || a.name.localeCompare(b.name));
+  const groups = GROUPS.map(([k, label, Icon, is]) => ({ k, label, Icon, rows: rows.filter(is) })).filter((g) => g.rows.length);
   const done = () => { load(); onChanged(); };
   return (
-    <div className="rounded-2xl bg-zinc-50 vdc-soft-panel p-3" data-testid={`dns-records-${zone}`}>
-      <div className="flex items-center gap-2 flex-wrap mb-2">
-        <label className="flex items-center gap-2 h-9 px-3 rounded-full bg-white flex-1 min-w-[160px]"><Search className="w-4 h-4 text-zinc-400" />
-          <input className="bg-transparent outline-none text-[13px] w-full" placeholder={`Search ${d.records.length} records`} value={q} onChange={(e) => setQ(e.target.value)} /></label>
-        <button type="button" className={`${softBtn} !h-9`} onClick={load} title="Read again from Cloudflare" aria-label="Refresh"><RefreshCw className="w-4 h-4" /></button>
-        <button type="button" className={`${softBtn} !h-9`} onClick={() => setHist(true)} data-testid="dns-history-open"><History className="w-4 h-4" />History</button>
-        {canChange && <button type="button" className={`${primary} !h-9`} onClick={() => setEdit({ action: 'add' })} data-testid="dns-add"><Plus className="w-4 h-4" />Record</button>}
+    <div data-testid={`dns-records-${zone}`}>
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <label className="flex items-center gap-2 h-10 px-4 rounded-full bg-zinc-100 flex-1 min-w-[180px] mr-1"><Search className="w-4 h-4 text-zinc-400 shrink-0" />
+          <input className="bg-transparent outline-none text-[13px] text-zinc-800 placeholder:text-zinc-500 w-full" placeholder={`Search in ${d.records.length} records`} aria-label="Search records" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <button type="button" className={iconBtn} onClick={load} disabled={busy} title="Read again from Cloudflare" aria-label="Read again from Cloudflare"><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} /></button>
+        <button type="button" className={ghostBtn} onClick={() => setHist(true)} data-testid="dns-history-open"><History className="w-4 h-4" />History</button>
+        {canChange && <button type="button" className={primary} onClick={() => setEdit({ action: 'add' })} data-testid="dns-add"><Plus className="w-4 h-4" />Record</button>}
       </div>
-      {rows.length === 0 ? <p className="text-[13px] text-zinc-500 py-3 px-1">{words ? 'No records found.' : 'No records yet.'}</p> : (
-        <ul className="divide-y divide-zinc-200/70">
-          {rows.map((r) => (
-            <li key={r.id} className="py-2 px-1 grid grid-cols-[52px_minmax(0,1fr)_auto] md:grid-cols-[52px_minmax(0,1fr)_minmax(0,1.6fr)_auto] gap-x-3 items-center text-[13px]" data-testid="dns-row">
-              <span className="text-[12px] font-semibold text-[#4f5c95]">{r.type}</span>
-              <span className="min-w-0 truncate text-zinc-900" title={r.name}>{short(r.name, zone)}</span>
-              <span className="col-start-2 row-start-2 md:col-start-3 md:row-start-1 min-w-0">
-                <span className="block truncate text-zinc-600" title={value(r)}>{value(r)}</span>
-                <span className="flex flex-wrap gap-1 empty:hidden">{r.site && <Pill tone="blue">Website in VDC</Pill>}{r.mail && <Pill tone="violet">E-mail</Pill>}{r.proxied && <Pill tone="amber">Through Cloudflare</Pill>}</span>
-              </span>
-              <span className="col-start-3 row-start-1 row-span-2 md:col-start-4 md:row-span-1 flex gap-1">
-                {canChange && r.editable && <>
-                  <button type="button" className="w-9 h-9 rounded-full hover:bg-white text-zinc-500 inline-flex items-center justify-center" aria-label={`Change ${r.type} ${r.name}`} title="Change" onClick={() => setEdit({ action: 'change', record: r })} data-testid="dns-edit"><Pencil className="w-4 h-4" /></button>
-                  <button type="button" className="w-9 h-9 rounded-full hover:bg-white text-zinc-500 hover:text-red-600 inline-flex items-center justify-center" aria-label={`Delete ${r.type} ${r.name}`} title="Delete" onClick={() => setEdit({ action: 'delete', record: r })} data-testid="dns-delete"><Trash2 className="w-4 h-4" /></button>
-                </>}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {d.name_servers.length > 0 && <p className="text-[11.5px] text-zinc-500 mt-2 px-1">Nameservers: {d.name_servers.join(', ')}</p>}
+      {groups.length === 0 && <p className="text-[13px] text-zinc-500 py-4">{words ? 'No records found.' : 'No records yet.'}</p>}
+      {groups.map(({ k, label, Icon, rows: list }) => (
+        <section key={k} className="mt-5" data-testid={`dns-group-${k}`}>
+          <h4 className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-500 mb-1">{Icon && <Icon className="w-4 h-4" />}{label}<span className="tabular-nums text-zinc-400">{list.length}</span></h4>
+          <ul>{list.map((r) => <RecordRow key={r.id} r={r} zone={zone} canChange={canChange} onEdit={setEdit} />)}</ul>
+        </section>
+      ))}
+      {d.name_servers.length > 0 && <p className="text-[12px] text-zinc-500 mt-5 break-words">Nameservers: {d.name_servers.join(', ')}</p>}
       <RecordDialog zone={zone} edit={edit} onClose={() => setEdit(null)} onSaved={done} />
       {hist && <HistoryDialog zone={zone} canChange={canChange} onClose={() => setHist(false)} onDone={done} />}
     </div>
@@ -251,7 +267,7 @@ function Records({ zone, canChange, onChanged }) {
 function Site({ s, customerId, canChange, onDone }) {
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
-  const [text, tone] = SITE[s.state] || SITE.unknown;
+  const [text, tone, Icon] = SITE[s.state] || SITE.unknown;
   const main = s.records[0];
   const can = s.follow || (s.live && ['ok', 'missing', 'wrong'].includes(s.state));
   const toggle = async (on) => {
@@ -267,17 +283,18 @@ function Site({ s, customerId, canChange, onDone }) {
       if (data.problem) toast.warning(data.problem);
     } catch (e) { toast.error(errText(e)); } finally { setBusy(false); onDone(); }
   };
+  const why = !s.live ? 'Not deployed yet, or an update is running now. The VDC links a new website by itself after its first deploy.'
+    : s.state === 'wrong' ? `Now ${main.now}, should be ${main.want}.` : s.state === 'conflict' ? `Now ${main.now}. Change that in the records first.`
+      : s.follow ? 'The VDC keeps it right by itself.' : s.state === 'ok' ? 'Link it, and the VDC keeps it right by itself.' : '';
   return (
-    <li className="py-3 flex items-center gap-3 flex-wrap" data-testid="dns-site">
-      <div className="flex-1 min-w-[200px]">
+    <li className="flex items-center gap-3 flex-wrap rounded-2xl bg-zinc-50 vdc-soft-panel p-3" data-testid="dns-site">
+      <span className={`w-9 h-9 rounded-full shrink-0 inline-flex items-center justify-center ${TILE[tone]}`}><Icon className="w-4 h-4" /></span>
+      <div className="flex-1 min-w-[180px]">
         <p className="text-[13.5px] text-zinc-900 flex items-center gap-2 flex-wrap"><a href={`https://${s.domain}`} target="_blank" rel="noopener noreferrer" className="font-medium hover:text-[#5f6ca3]">{s.domain}</a>
-          <Pill tone={tone}>{text}</Pill>{s.on_standby && <Pill tone="amber">On the standby server</Pill>}</p>
-        <p className="text-[12px] text-zinc-500 break-words">
-          {!s.live ? 'Not deployed yet, or an update is running now. The VDC links a new website by itself after its first deploy.' : s.state === 'wrong' ? `Now ${main.now}, should be ${main.want}.` : s.state === 'conflict' ? `Now ${main.now}. Change that in the records below first.`
-            : s.follow ? 'The VDC keeps this right by itself.' : 'Not linked: nobody puts this right when it changes.'}
-          {s.problem && s.state === 'ok' ? ` ${s.problem}.` : ''}</p>
+          {s.on_standby && <Pill tone="amber">On the standby server</Pill>}</p>
+        <p className="text-[12.5px] text-zinc-500 break-words">{text}. {why}{s.problem && s.state === 'ok' ? ` ${s.problem}.` : ''}</p>
       </div>
-      <label className="flex items-center gap-2 text-[12.5px] text-zinc-600">{busy && <Loader2 className="w-4 h-4 animate-spin" />}Linked to the VDC
+      <label className="flex items-center gap-2.5 text-[12.5px] text-zinc-600 min-h-[40px] cursor-pointer">{busy && <Loader2 className="w-4 h-4 animate-spin" />}Linked to the VDC
         <Switch checked={s.follow} disabled={busy || !canChange || !can} onCheckedChange={toggle} data-testid="dns-follow" aria-label={`Link the DNS of ${s.domain} to the VDC`} /></label>
     </li>
   );
@@ -313,43 +330,76 @@ function GiveDomain({ customer, onClose, onDone }) {
   );
 }
 
+/* A domain of this customer: its websites on top, its records under it. */
+function DomainCard({ x, sites, first, canChange, onDrop, onChanged }) {
+  const [open, setOpen] = useState(first);
+  const end = expiry(x);
+  return (
+    <div className={card} data-testid="domain-row">
+      <div className="flex items-center gap-2">
+        <button type="button" className="flex-1 min-w-0 flex items-center gap-3 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="w-10 h-10 rounded-2xl bg-[#7380b6]/[0.12] text-[#4f5c95] shrink-0 inline-flex items-center justify-center"><Globe className="w-5 h-5" /></span>
+          <span className="flex-1 min-w-0">
+            <span className="block font-display text-[17px] font-semibold text-zinc-900 truncate">{x.name}</span>
+            {end.text && !end.tone && <span className="block text-[12.5px] text-zinc-500">{end.text}</span>}
+          </span>
+          {end.tone && <Pill tone={end.tone}>{end.text}</Pill>}
+          {x.status && x.status !== 'active' && <Pill tone="amber">{x.status === 'gone' ? 'Not in Cloudflare any more' : `Cloudflare: ${x.status}`}</Pill>}
+          <ChevronDown className={`w-4 h-4 text-zinc-400 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+        {canChange && (
+          <DropdownMenu>
+            <DropdownMenuTrigger className={iconBtn} aria-label={`More for ${x.name}`}><MoreHorizontal className="w-5 h-5" /></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="rounded-2xl border-0 clara-soft bg-white p-1.5">
+              <DropdownMenuItem className="rounded-xl px-3 py-2 text-[13px]" onSelect={onDrop}><X />Take away from this customer</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+      {sites.length > 0 && <ul className="space-y-2 mt-4">{sites}</ul>}
+      {open && <div className="mt-4"><Records zone={x.name} canChange={canChange} onChanged={onChanged} /></div>}
+    </div>
+  );
+}
+
 export default function CustomerDomains({ customer }) {
   const [d, setD] = useState(null);
-  const [open, setOpen] = useState(null);
   const [give, setGive] = useState(false);
   const confirm = useConfirm();
   const sitesKey = (customer.platforms || []).filter((p) => p.platform === 'vdc').map((p) => p.tenant_id).join();
   const load = useCallback(() => api.get(`/customers/${customer.id}/domains`).then(({ data }) => setD(data)).catch((e) => setD({ domains: [], sites: [], error: errText(e) })), [customer.id]);
   useEffect(() => { load(); }, [load, sitesKey]);
-  useEffect(() => { setOpen(null); }, [customer.id]);
-  if (!d) return <div className={`${card} h-32 clara-skel`} />;
+  if (!d) return <div className={`${card} h-60 clara-skel`} />;
   const drop = async (x) => {
     if (!(await confirm({ title: `Take ${x.name} away from ${customer.name}?`, description: 'Only the link in Noxdock goes. Nothing changes in Cloudflare.', confirmLabel: 'Take away' }))) return;
     try { await api.delete(`/customers/${customer.id}/domains/${x.name}`); load(); } catch (e) { toast.error(errText(e)); }
   };
+  const of = (x) => d.sites.filter((s) => s.domain === x.name || s.domain.endsWith(`.${x.name}`));
+  const loose = d.sites.filter((s) => !d.domains.some((x) => of(x).includes(s)));
+  const site = (s) => <Site key={s.app_id} s={s} customerId={customer.id} canChange={d.can_change} onDone={load} />;
   return (
-    <div className={card} data-testid="customer-domains">
-      <div className="flex items-center gap-2 mb-2"><p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900 flex-1">Domains and DNS<BrandMark brand="cloudflare" className="h-4 w-auto" /></p>
-        {d.can_change && <button type="button" className={softBtn} onClick={() => setGive(true)} data-testid="domain-give"><Plus className="w-4 h-4" />Domain</button>}</div>
-      {d.error && <p className="text-[12.5px] text-amber-700 mb-2">{d.error}</p>}
-      {!d.can_change && d.why_not && (d.domains.length > 0 || d.sites.length > 0) && <p className="text-[12px] text-zinc-500 mb-1">{d.why_not}.</p>}
-      {d.sites.length > 0 && <><p className="text-[12px] font-medium text-zinc-500 mt-1">Websites in the VDC</p>
-        <ul className="divide-y divide-zinc-100 mb-3">{d.sites.map((s) => <Site key={s.app_id} s={s} customerId={customer.id} canChange={d.can_change} onDone={load} />)}</ul></>}
-      {d.domains.length > 0 ? <><p className="text-[12px] font-medium text-zinc-500">Domains</p>
-        <ul className="divide-y divide-zinc-100">
-          {d.domains.map((x) => (
-            <li key={x.name} className="py-2" data-testid="domain-row">
-              <div className="flex items-center gap-2 group">
-                <button type="button" className="flex-1 min-w-0 flex items-center gap-2 min-h-[40px] text-left text-[13.5px] font-medium text-zinc-900" aria-expanded={open === x.name} onClick={() => setOpen(open === x.name ? null : x.name)}>
-                  {open === x.name ? <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" /> : <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />}<Globe className="w-4 h-4 text-zinc-400 shrink-0" /><span className="truncate">{x.name}</span></button>
-                <Expiry d={x} />
-                {x.status && x.status !== 'active' && <Pill tone="amber">{x.status === 'gone' ? 'Not in Cloudflare any more' : `Cloudflare: ${x.status}`}</Pill>}
-                {d.can_change && <button type="button" className="w-8 h-8 rounded-full inline-flex items-center justify-center text-zinc-400 hover:text-red-600" aria-label={`Take ${x.name} away from this customer`} title="Take away from this customer" onClick={() => drop(x)}><X className="w-3.5 h-3.5" /></button>}
-              </div>
-              {open === x.name && <Records zone={x.name} canChange={d.can_change} onChanged={load} />}
-            </li>
-          ))}
-        </ul></> : !d.error && <p className="text-[13px] text-zinc-500 py-2">No domains with this customer yet.{d.can_change ? ' Use "Domain" to choose one from Cloudflare.' : ''}</p>}
+    <div className="space-y-5" data-testid="customer-domains">
+      <div className="flex items-center gap-3 flex-wrap px-1">
+        <div className="flex-1 min-w-[200px]">
+          <p className="flex items-center gap-2 text-[14px] font-semibold text-zinc-900">Domains and DNS<BrandMark brand="cloudflare" className="h-4 w-auto" /></p>
+          {!d.can_change && d.why_not && <p className="text-[12.5px] text-zinc-500">{d.why_not}.</p>}
+          {d.error && <p className="text-[12.5px] text-amber-700">{d.error}</p>}
+        </div>
+        {d.can_change && <button type="button" className={softBtn} onClick={() => setGive(true)} data-testid="domain-give"><Plus className="w-4 h-4" />Domain</button>}
+      </div>
+      {d.domains.map((x) => <DomainCard key={x.name} x={x} sites={of(x).map(site)} first={d.domains.length === 1} canChange={d.can_change} onDrop={() => drop(x)} onChanged={load} />)}
+      {loose.length > 0 && (
+        <div className={card}>
+          <p className="text-[14px] font-semibold text-zinc-900">{d.domains.length ? 'Websites on other domains' : 'Websites in the VDC'}</p>
+          <p className="text-[12.5px] text-zinc-500">Their domain belongs to Koodh or to another customer.</p>
+          <ul className="space-y-2 mt-3">{loose.map(site)}</ul>
+        </div>
+      )}
+      {d.domains.length === 0 && !d.error && (
+        <div className={`${card} text-center !py-10`}><Globe className="w-7 h-7 mx-auto text-zinc-400" />
+          <p className="mt-2 text-[14px] font-medium text-zinc-900">No domains with this customer yet</p>
+          {d.can_change && <p className="text-[12.5px] text-zinc-500">Use the button Domain to choose one from Cloudflare.</p>}</div>
+      )}
       {give && <GiveDomain customer={customer} onClose={() => setGive(false)} onDone={load} />}
     </div>
   );

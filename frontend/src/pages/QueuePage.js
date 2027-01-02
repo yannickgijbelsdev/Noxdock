@@ -46,7 +46,7 @@ export default function QueuePage() {
       <div className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-5">
         <div className={card}>
           <div className="flex items-center gap-4 flex-wrap">
-            <span className={`w-12 h-12 rounded-2xl flex items-center justify-center ${p.status === 'online' ? 'bg-emerald-500/12' : focusing ? 'bg-violet-500/12' : 'bg-zinc-100'}`}>
+            <span className={`w-12 h-12 rounded-2xl flex items-center justify-center ${p.status === 'online' ? 'bg-emerald-500/[0.12]' : focusing ? 'bg-violet-500/[0.12]' : 'bg-zinc-100'}`}>
               <span className={`w-3.5 h-3.5 rounded-full ${cur.dot} ${p.status === 'online' && !auto ? 'nx-pulse' : ''}`} />
             </span>
             <div className="flex-1 min-w-0">

@@ -52,7 +52,7 @@ export default function ClockGate({ children }) {
   return (
     <div className="min-h-screen clara-canvas-bg flex items-center justify-center p-6">
       <div role="dialog" aria-modal="true" aria-label="Clock in first" className="bg-white rounded-[28px] shadow-[0_30px_80px_rgba(16,24,40,0.14)] px-7 py-8 w-[400px] max-w-full text-center" data-testid="clock-gate">
-        <span className="w-14 h-14 mx-auto rounded-full bg-[#7380b6]/12 text-[#5f6ca3] flex items-center justify-center"><Clock className="w-7 h-7" /></span>
+        <span className="w-14 h-14 mx-auto rounded-full bg-[#7380b6]/[0.12] text-[#5f6ca3] flex items-center justify-center"><Clock className="w-7 h-7" /></span>
         {me.fix ? <div className="mt-4"><FixShift key={me.fix.id} fix={me.fix} action={me.ways.web ? undefined : 'Save'} save={async (body) => {
           await api.post('/clock/me/fix', { id: me.fix.id, ...body });
           if (me.ways.web) await clockIn(); else await load();

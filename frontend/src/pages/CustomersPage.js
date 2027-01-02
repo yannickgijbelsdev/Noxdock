@@ -3,10 +3,11 @@ import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner';
 import PageHeader from '../components/PageHeader';
 import StatTile from '../components/StatTile';
-import { card, softBtn, primary, field, Empty, Pill, PlatformPill } from '../components/bits';
+import { card, softBtn, primary, ghostBtn, iconBtn, field, Empty, Pill, PlatformPill } from '../components/bits';
 import { Switch } from '../components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { useConfirm } from '../components/ConfirmDialog';
 import { api, ago, errText, PLATFORM_LABEL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -461,9 +462,29 @@ function People({ customer, onLinked }) {
   );
 }
 
+/* The environments of a customer, one button per platform; its list names them and can unlink. */
+const KIND = { private: 'Particulier', business: 'Zakelijk' };
+function Environments({ rows, onUnlink }) {
+  const by = {};
+  rows.forEach((p) => { (by[p.platform] = by[p.platform] || []).push(p); });
+  return Object.entries(by).map(([k, list]) => (
+    <DropdownMenu key={k}>
+      <DropdownMenuTrigger className="h-8 pl-3 pr-2.5 rounded-full bg-zinc-100 hover:bg-zinc-200 text-[12.5px] text-zinc-500 inline-flex items-center gap-1.5 max-w-full" data-testid={`env-${k}`}>
+        {PLATFORM_LABEL[k] || k}<span className="text-zinc-900 font-medium truncate">{list.length === 1 ? list[0].tenant_name : list.length}</span><ChevronDown className="w-3.5 h-3.5 shrink-0" /></DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="rounded-2xl border-0 clara-soft bg-white p-1.5 min-w-[240px]">
+        <DropdownMenuLabel className="px-3 py-1.5 text-[12px] font-medium text-zinc-500">{PLATFORM_LABEL[k] || k}</DropdownMenuLabel>
+        {list.map((p) => (
+          <DropdownMenuItem key={p.tenant_id} className="rounded-xl px-3 py-2 text-[13px]" onSelect={() => onUnlink(p)} data-testid="env-unlink">
+            <span className="flex-1 min-w-0 truncate">{p.tenant_name || p.tenant_id}</span><span className="text-[12px] text-zinc-500">Unlink</span></DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ));
+}
+
 /* The tabs of a customer; the open one is in the address (?tab=invoices), so a link can go straight to it. */
 const TABS = [['overview', 'Overview'], ['invoices', 'Invoices'], ['quotes', 'Quotes'], ['subscriptions', 'Subscriptions'], ['domains', 'Domains & DNS'], ['conversation', 'Conversation']];
-const chip = (on) => `h-8 px-3 rounded-full text-[12.5px] whitespace-nowrap ${on ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`;
+const chip = (on) => `h-8 px-3 rounded-full text-[12.5px] whitespace-nowrap ${on ? 'bg-[#7380b6]/[0.12] text-[#4f5c95] font-medium' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'}`;
 
 function SearchBox({ value, onChange, placeholder, testid }) {
   return (
@@ -529,34 +550,29 @@ function Detail({ id }) {
   const pay = PAY[c.payment?.state];
   return (
     <div className="space-y-5" data-testid="customer-detail">
-      <div className={card}>
-        <div className="flex items-start gap-3 flex-wrap">
+      <div className={`${card} !pb-3`}>
+        <div className="flex items-start gap-3.5">
+          <span className="w-12 h-12 rounded-2xl bg-[#7380b6]/[0.12] text-[#4f5c95] font-display text-[19px] font-semibold shrink-0 hidden sm:inline-flex items-center justify-center" aria-hidden="true">{(c.name || '?').trim().charAt(0).toUpperCase()}</span>
           <div className="flex-1 min-w-0">
-            <p className="font-display text-[22px] font-semibold text-zinc-900">{c.name}</p>
-            <p className="text-[12.5px] text-zinc-500">{[c.email, c.phone, c.vat, [c.zip, c.city].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {c.kind ? <Pill tone="zinc">{c.kind === 'private' ? 'Particulier' : 'Zakelijk'}</Pill> : <Pill tone="amber">Customer type missing — edit to choose</Pill>}
-              {c.odoo_partner_id ? <Pill tone="violet"><BrandMark brand="odoo" className="w-3 h-3" />Odoo #{c.odoo_partner_id}</Pill> : <Pill tone="amber">Not in Odoo yet{c.odoo_error ? ` — ${c.odoo_error}` : ''}</Pill>}
+            <p className="flex items-center gap-2.5 flex-wrap"><span className="font-display text-[22px] leading-tight font-semibold text-zinc-900">{c.name}</span>
               {pay && <Pill tone={pay[1]}>{pay[0]}{c.payment?.open ? ` · ${eur(c.payment.open)} open` : ''}{c.payment?.days_late ? ` · ${c.payment.days_late} days late` : ''}</Pill>}
-              {c.no_auto_actions && <Pill>No automatic actions</Pill>}
-              {(c.platforms || []).map((p, i) => (
-                <span key={i} className="inline-flex items-center gap-0.5 group" title={`${PLATFORM_LABEL[p.platform] || p.platform} · ${p.tenant_id}`}>
-                  <PlatformPill platform={p.platform} name={p.tenant_name} />
-                  <button type="button" className="text-zinc-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity" title="Unlink" data-testid="env-unlink"
-                    onClick={async () => {
-                      if (!(await confirm({ title: `Unlink ${p.tenant_name}?`, description: 'Only the link in Noxdock goes; nothing changes on the platform.', confirmLabel: 'Unlink' }))) return;
-                      try { await api.delete(`/customers/${c.id}/platforms/${p.platform}/${encodeURIComponent(p.tenant_id)}`); load(); } catch (e) { toast.error(errText(e)); }
-                    }}><X className="w-3.5 h-3.5" /></button>
-                </span>
-              ))}
-              <button type="button" className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11.5px] text-[#5f6ca3] bg-[#7380b6]/10 hover:bg-[#7380b6]/20" onClick={() => setEnvOpen(true)} data-testid="env-link">
-                <Plus className="w-3 h-3" />Environment</button>
-            </div>
+              {!c.kind && <Pill tone="amber">Customer type missing: edit to choose</Pill>}
+              {!c.odoo_partner_id && <Pill tone="amber">Not in Odoo yet{c.odoo_error ? `: ${c.odoo_error}` : ''}</Pill>}
+              {c.no_auto_actions && <Pill>No automatic actions</Pill>}</p>
+            <p className="mt-1 text-[13px] text-zinc-500 break-words">{[KIND[c.kind], c.email, c.phone, c.vat, [c.zip, c.city].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</p>
           </div>
-          <button type="button" className={softBtn} onClick={() => setEdit(c)}>Edit</button>
+          <button type="button" className={ghostBtn} onClick={() => setEdit(c)}><NotePencil className="w-4 h-4" />Edit</button>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-1.5">
+          {c.odoo_partner_id && <span className="h-8 px-3 rounded-full bg-zinc-100 text-[12.5px] text-zinc-500 inline-flex items-center gap-1.5"><BrandMark brand="odoo" className="w-3.5 h-3.5" />Odoo<span className="text-zinc-900 font-medium">#{c.odoo_partner_id}</span></span>}
+          <Environments rows={c.platforms || []} onUnlink={async (p) => {
+            if (!(await confirm({ title: `Unlink ${p.tenant_name}?`, description: 'Only the link in Noxdock goes; nothing changes on the platform.', confirmLabel: 'Unlink' }))) return;
+            try { await api.delete(`/customers/${c.id}/platforms/${p.platform}/${encodeURIComponent(p.tenant_id)}`); load(); } catch (e) { toast.error(errText(e)); }
+          }} />
+          <button type="button" className={`${iconBtn} !w-8 !h-8`} onClick={() => setEnvOpen(true)} title="Link an environment" aria-label="Link an environment" data-testid="env-link"><Plus className="w-4 h-4" /></button>
         </div>
         <LateNotice customerId={c.id} className="mt-4" />
-        <div className="mt-4 -mb-1 flex gap-1.5 overflow-x-auto nx-scroll-x" role="tablist">
+        <div className="mt-4 pt-3 -mx-1.5 border-t border-zinc-100 flex gap-0.5 overflow-x-auto nx-scroll-x" role="tablist">
           {TABS.map(([k, l]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => go(k)} className={chip(tab === k)} data-testid={`customer-tab-${k}`}>
               {l}{k === 'invoices' && c.invoices.length > 0 && <span className="opacity-60"> {c.invoices.length}</span>}</button>
@@ -684,7 +700,7 @@ const dt = (v) => (v ? new Date(v.includes('T') ? v : v.replace(' ', 'T') + 'Z')
 function FileChip({ f, signed }) {
   return (
     <span className="inline-flex items-center"><a href={`/api/customer-files/${f.id}`} target="_blank" rel="noopener noreferrer" data-testid={`qfile-${f.kind || 'att'}`}
-      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12px] ${signed ? 'bg-emerald-500/12 text-emerald-800 hover:bg-emerald-500/20' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}>
+      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12px] ${signed ? 'bg-emerald-500/[0.12] text-emerald-800 hover:bg-emerald-500/20' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'}`}>
       {signed ? <Download className="w-3.5 h-3.5" /> : <Paperclip className="w-3.5 h-3.5" />}<span className="max-w-[220px] truncate">{f.name}</span>
     </a><FilePrint f={f} kind="customer-file" /></span>
   );
@@ -1256,8 +1272,9 @@ export default function CustomersPage() {
                 const pay = PAY[c.payment?.state];
                 return (
                   <li key={c.id}><button type="button" onClick={() => navigate(`/customers/${c.id}${keep}`)} className={`w-full text-left px-3 py-2.5 rounded-2xl hover:bg-zinc-50 ${c.id === id ? 'bg-zinc-100' : ''}`}>
-                    <span className="flex items-center gap-2"><span className="flex-1 min-w-0 truncate text-[13.5px] font-medium text-zinc-900">{c.name}</span>{c.kind ? <Pill tone="zinc">{c.kind === 'private' ? 'Particulier' : 'Zakelijk'}</Pill> : <Pill tone="amber">Type missing</Pill>}{pay && <Pill tone={pay[1]}>{pay[0]}</Pill>}</span>
-                    <span className="block text-[11.5px] text-zinc-400 truncate">{(c.services || []).filter((s) => s.status === 'active').length} active services · {(c.platforms || []).map((p) => p.tenant_name).join(', ') || 'no platform'}</span>
+                    <span className="flex items-center gap-2"><span className="flex-1 min-w-0 truncate text-[13.5px] font-medium text-zinc-900">{c.name}</span>{!c.kind && <Pill tone="amber">Type missing</Pill>}
+                      {pay && (pay[0] === 'Paid' ? <span className="text-emerald-600 inline-flex" title="Everything is paid"><Check className="w-4 h-4" aria-label="Paid" /></span> : <Pill tone={pay[1]}>{pay[0]}</Pill>)}</span>
+                    <span className="block text-[12px] text-zinc-500 truncate">{[KIND[c.kind], ((n) => n > 0 && `${n} ${n === 1 ? 'service' : 'services'}`)((c.services || []).filter((s) => s.status === 'active').length), (c.platforms || []).map((p) => p.tenant_name).join(', ')].filter(Boolean).join(' · ')}</span>
                   </button></li>
                 );
               })}

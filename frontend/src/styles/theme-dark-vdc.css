@@ -26,3 +26,10 @@
 .theme-dark [data-radix-popper-content-wrapper] > * {
   border-color: rgb(42 49 64);
 }
+
+/* Without these a divider is nearly white and the blue labels are dark blue on dark */
+.theme-dark .divide-zinc-200\/70 > :not([hidden]) ~ :not([hidden]){border-color:rgb(42 49 64 / 0.7)}
+.theme-dark .text-\[\#4f5c95\]{color:rgb(170 180 224)}
+.theme-dark .text-red-600,.theme-dark .text-red-700{color:rgb(252 165 165)}
+.theme-dark .hover\:text-red-600:hover,.theme-dark .hover\:\!text-red-600:hover{color:rgb(252 165 165)!important}
+.theme-dark .text-\[\#004cb4\]{color:rgb(147 197 253)}

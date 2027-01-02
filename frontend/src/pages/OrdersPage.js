@@ -145,7 +145,7 @@ function Detail({ id, onChanged }) {
               <Pill tone={st[1]}>{st[0]}</Pill>
               <Link to={`/customers/${o.customer_id}`} className="text-[12.5px] text-[#5f6ca3] hover:underline">{o.customer_name}</Link>
               <span className="text-[12.5px] text-zinc-500">· {o.quote_name} · {eur(o.amount)}</span>
-              {o.files.map((f) => <span key={f.id} className="inline-flex items-center"><a href={`/api/customer-files/${f.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-emerald-500/12 text-emerald-800 text-[12px]"><Download className="w-3.5 h-3.5" />{f.name}</a><FilePrint f={f} kind="customer-file" /></span>)}
+              {o.files.map((f) => <span key={f.id} className="inline-flex items-center"><a href={`/api/customer-files/${f.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-emerald-500/[0.12] text-emerald-800 text-[12px]"><Download className="w-3.5 h-3.5" />{f.name}</a><FilePrint f={f} kind="customer-file" /></span>)}
               <a href={`https://koodh.odoo.com/odoo/sales/${o.quote_odoo_id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[12px] text-zinc-500 hover:text-zinc-800"><BrandMark brand="odoo" className="w-3.5 h-3.5" />Odoo</a>
             </div>
           </div>

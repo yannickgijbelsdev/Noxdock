@@ -302,7 +302,7 @@ export function TicketDetail({ id, onChanged }) {
           {activeGrants.length > 0 && (
             <ul className="mt-3 space-y-1.5">
               {activeGrants.map((g) => (
-                <li key={g.id} className="flex items-center gap-2 rounded-2xl bg-emerald-500/8 px-3 py-2 text-[12px] text-emerald-800">
+                <li key={g.id} className="flex items-center gap-2 rounded-2xl bg-emerald-500/[0.08] px-3 py-2 text-[12px] text-emerald-800">
                   <ShieldCheck className="w-3.5 h-3.5" /><span className="flex-1 min-w-0 truncate">{g.staff_name} · {PLATFORM_LABEL[g.platform] || g.platform}</span>
                   <button type="button" title="Take the rights away now" onClick={() => act('revoke', () => api.post(`/tickets/${id}/rights/${g.id}/revoke`), 'Rights ended')}><ShieldOff className="w-3.5 h-3.5" /></button>
                 </li>

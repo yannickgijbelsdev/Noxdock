@@ -146,7 +146,7 @@ function Hours({ admin, staff }) {
         )}
         {(corrected > 0 || onlyCorrected) && (
           <button type="button" aria-pressed={onlyCorrected} onClick={() => setOnlyCorrected(!onlyCorrected)} data-testid="only-corrected"
-            className={`h-8 px-3 mb-2 rounded-full text-[12.5px] ${onlyCorrected ? 'bg-violet-600 text-white' : 'bg-violet-500/12 text-violet-700'}`}>Corrected afterwards · {corrected}</button>)}
+            className={`h-8 px-3 mb-2 rounded-full text-[12.5px] ${onlyCorrected ? 'bg-violet-600 text-white' : 'bg-violet-500/[0.12] text-violet-700'}`}>Corrected afterwards · {corrected}</button>)}
         {!data ? <div className="h-40 rounded-2xl clara-skel" /> : rows.length === 0 ? <Empty icon={Clock} title="No hours in this period" /> : (
           <ul className="divide-y divide-zinc-100" data-testid="hours-list">
             {rows.map((e) => (

@@ -164,7 +164,7 @@ function Shell({ children }) {
 function ActionCard({ icon: Icon, title, text, onClick, disabled, testid }) {
   return (
     <button type="button" onClick={onClick} disabled={disabled} data-testid={testid}
-      className="w-full text-left rounded-[20px] bg-zinc-50 vdc-soft-panel hover:bg-[#7380b6]/8 p-4 flex items-start gap-3 disabled:opacity-50 disabled:hover:bg-zinc-50">
+      className="w-full text-left rounded-[20px] bg-zinc-50 vdc-soft-panel hover:bg-[#7380b6]/[0.08] p-4 flex items-start gap-3 disabled:opacity-50 disabled:hover:bg-zinc-50">
       <span className="w-10 h-10 rounded-2xl bg-white flex items-center justify-center shrink-0"><Icon className="w-5 h-5 text-[#4f5c95]" /></span>
       <span className="min-w-0"><span className="block text-[14px] font-semibold text-zinc-900">{title}</span><span className="block text-[12.5px] text-zinc-500">{text}</span></span>
     </button>

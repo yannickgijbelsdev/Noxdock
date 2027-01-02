@@ -35,9 +35,9 @@ export function RunView({ runId, onClose }) {
           <DialogDescription className="text-zinc-500">{run ? <>Started by {run.by} · {ago(run.created_at)} · {run.steps} steps · {run.ai === 'copilot' ? 'in the Copilot licence' : run.usd === null || run.usd === undefined ? 'cost not known' : `about ${money(run.usd)}`}</> : '…'}</DialogDescription></DialogHeader>
         {run && (
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 mt-2 pr-1" data-testid="run-log">
-            {run.prompt && <div className="rounded-2xl px-3.5 py-2.5 text-[13px] bg-[#7380b6]/8 border border-[#7380b6]/20" data-testid="run-prompt"><p className="text-[11px] text-zinc-400 mb-0.5">{run.by} asked</p><p className="whitespace-pre-wrap break-words text-zinc-900">{run.prompt}</p></div>}
+            {run.prompt && <div className="rounded-2xl px-3.5 py-2.5 text-[13px] bg-[#7380b6]/[0.08] border border-[#7380b6]/20" data-testid="run-prompt"><p className="text-[11px] text-zinc-400 mb-0.5">{run.by} asked</p><p className="whitespace-pre-wrap break-words text-zinc-900">{run.prompt}</p></div>}
             {run.log.map((e, i) => (
-              <div key={i} className={`rounded-2xl px-3.5 py-2.5 text-[13px] ${e.kind === 'text' ? 'bg-zinc-50' : e.kind === 'tool_call' ? 'bg-[#7380b6]/8 border border-[#7380b6]/20' : e.kind === 'tool_result' ? (e.is_error ? 'bg-red-50' : 'bg-emerald-50/60') : e.kind === 'denied' ? 'bg-red-50' : e.kind === 'approved' ? 'bg-emerald-50' : 'bg-zinc-50 text-zinc-500'}`}>
+              <div key={i} className={`rounded-2xl px-3.5 py-2.5 text-[13px] ${e.kind === 'text' ? 'bg-zinc-50' : e.kind === 'tool_call' ? 'bg-[#7380b6]/[0.08] border border-[#7380b6]/20' : e.kind === 'tool_result' ? (e.is_error ? 'bg-red-50' : 'bg-emerald-50/60') : e.kind === 'denied' ? 'bg-red-50' : e.kind === 'approved' ? 'bg-emerald-50' : 'bg-zinc-50 text-zinc-500'}`}>
                 <p className="text-[11px] text-zinc-400 mb-0.5">{ago(e.at)} · {e.kind.replace('_', ' ')}{e.tool ? ` · ${e.tool}` : ''}{e.policy ? ` · ${e.policy}` : ''}{e.by ? ` · ${e.by}` : ''}</p>
                 {e.text && <p className="whitespace-pre-wrap break-words">{e.text}</p>}
                 {e.input && <pre className="text-[11.5px] font-mono whitespace-pre-wrap break-all text-zinc-600">{e.input}</pre>}
@@ -80,7 +80,7 @@ export function SettingsCard() {
   return (
     <div className={card} data-testid="agent-settings">
       <div className="flex items-center gap-3">
-        <span className={`w-11 h-11 rounded-2xl flex items-center justify-center ${s.enabled ? 'bg-emerald-500/12' : 'bg-zinc-100 grayscale opacity-60'}`}><BrandMark brand="claude" className="w-6 h-6" /></span>
+        <span className={`w-11 h-11 rounded-2xl flex items-center justify-center ${s.enabled ? 'bg-emerald-500/[0.12]' : 'bg-zinc-100 grayscale opacity-60'}`}><BrandMark brand="claude" className="w-6 h-6" /></span>
         <div className="flex-1"><p className="text-[15px] font-semibold text-zinc-900">Agent {s.enabled ? 'on' : 'off'}</p>
           <p className="text-[12.5px] text-zinc-500">Off stops every run at once. Only tools you allow per connector; “Ask” waits for a person.</p></div>
         <Switch checked={s.enabled} data-testid="agent-switch" onCheckedChange={async (v) => {

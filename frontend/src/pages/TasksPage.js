@@ -153,7 +153,7 @@ export function TaskRow({ t, onChange, showAssignee = true, compact = false, onA
   return (
     <li className="py-3 flex items-start gap-3" data-testid={`task-${t.id}`}>
       <button type="button" onClick={() => set({ status: next })} title={`${label} — click: ${STATUS[next][0]}`}
-        className={`mt-0.5 w-7 h-7 shrink-0 rounded-full flex items-center justify-center ${t.status === 'done' ? 'bg-emerald-500/12' : 'bg-zinc-100 hover:bg-zinc-200'}`}>
+        className={`mt-0.5 w-7 h-7 shrink-0 rounded-full flex items-center justify-center ${t.status === 'done' ? 'bg-emerald-500/[0.12]' : 'bg-zinc-100 hover:bg-zinc-200'}`}>
         <Icon className={`w-3.5 h-3.5 ${tone}`} />
       </button>
       <div className="flex-1 min-w-0">
@@ -161,7 +161,7 @@ export function TaskRow({ t, onChange, showAssignee = true, compact = false, onA
         {t.notes && !compact && <p className="text-[12px] text-zinc-500 whitespace-pre-wrap line-clamp-2">{t.notes}</p>}
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <CategoryPill name={t.category_name} color={t.category_color} />
-          {t.agent?.enabled && <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#7380b6]/12 text-[#4f5c95]"><BrandMark brand="claude" className="w-3 h-3" />Agent{t.agent.next_run_at ? ` · next ${new Date(t.agent.next_run_at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</span>}
+          {t.agent?.enabled && <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#7380b6]/[0.12] text-[#4f5c95]"><BrandMark brand="claude" className="w-3 h-3" />Agent{t.agent.next_run_at ? ` · next ${new Date(t.agent.next_run_at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</span>}
           {due(t.due_at)}
           {compact && <span className="text-[11.5px] text-zinc-500">{t.assignee_name}</span>}
           {t.ticket_id && !compact && <Link to={`/tickets/${t.ticket_id}`} className="inline-flex items-center gap-1 text-[11.5px] text-[#5f6ca3] hover:underline"><Ticket className="w-3 h-3" />#{t.ticket_number}</Link>}
