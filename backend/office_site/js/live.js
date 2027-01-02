@@ -466,6 +466,7 @@ export class Live extends Office {
           p.lookT = pose === 'idle' || pose === 'quiet' ? 0 : 0.35;
         }
       }
+      if (p.reach) clip = Math.max(clip, 0.6); // drinking, see robot/coffee.js
       still += dt;
       // Noxdock: really at work, typing and then the mouse again
       if (pose === 'hands' && (hand -= dt) <= 0) {

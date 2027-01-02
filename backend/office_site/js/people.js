@@ -429,6 +429,7 @@ export class Person {
     this.hook?.(dt); // a game or another activity may place hands and feet (see fun/moves.js)
     if (this.lookW > 0.02) this.aim(dt);
     if (this.ik > 0.01 && this.keys) for (const s of ['L', 'R']) this.type(s);
+    else if (this.reach?.w > 0.01 && this.keys) this.type('L'); // Noxdock: only the hand with the cup
   }
   aim(dt) {
     const h = this.B.Head,
@@ -460,6 +461,8 @@ export class Person {
   }
   type(s) {
     const L = s === 'L',
+      cup = L && this.reach?.w > 0.01 ? this.reach : null, // Noxdock: the left hand goes to a cup, see robot/coffee.js
+      ik = cup ? Math.max(this.ik, cup.w) : this.ik,
       B = this.B,
       U = B[s + '_UpperArm'],
       F = B[s + '_Forearm'],
@@ -479,6 +482,7 @@ export class Person {
     }
     v4.copy(k.p).addScaledVector(k.right, along).addScaledVector(k.fwd, depth);
     v4.y += 0.062 + tap;
+    if (cup) v4.lerp(cup.p, cup.w);
     const s0 = [U.quaternion.clone(), F.quaternion.clone(), H.quaternion.clone()];
     U.getWorldPosition(v1);
     F.getWorldPosition(v2);
@@ -513,26 +517,29 @@ export class Person {
         .copy(k.fwd)
         .addScaledVector(k.right, sg * 0.16)
         .add(new V(0, -0.2, 0))
+        .lerp(cup ? cup.f : v5.set(0, 0, 0), cup ? cup.w : 0)
         .normalize(),
-      up = new V(0, 1, 0).addScaledVector(f, -f.y).normalize(),
-      sd = new V().crossVectors(f, up);
+      up = new V(0, 1, 0).lerp(cup ? cup.up : v5, cup ? cup.w : 0),
+      sd = new V();
+    up.addScaledVector(f, -f.dot(up)).normalize();
+    sd.crossVectors(f, up);
     m1.makeBasis(h.f, h.sd, h.up);
     const W = new THREE.Matrix4().makeBasis(f, L ? sd : sd.clone().negate(), up);
     W.multiply(m1.clone().transpose());
     q1.setFromRotationMatrix(W);
     H.parent.getWorldQuaternion(q2).invert();
     H.quaternion.copy(q2.multiply(q1));
-    if (this.ik < 0.99) {
-      U.quaternion.copy(s0[0].slerp(U.quaternion, this.ik));
-      F.quaternion.copy(s0[1].slerp(F.quaternion, this.ik));
-      H.quaternion.copy(s0[2].slerp(H.quaternion, this.ik));
+    if (ik < 0.99) {
+      U.quaternion.copy(s0[0].slerp(U.quaternion, ik));
+      F.quaternion.copy(s0[1].slerp(F.quaternion, ik));
+      H.quaternion.copy(s0[2].slerp(H.quaternion, ik));
     }
     this.fingers[s].forEach((b, i) => {
       const p = Math.max(0, Math.sin(tt * (9 + i * 1.7) + i * 2.1 + (L ? 0 : 4))) ** 3 * busy;
-      q1.setFromAxisAngle(v5.set(0, 0, 1), 0.22 + p * 0.26);
-      b.quaternion.slerp(q2.copy(this.fr(s, i)).multiply(q1), this.ik);
+      q1.setFromAxisAngle(v5.set(0, 0, 1), 0.22 + p * 0.26 + (cup ? cup.w * 0.3 : 0));
+      b.quaternion.slerp(q2.copy(this.fr(s, i)).multiply(q1), ik);
       const c = b.children[0];
-      if (c) c.quaternion.slerp(q2.identity().multiply(q1.setFromAxisAngle(v5, 0.42)), this.ik);
+      if (c) c.quaternion.slerp(q2.identity().multiply(q1.setFromAxisAngle(v5, 0.42 + (cup ? cup.w * 0.5 : 0))), ik);
     });
     U.updateMatrixWorld(true);
   }

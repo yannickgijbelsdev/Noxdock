@@ -1,7 +1,8 @@
 // The coffee service: a humanoid robot that takes orders, makes coffee, carries it to people and brings the empty cups back.
 //
 // It only serves people. It knows nothing about a session, never changes one, and gives way to everybody who walks.
-// In the live office only people with nothing to do order by themselves; someone who works gets a coffee when you ask for it.
+// Noxdock: it only brings coffee when somebody asks for it. People drink it at their desk, sip by sip. It clears empty cups, and
+// cups that are still not finished after a quarter of an hour.
 import * as THREE from 'three';
 import { route, free } from '../nav.js';
 import { damp, wrap } from '../people.js';
@@ -15,6 +16,12 @@ const V = THREE.Vector3,
   clamp = THREE.MathUtils.clamp,
   yawOf = (fx, fy) => Math.atan2(fx, -fy);
 export const LOW = 0.22; // below this it finishes what it carries and goes to charge
+const LATE = 900, // seconds a cup may stand before it is cleared
+  SIPS = 7,
+  HOME = new V(),
+  LIPS = new V(),
+  AT = new V(),
+  TILT = new V();
 const MID = 0.045, // half the height of a cup
   SIDE = 0.2, // the right hand works this far to the right of the middle
   MOST = 12, // orders it accepts at once
@@ -59,7 +66,6 @@ export class Coffee {
     this.job = JOBS.wait;
     this.clock = 0;
     this.served = 0;
-    this.next = U(10, 18);
     this.path = null;
     this.cups = gear.cups;
     this.cups.forEach((c, i) => {
@@ -97,12 +103,9 @@ export class Coffee {
     this.on = on;
     if (!on) this.queue = [];
   }
-  /** People who could order by themselves: only those with nothing to do. */
-  lazy() {
-    const S = this.sim;
-    return S.agents.filter(
-      (a) => a.seat && !a.leaving && !a.going && !a.p.mv && this.status(a).can && !this.queue.some((o) => o.who === a) && !this.cups.some((c) => c.who === a && c.level > 0.1) && (a.off ? a.there : a.state === 'rest'),
-    );
+  /** A cup that can go: empty, or left standing too long. Sooner when somebody waits for a clean one. */
+  over(c) {
+    return c.at === 'table' && !c.sip && (c.level <= 0 || c.age > LATE || (c.age > LATE / 3 && this.queue.length > 0 && !this.cups.some((o) => o.at === 'home')));
   }
   // ---- cups
   stand(c, s) {
@@ -145,7 +148,7 @@ export class Coffee {
         yield* this.charge(this.queue.length ? 0.5 : 0.95);
         continue;
       }
-      const empty = this.cups.filter((c) => c.at === 'table' && c.level <= 0),
+      const empty = this.cups.filter((c) => this.over(c)),
         clean = this.cups.find((c) => c.at === 'home');
       if (this.queue.length && clean) {
         this.now = this.queue.shift();
@@ -167,7 +170,7 @@ export class Coffee {
     while (t < s) t += yield;
   }
   *rest() {
-    const more = () => (this.queue.length && this.cups.some((c) => c.at === 'home')) || this.cups.some((c) => c.at === 'table' && c.level <= 0);
+    const more = () => (this.queue.length && this.cups.some((c) => c.at === 'home')) || this.cups.some((c) => this.over(c));
     if (!this.on) return yield* this.charge(2, more);
     this.job = JOBS.wait;
     if (Math.hypot(this.g.pos.x - DOCK.sx, this.g.pos.z + DOCK.sy) > 0.3) {
@@ -233,7 +236,7 @@ export class Coffee {
         continue;
       }
       yield* this.put(c, s);
-      Object.assign(c, { at: 'table', who: o.who, t: -8, T: U(55, 90), full: this.top });
+      Object.assign(c, { at: 'table', who: o.who, t: -8, T: U(90, 150), full: this.top, age: 0, next: U(3, 7) });
       o.who.p.B.Head.getWorldPosition(this.g.look);
       this.g.lookT = 1;
       yield* this.wait(1.1);
@@ -246,7 +249,7 @@ export class Coffee {
     yield* this.clean(c);
   }
   *collect(c) {
-    this.job = 'Collecting an empty cup';
+    this.job = c.level > 0 ? 'Collecting a cup that was left' : 'Collecting an empty cup';
     const s = c.spot;
     let tries = 0;
     while (!(yield* this.go(s, () => c.at !== 'table'))) {
@@ -508,11 +511,6 @@ export class Coffee {
     this.clock += dt;
     this.queue = this.queue.filter((o) => S.agents.includes(o.who) && !o.who.leaving && !o.who.going);
     this.battery = clamp(this.battery + dt * (this.charging ? 0.006 : -(0.00012 + 0.00055 * g.v + (this.cup ? 0.00008 : 0))), 0.02, 1);
-    if (this.on && (this.next -= dt) < 0) {
-      this.next = U(50, 110);
-      const L = this.lazy();
-      if (L.length && this.queue.length < 3) this.order(pick(L), 'them', pick(Object.keys(DRINKS)));
-    }
     this.run.next(dt);
     if (!this.charging) g.nap = damp(g.nap, 0, 3, dt);
     g.update(dt);
@@ -524,8 +522,10 @@ export class Coffee {
       S.R.probes.sample(c.g.position.x, c.g.position.y + 0.1, c.g.position.z, c.ac);
     }
     for (const c of this.cups)
-      if (c.at === 'table' && c.who && c.level > 0) {
-        // it gets less while somebody has it
+      if (c.at === 'table' && (c.age = (c.age || 0) + dt) && c.who && c.level > 0) {
+        if (c.spot.seat) this.drink(c, dt); // at a desk, sip by sip
+        // at a table it gets less while somebody is near
+        else if (Math.hypot(c.who.p.pos.x - c.spot.x, c.who.p.pos.z + c.spot.y) < 2)
         if ((c.t += dt) > 0) gear.fill(c, c.t > c.T ? 0 : (c.full || 0.92) * (1 - c.t / c.T));
       }
     S.R.probes.sample(g.pos.x, 1.0, g.pos.z, this.body.ac);
@@ -535,8 +535,54 @@ export class Coffee {
     gear.robot.position.set(g.pos.x, 0.95, g.pos.z);
     gear.robot.updateMatrixWorld();
   }
+  /** Somebody at the desk takes the cup, drinks and puts it back. The cup really gets emptier. */
+  drink(c, dt) {
+    const a = c.who,
+      p = a.p,
+      here = a.seat === c.spot.seat && !p.mv && !p.hook && p.keys && !a.leaving && a.state !== 'need' && a.login == null;
+    if (!c.sip) {
+      if (!here || (c.next -= dt) > 0 || this.cups.some((o) => o.sip && o.who === a)) return;
+      c.sip = { t: 0, from: c.level, to: Math.max(0, c.level - (c.full || 0.92) / SIPS) };
+      if (c.sip.to < 0.06) c.sip.to = 0;
+      if (!p.ikT) p.play('sit', { fade: 0.6 }); // looking ahead, not around
+      c.sip.look = p.lookT;
+    }
+    const s = c.sip;
+    s.t = here ? s.t + dt : Math.max(s.t, 4.4) + dt * 3; // called away: it goes back at once
+    const t = s.t,
+      ease = (x0, x1) => THREE.MathUtils.smoothstep(t, x0, x1),
+      up = ease(1, 2.3) - ease(3.7, 5),
+      tip = ease(2.2, 2.8) - ease(3.2, 3.8),
+      k = p.keys;
+    if (t < 5.2 && here) {
+      p.look.copy(a.seat.screen);
+      p.lookT = 0.8;
+    } else p.lookT = s.look;
+    HOME.set(c.spot.x, c.spot.h, -c.spot.y);
+    // the mouth, from the eyes
+    p.B.LEyeBlinkTop.getWorldPosition(LIPS).add(p.B.REyeBlinkTop.getWorldPosition(AT)).multiplyScalar(0.5);
+    LIPS.addScaledVector(k.fwd, 0.056).y -= 0.163;
+    AT.lerpVectors(HOME, LIPS, up).addScaledVector(k.fwd, Math.sin(up * Math.PI) * 0.05);
+    c.g.position.copy(AT);
+    TILT.copy(k.right);
+    c.g.quaternion.setFromAxisAngle(TILT, tip * (0.35 + 0.5 * (1 - s.to)));
+    c.sh.visible = up < 0.02;
+    if (t > 2.6) this.gear.fill(c, THREE.MathUtils.lerp(s.from, s.to, ease(2.6, 3.4)));
+    const r = (p.reach ??= { w: 0, p: new V(), f: new V(), up: new V() });
+    r.w = ease(0, 0.95) * (1 - ease(5.1, 5.9));
+    r.p.copy(AT).addScaledVector(k.fwd, -0.085).addScaledVector(k.right, -0.045);
+    r.p.y += 0.048;
+    r.f.copy(k.fwd).addScaledVector(k.right, 0.12).normalize();
+    r.up.copy(k.right).negate();
+    if (t > 5.9) {
+      p.reach = c.sip = null;
+      this.stand(c, c.spot);
+      c.next = U(30, 75);
+    }
+  }
   /** Lets go of everything, for a switch to another kind of day. */
   end() {
+    for (const c of this.cups) if (c.sip) c.who.p.reach = c.sip = null;
     this.run.return();
     if (this.hold) this.sim.busy.coffee0 = false;
     this.g.hand = null;
