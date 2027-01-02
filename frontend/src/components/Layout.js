@@ -6,7 +6,7 @@ import { NavLink, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Home, Ticket, MessageCircle, Megaphone, Users, Plug, History, Settings, LogOut, Menu, X, Sun, Moon, SunMoon, KeyRound, RefreshCw, ListChecks, Camera, Vault, AddressBook, Receipt, FlowIcon,
-  Package, Clock, Printer, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
+  Package, Clock, Printer, Office, LockKey, Loader2, ExternalLink as ArrowSquareOut, ChevronDown,
 } from '../lib/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from './ui/dropdown-menu';
 import { TooltipProvider } from './ui/tooltip';
@@ -41,6 +41,7 @@ const mainNav = [
   { to: '/clock', label: 'Time clock', icon: Clock },
   { to: '/agent', page: 'agent', label: 'Agent', icon: ClaudeIcon },
   { to: '/flows', page: 'flows', label: 'Flows', icon: FlowIcon },
+  { to: '/office', page: ['agent', 'flows'], label: 'Office', icon: Office },
   { to: '/vault', page: 'vault', label: 'Passwords', icon: Vault },
   { to: '/customers', page: 'customers', label: 'Customers', icon: withBrandBadge(AddressBook, 'odoo') },
   { to: '/billing', page: 'billing', label: 'Billing', icon: withBrandBadge(Receipt, 'odoo') },
@@ -160,7 +161,7 @@ export default function Layout() {
 
   const isAdmin = ['owner', 'admin'].includes(staff?.role);
   // only the pages this colleague may open (set per person under Koodh Support staff)
-  const mine = mainNav.filter((i) => !i.page || !staff?.pages || staff.pages.includes(i.page));
+  const mine = mainNav.filter((i) => !i.page || !staff?.pages || [i.page].flat().some((p) => staff.pages.includes(p)));
   const admin = adminNav.filter((i) => !i.manager || staff?.manager);   // Manager settings: only for the Manager
   const nav = isAdmin ? [...mine, ...admin] : mine;
   useLive(useCallback((m) => { if (m.t === 'me.pages') setStaff((s) => (s ? { ...s, pages: m.pages } : s)); }, [setStaff]));

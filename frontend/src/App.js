@@ -25,6 +25,7 @@ import ClockPage, { TapPage } from './pages/ClockPage';
 import ClockGate from './components/ClockGate';
 import KioskPage from './pages/KioskPage';
 import PrintersPage from './pages/PrintersPage';
+import OfficePage from './pages/OfficePage';
 import OpenAppPage from './pages/OpenAppPage';
 
 /* Signed in. Without `bare` you must be clocked in as well before anything of Noxdock opens; `plain` has no menu around it. */
@@ -50,7 +51,7 @@ function ManagerOnly({ children }) {
 
 function PageOnly({ page, children }) {
   const { staff } = useAuth();
-  return !staff?.pages || staff.pages.includes(page) ? children : <Navigate to="/" replace />;
+  return !staff?.pages || [page].flat().some((p) => staff.pages.includes(p)) ? children : <Navigate to="/" replace />;
 }
 
 export default function App() {
@@ -80,6 +81,7 @@ export default function App() {
               <Route path="/printers" element={<PrintersPage />} />
               <Route path="/vault" element={<PageOnly page="vault"><VaultPage /></PageOnly>} />
               <Route path="/agent" element={<PageOnly page="agent"><AgentPage /></PageOnly>} />
+              <Route path="/office" element={<PageOnly page={['agent', 'flows']}><OfficePage /></PageOnly>} />
               <Route path="/customers" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
               <Route path="/customers/:id" element={<PageOnly page="customers"><CustomersPage /></PageOnly>} />
               <Route path="/billing" element={<PageOnly page="billing"><BillingPage /></PageOnly>} />

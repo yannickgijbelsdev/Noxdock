@@ -388,7 +388,7 @@ function Editor({ flowId, isAdmin, onSaved }) {
 }
 
 const RUN_TONE = { running: 'blue', waiting: 'zinc', waiting_approval: 'amber', done: 'green', failed: 'red', stopped: 'zinc' };
-function RunsPanel({ flowId, onClose, isAdmin }) {
+export function RunsPanel({ flowId, onClose, isAdmin }) {
   const [runs, setRuns] = useState(null);
   const [open, setOpen] = useState(null);
   const load = useCallback(() => api.get('/flow-runs', { params: { flow: flowId } }).then(({ data }) => { setRuns(data.runs); }).catch(() => {}), [flowId]);

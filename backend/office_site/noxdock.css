@@ -1,0 +1,6 @@
+/* Noxdock: what belongs to the office program on a computer, and has no meaning here. */
+#taskb,#boardb,#tasks,#use,#costv,#plugv,#pullv,#workv,#briefb,#replayb,#upd,#getit,#termb,#setupb,#termsetb,#locksetb,#plugsb,#alertsb,#alert,#cmdb,#lockb,
+#evidence,#say,#askb,#ptalk,#pterm,#pstop,#empty,#pdid,#updbox,#youbar .mic,#radf,#radmy,.noxdock-off{display:none!important}
+#againr{grid-template-columns:1fr!important}
+#pdo{grid-template-columns:1fr!important}
+#askc .btn{width:100%;margin-top:10px}

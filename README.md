@@ -81,3 +81,10 @@ printer, so a Windows PC in the office does: an admin adds the PC (*Computer*), 
   The program runs while that Windows user is signed in and starts by itself at sign-in. Removed in Noxdock → it stops and removes its autostart.
 * Noxdock turns each page into a 300 dpi image, so any printer works. A job is handed out once, expires after 10 minutes, and its
   document is deleted as soon as it is over. "Sent to printer" means Windows accepted it.
+
+## Office
+
+`/office`: a 3D office where everyone at a desk is the Noxdock agent, a planned task or a flow. Someone who waves needs approval; clicking
+them opens the run in Noxdock's own window. For everyone with the Agent or Flows page, each seeing only their part. `backend/office.py`
+makes the picture (names, steps, states; no tool input or results). The page itself is the open project Agent office (MIT), changed for
+Noxdock, in `backend/office_site` (see `NOXDOCK.md` there). It is served under `/api/office/app` with a sandbox, so it can't reach the session.
