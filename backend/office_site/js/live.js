@@ -5,6 +5,7 @@ import { GROUND } from './street.js';
 import { damp, wrap } from './people.js';
 import { cast, keyOf } from './cast.js';
 import { SEATED } from './team.js';
+import { rest, says, FOOD, MOST } from './orders.js';
 
 const R = Math.random,
   U = (a, b) => a + R() * (b - a),
@@ -41,7 +42,8 @@ class Real extends Agent {
     this.role = d.role;
     this.job = d.job || '';
     this.state = MAP[d.state] || 'quiet';
-    this.doing = d.text || '';
+    this.words = d.text || '';
+    this.doing = this.resting && !this.off ? says(this) : this.words;
   }
 }
 
@@ -336,6 +338,10 @@ export class Live extends Office {
         yield* this.raise(a);
         continue;
       }
+      if (a.meal?.length) {
+        yield* this.breather(a);
+        continue;
+      }
       if (a.seat !== a.home) {
         if (a.seat) yield* this.stand(a);
         this.hold(a, null);
@@ -345,6 +351,7 @@ export class Live extends Office {
       }
       const why = yield* this.atDesk(a);
       if (why === 'pause') yield* this.pause(a);
+      if (why === 'break') yield* this.breather(a);
       if (why === 'play') {
         // an open session with nothing to do: its person joins the others, and is back at the desk when work arrives
         a.playing = true;
@@ -360,6 +367,7 @@ export class Live extends Office {
       hold = 0,
       still = 0,
       clip = 0,
+      busy = 0,
       dt = 0;
     a.home.laptop && (a.home.laptop.visible = true);
     for (;;) {
@@ -367,6 +375,14 @@ export class Live extends Office {
         p.typing = false;
         p.ikT = 0;
         return 'go';
+      }
+      // Noxdock: while a long job runs the body takes a break downstairs. The work goes on, and the tag says so
+      busy = a.d.state === 'work' || a.d.state === 'think' ? busy + dt : 0;
+      if (a.meal?.length || (busy > (a.restAt ??= U(...(window.__rest || [75, 130]))) && !a.d.helpers && this.agents.filter((o) => o.resting).length < 2)) {
+        a.restAt = U(240, 420);
+        p.typing = false;
+        p.ikT = 0;
+        return 'break';
       }
       const d = a.d,
         want =
@@ -450,6 +466,40 @@ export class Live extends Office {
       } else a.idleFor = 0;
       dt = yield;
     }
+  }
+  /** A break downstairs with the chef, in the middle of a long job or with something to eat. It ends at once when somebody has to decide. */
+  *breather(a) {
+    const from = a.d.state,
+      words = () => {
+        a.doing = a.resting ? says(a) : a.words;
+        this.onChange?.(a);
+      };
+    a.resting = true;
+    a.onEat = words;
+    words();
+    if (a.home?.laptop) a.home.laptop.visible = false;
+    try {
+      if (a.seat) yield* this.stand(a);
+      this.hold(a, null);
+      yield* rest(this, a, () => !a.leaving && a.state !== 'need' && (a.meal?.length > 0 || a.eats || a.d.state === from || active(a.d)), U(35, 60));
+    } finally {
+      a.resting = false;
+      a.onEat = a.eats = null;
+      if (a.state === 'need' || a.leaving) a.meal = null;
+      if (a.spot) this.busy[a.spot] = false;
+      a.spot = null;
+      this.hold(a, null);
+      words();
+    }
+    a.hurry = 1.15;
+  }
+  /** Something to eat for somebody. They get up for it when they can. */
+  meal(a, k) {
+    if (!FOOD[k] || a.leaving || a.going || a.you || !this.agents.includes(a) || a.state === 'need' || (a.meal?.length || 0) >= MOST) return false;
+    (a.meal ??= []).push(k);
+    if (a.off && a.kind !== 'eat' && !a.trip) this.fun?.send(a, 'eat');
+    else if (a.playing && a.kind !== 'eat') a.playing = 'end';
+    return true;
   }
   *while(a, secs) {
     let t = 0;

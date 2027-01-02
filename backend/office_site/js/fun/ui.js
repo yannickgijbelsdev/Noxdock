@@ -315,6 +315,7 @@ export class FunUI {
       }[id],
       acts = {
         coffee: [
+          ['Order something', () => this.onOrder?.()],
           ['Follow', () => this.page.followRobot()],
           [this.set.coffee ? 'Stop service' : 'Start service', () => this.setCoffee(!this.set.coffee)],
         ],

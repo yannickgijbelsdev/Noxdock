@@ -36,7 +36,7 @@
   var sun = given.sun || null;   // { rise, set } of today in ms, or { polar }
   // Noxdock's own bar (OfficePage.js) has the buttons; here they are pressed. Only these, and nothing that decides something.
   var press = function (id) { var b = document.getElementById(id); if (b) b.click(); },
-    does = { walk: 'youb', sound: 'sndq', settings: 'gear', people: 'people', offduty: 'funb', activity: 'feedb', next: 'need' };
+    does = { walk: 'youb', sound: 'sndq', settings: 'gear', people: 'people', offduty: 'funb', activity: 'feedb', next: 'need', order: 'ordb' };
   var act = function (d) {
     dispatchEvent(new Event('noxdock'));
     if (d.what === 'view' && /^[a-z]+$/.test(d.v)) { var b = document.querySelector('#views [data-v="' + d.v + '"]'); if (b) b.click(); }

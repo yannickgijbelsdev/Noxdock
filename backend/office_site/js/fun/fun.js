@@ -3,6 +3,7 @@
 // Off-duty people are never agents. They have no task, state or usage; they aren't in the feed, the counts, the board of
 // sessions or the list of agents, and their name tags look different. When a session starts, one of them gets up and
 // becomes its person (see call() in live.js), and goes back to relaxing when the session has gone.
+import { rest, says } from '../orders.js';
 import * as THREE from 'three';
 import { free, nearest } from '../nav.js';
 import { yawOf } from '../sim.js';
@@ -38,6 +39,7 @@ export const SAYS = {
   hello: 'Saying hello',
   treat: 'Coffee from the robot',
   snack: 'A snack from the robot',
+  eat: 'Getting something to eat',
   bench: 'Building a little gadget',
   desk: 'Something of their own at the desk',
   meeting: 'In the meeting room',
@@ -848,6 +850,14 @@ export class Fun {
     a.there = false;
     a.says = wet() ? 'Coming in from the rain' : 'Coming back up';
     yield* S.up(a);
+  }
+  /** Noxdock: down to the chef for what was ordered. */
+  *do_eat(a) {
+    const S = this.sim;
+    a.onEat = () => (a.says = says(a));
+    a.onEat();
+    yield* rest(S, a, () => !a.going && (a.meal?.length > 0 || !!a.eats), 6);
+    a.onEat = null;
   }
   *do_shelf(a) {
     const s = this.sim.spot('shelf'),

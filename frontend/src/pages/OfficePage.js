@@ -165,6 +165,7 @@ export default function OfficePage() {
               {document.fullscreenEnabled && <Tool icon={full ? ArrowsIn : ArrowsOut} label={full ? 'Leave full screen' : 'Full screen'} onClick={toggle} wide iconOnly />}
               {menu && (
                 <div className="absolute bottom-[68px] right-0 w-[250px] max-h-[calc(100vh-170px)] overflow-y-auto rounded-[22px] bg-white clara-soft shadow-[0_24px_60px_rgba(15,23,42,0.22)] p-2" role="menu" data-testid={`office-menu-${menu}`}>
+                  {menu === 'go' && <button type="button" role="menuitem" className={item} onClick={() => act('order')} data-testid="go-order"><Coffee className="w-[18px] h-[18px] text-zinc-500" />Order coffee or food</button>}
                   {menu === 'go' && PLACES.map(([name, list]) => (
                     <div key={name}><p className="px-3 pt-2 pb-1 text-[11.5px] text-zinc-500">{name}</p>
                       {list.map(([k, l, Icon]) => <button key={k} type="button" role="menuitem" className={item} onClick={() => act('view', k)} data-testid={`go-${k}`}><Icon className="w-[18px] h-[18px] text-zinc-500" /><span className="flex-1">{l}</span>{now.view === k && <Check className="w-4 h-4 text-[#7380b6]" />}</button>)}</div>))}

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Person, damp, wrap } from './people.js';
 import { route, free, blockDisc } from './nav.js';
 import { GROUND, BENCHES, DOOR as ENTRY } from './street.js';
+import { bite } from './orders.js';
 import { SPOT as BENCHSPOT } from './robot/bench.js';
 import { PROBE } from './robot/lab.js';
 
@@ -369,6 +370,9 @@ export class Office {
   level(a, o) {
     return Math.abs(a.p.pos.y - o.p.pos.y) < 1;
   }
+  get gates() {
+    return { IN, OUT, HALL };
+  }
   /** Down with the lift and out through the entrance. */
   *down(a) {
     a.trip = true; // until they're back, no session gets this person: whoever is upstairs is quicker
@@ -581,6 +585,7 @@ export class Office {
       })(),
       phone: new THREE.BoxGeometry(7.2, 14.5, 0.8),
     };
+    if (!this.pg[k]) return bite(k); // Noxdock: something to eat
     const m = new THREE.Mesh(
       this.pg[k],
       new THREE.MeshStandardMaterial({

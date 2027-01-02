@@ -7,6 +7,7 @@ import { route, free } from '../nav.js';
 import { damp, wrap } from '../people.js';
 import { Gait } from './gait.js';
 import { DOCK } from './gear.js';
+import { DRINKS, MOST as EACH } from '../orders.js';
 const V = THREE.Vector3,
   R = Math.random,
   U = (a, b) => a + R() * (b - a),
@@ -16,7 +17,7 @@ const V = THREE.Vector3,
 export const LOW = 0.22; // below this it finishes what it carries and goes to charge
 const MID = 0.045, // half the height of a cup
   SIDE = 0.2, // the right hand works this far to the right of the middle
-  MOST = 6, // orders it accepts at once
+  MOST = 12, // orders it accepts at once
   CARRY = new V(-0.2, 1.03, 0.36);
 /** A place for a cup: where it stands (plan x, y and height) and where the robot faces while it puts it there. */
 function spot(x, y, h, fx, fy, d = 0.5) {
@@ -75,17 +76,15 @@ export class Coffee {
   /** What the button for one person should say. */
   status(a) {
     if (!this.on) return { can: false, text: '' };
-    if (this.now?.who === a) return { can: false, text: 'Coffee on its way' };
-    const i = this.queue.findIndex((o) => o.who === a);
-    if (i >= 0) return { can: false, text: i || this.now ? `Ordered, number ${i + (this.now ? 2 : 1)} in line` : 'Coffee ordered' };
-    if (this.cups.some((c) => c.who === a && c.level > 0.1)) return { can: false, text: 'Has a coffee' };
+    // Noxdock: several for one person, each its own cup
+    if (this.queue.filter((o) => o.who === a).length + (this.now?.who === a) >= EACH) return { can: false, text: 'Has enough ordered' };
     if (this.queue.length >= MOST) return { can: false, text: 'The robot has enough orders' };
     if (a.trip || this.sim.below(a)) return { can: false, text: 'Is outside just now' };
     return { can: !a.leaving && !a.going, text: 'Bring coffee' };
   }
-  order(a, by = 'you') {
+  order(a, by = 'you', what = 'coffee') {
     if (!this.status(a).can || !this.sim.agents.includes(a)) return false;
-    const o = { who: a, by, t: this.clock };
+    const o = { who: a, by, what: DRINKS[what] ? what : 'coffee', t: this.clock };
     if (by === 'you') {
       // your own orders come before the ones people made themselves
       const i = this.queue.findIndex((q) => q.by !== 'you');
@@ -102,7 +101,7 @@ export class Coffee {
   lazy() {
     const S = this.sim;
     return S.agents.filter(
-      (a) => a.seat && !a.leaving && !a.going && !a.p.mv && this.status(a).can && (a.off ? a.there : a.state === 'rest'),
+      (a) => a.seat && !a.leaving && !a.going && !a.p.mv && this.status(a).can && !this.queue.some((o) => o.who === a) && !this.cups.some((c) => c.who === a && c.level > 0.1) && (a.off ? a.there : a.state === 'rest'),
     );
   }
   // ---- cups
@@ -210,19 +209,22 @@ export class Coffee {
       name = () => o.who.name,
       gone = () => !this.sim.agents.includes(o.who) || o.who.leaving || o.who.going || o.who.trip;
     c.at = 'kept';
-    this.job = `Making a coffee for ${name()}`;
+    const drink = () => DRINKS[o.what][0];
+    this.job = `${drink()} for ${name()}: making it`;
+    c.coffee.material.color.setHex(DRINKS[o.what][1]);
+    this.top = 0.92 * (DRINKS[o.what][2] || 1);
     yield* this.take(c, c.home);
     yield* this.brew(c);
     for (let n = 0; ; n++) {
       if (gone()) {
         // they went home: whoever is next gets it
         const q = this.queue.shift();
-        if (q) Object.assign(o, q);
+        if (q) Object.assign(o, q, { what: o.what }); // the cup is already full
         else break;
       }
       const s = this.place(o.who);
       if (!s) break;
-      this.job = `Taking a coffee to ${name()}`;
+      this.job = `${drink()} for ${name()}: on its way`;
       this.going = o.who;
       const ok = yield* this.go(s, () => gone() || (n < 3 && this.place(o.who) !== s && !same(this.place(o.who), s)));
       if (!ok) {
@@ -231,7 +233,7 @@ export class Coffee {
         continue;
       }
       yield* this.put(c, s);
-      Object.assign(c, { at: 'table', who: o.who, t: -8, T: U(55, 90) });
+      Object.assign(c, { at: 'table', who: o.who, t: -8, T: U(55, 90), full: this.top });
       o.who.p.B.Head.getWorldPosition(this.g.look);
       this.g.lookT = 1;
       yield* this.wait(1.1);
@@ -240,7 +242,7 @@ export class Coffee {
       this.onServed?.(o, c);
       return;
     }
-    this.job = 'Putting a coffee back';
+    this.job = 'Putting a cup back';
     yield* this.clean(c);
   }
   *collect(c) {
@@ -289,7 +291,7 @@ export class Coffee {
       c.at = 'kept';
       yield* this.wait(0.7);
       this.gear.stream.visible = true;
-      for (t = 0; t < 7; t += yield) this.gear.fill(c, Math.min(0.92, (t / 6.6) * 0.92));
+      for (t = 0; t < 7; t += yield) this.gear.fill(c, Math.min(this.top, (t / 6.6) * this.top));
       this.gear.stream.visible = false;
       yield* this.wait(0.8);
       yield* this.take(c, MACHINE);
@@ -509,7 +511,7 @@ export class Coffee {
     if (this.on && (this.next -= dt) < 0) {
       this.next = U(50, 110);
       const L = this.lazy();
-      if (L.length && this.queue.length < 3) this.order(pick(L), 'them');
+      if (L.length && this.queue.length < 3) this.order(pick(L), 'them', pick(Object.keys(DRINKS)));
     }
     this.run.next(dt);
     if (!this.charging) g.nap = damp(g.nap, 0, 3, dt);
@@ -524,7 +526,7 @@ export class Coffee {
     for (const c of this.cups)
       if (c.at === 'table' && c.who && c.level > 0) {
         // it gets less while somebody has it
-        if ((c.t += dt) > 0) gear.fill(c, c.t > c.T ? 0 : 0.92 * (1 - c.t / c.T));
+        if ((c.t += dt) > 0) gear.fill(c, c.t > c.T ? 0 : (c.full || 0.92) * (1 - c.t / c.T));
       }
     S.R.probes.sample(g.pos.x, 1.0, g.pos.z, this.body.ac);
     this.body.eye.emissiveIntensity = damp(this.body.eye.emissiveIntensity, 2.2 - 1.7 * g.nap, 3, dt);

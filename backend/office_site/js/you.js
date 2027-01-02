@@ -652,7 +652,7 @@ export class You {
       probe: () => [go('Go there', this.look(4))],
       kitchen: () => [this.a.prop ? ['Put the mug down', () => this.run(this.visit(id, () => this.sim.hold(this.a, null)))] : go('Get a coffee', this.coffee())],
       shelf: () => [go('Look for a book', this.look(7))],
-      coffee: () => [[ui.set.coffee ? 'Stop service' : 'Start service', () => ui.setCoffee(!ui.set.coffee)]],
+      coffee: () => [['Order something', () => ui.onOrder?.()], [ui.set.coffee ? 'Stop service' : 'Start service', () => ui.setCoffee(!ui.set.coffee)]],
     }[id]?.();
   }
   /** What is right in front of you: E, or the button in the bar. */

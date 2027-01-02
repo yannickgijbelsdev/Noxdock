@@ -1,4 +1,5 @@
 import { call, pretendWith, PREVIEW } from './office.js';
+import { Orders } from './orders.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -959,12 +960,8 @@ function panel(force) {
   followed();
   $('pface').style.backgroundImage = `url(${face(a.want || a.av)})`;
   $('plook').textContent = a.off ? 'Choose who is here' : 'Change character';
-  const c = sim.coffee?.status(a) || { can: false, text: '' };
-  $('pcof').hidden = !c.text;
   $('pitemr').hidden = !!a.off || !!a.d?.parent;
   if (document.activeElement !== $('pitem')) $('pitem').value = a.off ? '' : yours.item(keyOf(a));
-  $('pcofb').disabled = !c.can;
-  if ($('pcofb').textContent !== c.text) $('pcofb').textContent = c.text;
   $('offp').hidden = !a.off;
   evidence.card(a);
   document.body.classList.toggle('offsel', !!a.off);
@@ -2068,9 +2065,10 @@ for (const [id, w] of [
   ['pdance', 'dance'],
 ])
   $(id).onclick = () => sel?.off && sim.fun.ask(sel, w);
-$('pcofb').onclick = () => {
-  if (sel && sim.coffee?.order(sel)) panel(true);
-};
+const orders = new Orders({ sim: () => sim });
+$('pcofb').onclick = () => orders.open(true, sel);
+$('ordb').onclick = () => orders.open($('order').hidden, sel);
+ui.onOrder = () => orders.open(true);
 $('plook').onclick = () => sel && who.open(sel.off ? null : sel);
 $('people').onclick = () => who.open(null);
 $('ptt').onclick = () => sel?.off && ui.tennis(sel);
