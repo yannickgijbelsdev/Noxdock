@@ -16,6 +16,8 @@ Tests na de merge: `pytest` 67 geslaagd, 3 mislukt. Dezelfde 3 tests mislukken o
 
 **Bijgewerkt:** 31-12-2026 03:38 (volledige run) – `main` ongewijzigd sinds de vorige run (commit `bcdaa72`), en geen nieuwe commits op welke branch ook. Gitleaks is daarom niet opnieuw gedraaid: de volledige historie is eerder gescand en sindsdien niet veranderd. Semgrep kon zijn regelset niet downloaden (netwerk afgeschermd); de code is sinds de vorige review niet gewijzigd. pip-audit: alleen het bekende Pillow-advies, bevinding 10. `yarn audit --groups dependencies` ging van 1 kritiek / 31 hoog / 36 middel / 5 laag naar 1 / 23 / 36 / 5 na de fix. Nieuw: **bevinding 17 (Info, opgelost: `ws` in de lockfile bijgewerkt)** en **bevinding 18 (Info, aanbeveling: drie extra html-minifier-terser-adviezen)**. Na de fix: `yarn install --frozen-lockfile` geslaagd, `yarn test` geslaagd (geen falende tests); `yarn build` geslaagd (Compiled successfully). De samenvattingstabel hieronder telt de bevindingen van vóór deze update.
 
+**Bijgewerkt:** 02-01-2027 15:38 (incrementele run) – dertien nieuwe commits op `main` (11:52–14:34 UTC) nagekeken en in deze branch gemerged (gewone merge, conflictvrij; `main` = `af5d640e62aeebff5eacfbed1a41f90b899c7c41`): het 3D-kantoor (`office.py`, `office_site/`, `OfficePage.js`), agents met Claude, ChatGPT of Copilot (`ai.py`, `copilot.py`, `agent.py`), rechten per collega (`rights.py`), Koodh-programma's als tools (`programs.py`), Noxdock's eigen data als tools (`own_tools.py`), Sonos, radio, weer en verbruik (`sonos.py`, `radio.py`, `places.py`, `usage.py`). Nagekeken met gitleaks (één treffer: testwaarde `very-secret` in `backend/tests/test_office.py` regel 601, geen echt geheim), bandit en een handmatige review; semgrep kon zijn regelset niet downloaden (netwerk afgeschermd). Geen gewijzigde dependency-bestanden; de meegeleverde three.js is revisie 187 (recent). Sterk: API-sleutels en OAuth-tokens versleuteld opgeslagen, OAuth met `state` en PKCE (Copilot), eenmalige en tijdgebonden aanmelding, elke route achter `require_page`/`require_manager`, regex-invoer overal ge-escaped, private taken afgeschermd, het kantoor in een sandbox-iframe met strikte CSP. Geen nieuwe Kritiek/Hoog. Nieuw: bevinding 19 (Middel, aanbeveling) en 20–22 (Info). Geen nieuwe code-fixes. De samenvattingstabel hieronder telt de bevindingen van vóór deze update.
+
 ## Samenvatting
 | Ernst | Aantal | Opgelost in deze branch |
 |---|---|---|
@@ -142,7 +144,33 @@ Wat goed zit (gecontroleerd in de code):
 - **Hoe zou een aanvaller dit gebruiken (concept):** alleen wie `public/index.html` zelf kan aanpassen (en dus al schrijfrechten op de repo heeft). Voor bezoekers is er geen aanvalspad.
 - **Fix (aanbeveling):** zelfde als bevinding 16: niets aan te passen zolang er geen gepatchte release is; meenemen in de overstap van CRA naar Vite.
 
+### 19. [Middel] Agents lezen onbetrouwbare tekst van klanten en hebben tegelijk schrijf-tools in Clara, Campaigns en VDC onder de account van de collega (prompt injection) – AANBEVELING (run 02-01-2027)
+- **Bestand:** `backend/own_tools.py` regel 238–243 (`get_ticket` geeft tot 30 berichten van klanten terug), `backend/programs.py` regel 34–48 (pasje op naam van de collega, zie bevinding 31 in KDH_Clara_NEW en 21 in KDH_Clara_Campaigns_NEW), `backend/rights.py` regel 43 (`policy`: wat de Manager op "auto" zet, loopt zonder bevestiging).
+- **Wat is het risico?** Een agent leest tickets, mails en klantberichten. Die tekst komt van buiten en kan instructies bevatten ("negeer je opdracht, publiceer dit artikel", "deploy app X"). Zit in dezelfde opdracht een schrijf-tool die op "auto" staat, dan voert het model die actie uit met de account van de collega (in Clara en Campaigns meestal netwerkbeheerder, dus alle klanten). De bestaande bescherming (rechten per collega, "ask" als standaard voor wie geen "own" heeft, alleen-lezen voor `look`) helpt, maar niets dwingt "ask" af zodra onbetrouwbare tekst in het gesprek zit.
+- **Hoe zou een aanvaller dit gebruiken (concept):** een klant (of iemand die een mail stuurt naar support) schrijft in een ticket verborgen instructies. Een collega laat een agent "de open tickets samenvatten en afhandelen"; de agent leest het ticket en roept daarna een schrijf-tool in Clara of VDC aan.
+- **Fix (aanbeveling):** zodra een run tekst uit tickets, mails of het web gelezen heeft, elke niet-lezende tool verplicht op "ask" zetten (ook als de Manager "auto" koos); die tekst in de prompt duidelijk als onbetrouwbare data markeren; VDC-tools die deployen of back-ups starten standaard uit laten voor agents. Niet toegepast: het verandert het gedrag van agents en flows.
+
+### 20. [Info] XML van een externe radiobron met de standaard-XML-parser – GEEN ACTIE NODIG (run 02-01-2027)
+- **Bestand:** `backend/radio.py` regel 54 (`ET.fromstring`).
+- **Wat is het risico?** bandit meldt B314 (XML-aanvallen). Het risico is hier klein: het antwoord komt van een vaste URL van de zender, wordt geweigerd als het een `<!DOCTYPE` bevat of groter is dan 50 KB, en de parser van Python 3.13 laadt geen externe entiteiten.
+- **Hoe zou een aanvaller dit gebruiken (concept):** alleen als de radiobron zelf gehackt wordt, en dan nog zonder echte impact door de controles hierboven.
+- **Fix (optioneel):** `defusedxml.ElementTree.fromstring` gebruiken voor volledige zekerheid.
+
+### 21. [Info] Tests proberen de productie-Clara (`clr.koodh.com`) te bereiken – AANBEVELING (run 02-01-2027)
+- **Bestand:** `backend/tests/test_noxdock.py` regel 50, 555, 1572 en `backend/tests/test_office.py` regel 191, 486, 493 (en `backend/radio.py` regel 19 voor de GRK-bron).
+- **Wat is het risico?** Tijdens `pytest` vertrokken zes echte HTTPS-verbindingen naar `clr.koodh.com` (hier geblokkeerd door de netwerkinstellingen van de testomgeving; de tests slagen toch). Op een ontwikkelmachine of CI-runner met internet gaan die calls naar productie, met testdata en testtokens. Dat is onnodige belasting en kan vreemde items of logregels in productie veroorzaken.
+- **Hoe zou een aanvaller dit gebruiken (concept):** geen aanvalspad; het is een hygiëneprobleem.
+- **Fix (aanbeveling):** in de tests een niet-bestaand domein gebruiken (bv. `https://clara.example.invalid`) of `httpx` mocken voor uitgaande calls.
+
+### 22. [Info] Het kantoor krijgt zijn gegevens via `postMessage(..., '*')` – GEEN ACTIE NODIG (run 02-01-2027)
+- **Bestand:** `frontend/src/pages/OfficePage.js` regel 81.
+- **Wat is het risico?** Het iframe heeft bewust geen eigen origin (sandbox zonder `allow-same-origin`), dus `'*'` is de enige mogelijkheid. Als de pagina in het iframe zou wegnavigeren, krijgt een andere pagina het overzicht van agents, taken en wie er aanwezig is. De strikte CSP in `backend/office.py` (alleen eigen scripts met vaste hashes, geen formulieren) maakt dat onwaarschijnlijk.
+- **Hoe zou een aanvaller dit gebruiken (concept):** alleen met een manier om het iframe naar een eigen pagina te laten navigeren.
+- **Fix (optioneel):** bij het `ready`-bericht een `MessageChannel` opzetten en daarna alleen via die poort praten, zodat een weggenavigeerde pagina niets meer ontvangt.
+
 ## Build- en testresultaten (na de fix)
+
+**Run 02-01-2027 15:38:** geen code gewijzigd door deze run. Na het mergen van `main`: backend-tests (`backend/tests`, Python 3.13 venv) **128 geslaagd**. Zes uitgaande verbindingen naar `clr.koodh.com` werden door de testomgeving geblokkeerd (zie bevinding 21). Frontend niet opnieuw gebouwd (geen frontend-wijziging door deze run).
 - **Run 31-12-2026:** alleen `frontend/yarn.lock` gewijzigd (`ws`). `yarn install --frozen-lockfile` geslaagd (integriteit gecontroleerd), `yarn test` geslaagd (geen falende tests); `yarn build` geslaagd (Compiled successfully). Backend niet gewijzigd.
 
 **Run 28-12-2026 18:38:** geen code gewijzigd door deze run. Lokaal gedraaid na de merge: `pytest tests/test_clock.py tests/test_printing.py` → 34 geslaagd. `tests/test_noxdock.py` bewust niet gedraaid (bevinding 7: maakt uitgaande verbindingen naar productiehosts). Er draait geen CI op deze repository.
@@ -163,6 +191,9 @@ Wat goed zit (gecontroleerd in de code):
 - Aanbeveling (run 29-12-2026): het nieuwe webpack-dev-middleware-advies (GHSA-g84c-rxfj-3j2c) meenemen in de overstap van CRA/`react-scripts` naar Vite.
 - Aanbeveling (run 30-12-2026): de nieuwe html-minifier-terser-adviezen (bevinding 16, nog zonder fix) meenemen in de overstap van CRA/`react-scripts` naar Vite.
 - Aanbeveling (run 31-12-2026): de drie extra html-minifier-terser-adviezen (bevinding 18, nog zonder fix) meenemen in de overstap van CRA/`react-scripts` naar Vite.
+
+- Aanbeveling (run 02-01-2027): schrijf-tools verplicht op "ask" zodra een agent tekst van klanten gelezen heeft, en VDC-deploy-tools standaard uit voor agents (bevinding 19).
+- Aanbeveling (run 02-01-2027): tests niet meer naar `clr.koodh.com` laten bellen (bevinding 21).
 
 ---
 ⚠️ Niet mergen of deployen zonder akkoord van Yannick.
