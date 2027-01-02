@@ -31,14 +31,16 @@ export function withBrandBadge(Icon, brand) {
   const many = [].concat(brand);
   const Badged = ({ className = 'w-[19px] h-[19px]', ...rest }) => (
     <span className={`relative inline-flex ${className.replace(/\btext-\S+/g, '')}`}>
-      <Icon className={`w-full h-full${many.length > 1 ? ' -translate-y-[4px]' : ''}`} {...rest} />
-      {/* one mark in the corner, several as an overlapping row under the icon */}
-      <span className={`absolute flex ${many.length > 1 ? 'left-1/2 -translate-x-1/2 -bottom-[9px]' : '-right-1.5 -bottom-1.5'}`}>
-        {many.map((b, i) => (
-          <span key={b} className={`w-[13px] h-[13px] shrink-0 rounded-full bg-white ring-1 ring-zinc-200 flex items-center justify-center shadow-sm ${i ? '-ml-[2.5px]' : ''}`}>
-            <img src={SRC[b]} alt="" className="w-[9px] h-[9px] object-contain" draggable="false" />
-          </span>))}
-      </span>
+      <Icon className={`w-full h-full${many.length > 1 ? ' -translate-y-[3px]' : ''}`} {...rest} />
+      {/* one mark in the corner, several in a half moon along the lower edge of the round button. Always on white: the mark of OpenAI is black */}
+      {many.map((b, i) => {
+        const a = ((i - (many.length - 1) / 2) * 47 * Math.PI) / 180;
+        return (
+          <span key={b} className={`absolute w-[13px] h-[13px] rounded-full ring-1 ring-black/10 flex items-center justify-center shadow-sm ${many.length > 1 ? 'left-1/2 top-1/2' : '-right-1.5 -bottom-1.5'}`}
+            style={{ background: '#fff', ...(many.length > 1 ? { transform: `translate(calc(-50% + ${(Math.sin(a) * 19).toFixed(1)}px), calc(-50% + ${(Math.cos(a) * 19).toFixed(1)}px))` } : {}) }}>
+            <img src={SRC[b]} alt="" className="w-[9.5px] h-[9.5px] object-contain" draggable="false" />
+          </span>);
+      })}
     </span>
   );
   Badged.displayName = `${Icon.displayName || 'Icon'}With${many.join('')}`;

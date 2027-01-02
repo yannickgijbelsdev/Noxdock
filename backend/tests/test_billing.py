@@ -166,7 +166,8 @@ def test_no_agent_starts_by_any_way_until_it_is_paid(c, o, monkeypatch):
         started.append(run_id)
     monkeypatch.setattr(A, "ready", ok)
     monkeypatch.setattr(A, "advance", advance)
-    run(core.db().tasks.insert_one({"id": "w1", "title": "Site aanpassen", "status": "todo", "created_by_id": None, "agent": {"enabled": True, "customer_id": "k1"}}))
+    run(core.db().tasks.insert_one({"id": "w1", "title": "Site aanpassen", "status": "todo", "created_by_id": None, "agent": {"enabled": True, "customer_id": "k1", "bill_id": "b1"}}))
+    run(core.db().office_bills.insert_one({"id": "b1", "status": "ready", "customer_id": "k1", "customer_name": "Bakkerij Smets", "doc": {"name": "S1"}}))      # its quote is signed
     invoice(3, day(-3), o=o)
     r = c.post("/api/tasks/w1/run")
     assert r.status_code == 402 and "overdue" in r.json()["detail"] and started == []
