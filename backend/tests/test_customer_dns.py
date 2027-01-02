@@ -16,7 +16,7 @@ def vdc(monkeypatch):
     answers = {"zones": {"zones": [
         {"name": "grk.fm", "status": "active", "expires_at": "2027-02-01", "expires_source": "rdap", "sites": [{"tenant_id": "root-grk-fm"}]},
         {"name": "koodh.com", "status": "active", "sites": [{"tenant_id": "clr"}, {"tenant_id": "ascit"}]},
-        {"name": "autosoft.be", "status": "active", "sites": []}, {"name": "loose.be", "status": "active", "sites": []}]},
+        {"name": "autosoft.be", "status": "active", "sites": [{"tenant_id": "linked-to-nobody"}]}, {"name": "loose.be", "status": "active", "sites": []}]},
         "sites": {"sites": [{"tenant_id": "root-grk-fm"}]}, "records": {"records": []},
         "change": {"ok": True, "change": {"action": "changed", "before": {"type": "A", "name": "grk.fm", "content": "1.1.1.1"}, "after": {"type": "A", "name": "grk.fm", "content": "2.2.2.2"}}}}
 

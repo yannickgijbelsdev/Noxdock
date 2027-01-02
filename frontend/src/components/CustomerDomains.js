@@ -273,7 +273,7 @@ function Site({ s, customerId, canChange, onDone }) {
         <p className="text-[13.5px] text-zinc-900 flex items-center gap-2 flex-wrap"><a href={`https://${s.domain}`} target="_blank" rel="noopener noreferrer" className="font-medium hover:text-[#5f6ca3]">{s.domain}</a>
           <Pill tone={tone}>{text}</Pill>{s.on_standby && <Pill tone="amber">On the standby server</Pill>}</p>
         <p className="text-[12px] text-zinc-500 break-words">
-          {!s.live ? 'Never deployed yet. The VDC links the DNS by itself after the first deploy.' : s.state === 'wrong' ? `Now ${main.now}, should be ${main.want}.` : s.state === 'conflict' ? `Now ${main.now}. Change that in the records below first.`
+          {!s.live ? 'Not deployed yet, or an update is running now. The VDC links a new website by itself after its first deploy.' : s.state === 'wrong' ? `Now ${main.now}, should be ${main.want}.` : s.state === 'conflict' ? `Now ${main.now}. Change that in the records below first.`
             : s.follow ? 'The VDC keeps this right by itself.' : 'Not linked: nobody puts this right when it changes.'}
           {s.problem && s.state === 'ok' ? ` ${s.problem}.` : ''}</p>
       </div>

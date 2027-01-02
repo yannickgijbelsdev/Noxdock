@@ -91,7 +91,7 @@ def owner_of(zone: dict, by_site: dict, by_mail: dict) -> tuple:
     if zone["name"] == "koodh.com":
         return None, ""
     sites = [by_site.get(s.get("tenant_id")) for s in zone.get("sites") or []]
-    if sites:
+    if any(sites):   # websites nobody is linked to say nothing: then the e-mail addresses decide
         return (sites[0], "website") if sites[0] and len(set(sites)) == 1 else (None, "")
     mail = by_mail.get(zone["name"]) or set()
     return (next(iter(mail)), "e-mail") if len(mail) == 1 else (None, "")
